@@ -28,16 +28,15 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   return (
     <div className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-0 z-40 px-3 pointer-events-none flex justify-center">
-      {/* Dark Luxury Frosted Glass Floating Capsule */}
-      <div className="pointer-events-auto w-full max-w-[365px] bg-[#0c0f17]/90 backdrop-blur-2xl border border-white/12 shadow-[0_16px_40px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] rounded-full p-1.5 relative select-none">
+      {/* Light Frosted Glass Floating Capsule matching user screenshot */}
+      <div className="pointer-events-auto w-full max-w-[365px] bg-white/95 backdrop-blur-2xl border border-slate-200/90 shadow-[0_12px_36px_rgba(0,0,0,0.1),0_2px_8px_rgba(0,0,0,0.04)] rounded-full p-1.5 relative select-none">
         
-        {/* --- Sliding Spring Active Capsule Indicator (Black Glass Pill) --- */}
+        {/* --- Sliding Spring Active Capsule Indicator --- */}
         <div 
-          className="absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/5)] flex items-center justify-center pointer-events-none z-10 transition-transform duration-320 ease-[cubic-bezier(0.2,1.08,0.35,1)] will-change-transform"
+          className="absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/5)] flex items-center justify-center pointer-events-none z-10 transition-transform duration-350 ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform"
           style={{ transform: `translateX(${activeColIndex * 100}%)` }}
         >
-          {/* Black Glass Pill Capsule */}
-          <div className="w-[92%] h-[90%] rounded-full bg-gradient-to-b from-[#22222a]/95 to-[#0e0e14]/98 border border-white/16 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(0,0,0,0.5)]" />
+          <div className="w-[92%] h-[90%] rounded-full bg-slate-100/95 border border-slate-200/90 shadow-[inset_0_1px_2px_rgba(0,0,0,0.03),0_1px_2px_rgba(0,0,0,0.04)]" />
         </div>
 
         {/* 5-Column Interactive Grid */}
@@ -47,11 +46,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <button
             onClick={() => setActiveTab('dashboard')}
             className={`flex flex-col items-center justify-center py-2 px-1 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
-              activeTab === 'dashboard' ? 'text-white' : 'text-white/50 hover:text-white/80'
+              activeTab === 'dashboard' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
             }`}
           >
-            <Home className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'dashboard' ? 'stroke-[2.5] text-white scale-110' : 'stroke-2 text-white/50'}`} />
-            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'dashboard' ? 'font-black text-white' : 'font-semibold text-white/50'}`}>
+            <Home className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'dashboard' ? 'stroke-[2.5] text-slate-900 scale-110' : 'stroke-2 text-slate-400'}`} />
+            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'dashboard' ? 'font-black text-slate-900' : 'font-bold text-slate-400'}`}>
               หน้าหลัก
             </span>
           </button>
@@ -60,11 +59,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <button
             onClick={() => setActiveTab('timeline')}
             className={`flex flex-col items-center justify-center py-2 px-1 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
-              activeTab === 'timeline' ? 'text-white' : 'text-white/50 hover:text-white/80'
+              activeTab === 'timeline' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
             }`}
           >
-            <CalendarDays className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'timeline' ? 'stroke-[2.5] text-white scale-110' : 'stroke-2 text-white/50'}`} />
-            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'timeline' ? 'font-black text-white' : 'font-semibold text-white/50'}`}>
+            <CalendarDays className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'timeline' ? 'stroke-[2.5] text-slate-900 scale-110' : 'stroke-2 text-slate-400'}`} />
+            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'timeline' ? 'font-black text-slate-900' : 'font-bold text-slate-400'}`}>
               ปฏิทิน
             </span>
           </button>
@@ -73,7 +72,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <div className="flex items-center justify-center">
             <button
               onClick={onOpenNewBooking}
-              className="w-10 h-10 rounded-full bg-gradient-to-tr from-sky-500 to-cyan-400 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(14,165,233,0.45)] border border-white/20 active:scale-90 hover:scale-105 transition-all duration-200 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-gradient-to-tr from-sky-500 to-cyan-400 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(14,165,233,0.38)] active:scale-90 hover:scale-105 transition-all duration-200 cursor-pointer"
               title="เพิ่มการจองใหม่"
               aria-label="สร้างการจองใหม่"
             >
@@ -85,11 +84,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <button
             onClick={() => setActiveTab('bookings')}
             className={`flex flex-col items-center justify-center py-2 px-1 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
-              activeTab === 'bookings' ? 'text-white' : 'text-white/50 hover:text-white/80'
+              activeTab === 'bookings' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
             }`}
           >
-            <ClipboardCheck className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'bookings' ? 'stroke-[2.5] text-white scale-110' : 'stroke-2 text-white/50'}`} />
-            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'bookings' ? 'font-black text-white' : 'font-semibold text-white/50'}`}>
+            <ClipboardCheck className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'bookings' ? 'stroke-[2.5] text-slate-900 scale-110' : 'stroke-2 text-slate-400'}`} />
+            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'bookings' ? 'font-black text-slate-900' : 'font-bold text-slate-400'}`}>
               รายการจอง
             </span>
           </button>
@@ -98,11 +97,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <button
             onClick={() => setActiveTab('finance')}
             className={`flex flex-col items-center justify-center py-2 px-1 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
-              activeTab === 'finance' ? 'text-white' : 'text-white/50 hover:text-white/80'
+              activeTab === 'finance' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
             }`}
           >
-            <CreditCard className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'finance' ? 'stroke-[2.5] text-white scale-110' : 'stroke-2 text-white/50'}`} />
-            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'finance' ? 'font-black text-white' : 'font-semibold text-white/50'}`}>
+            <CreditCard className={`w-4 h-4 transition-transform duration-300 ${activeTab === 'finance' ? 'stroke-[2.5] text-slate-900 scale-110' : 'stroke-2 text-slate-400'}`} />
+            <span className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-300 ${activeTab === 'finance' ? 'font-black text-slate-900' : 'font-bold text-slate-400'}`}>
               ยอดเงิน
             </span>
           </button>
