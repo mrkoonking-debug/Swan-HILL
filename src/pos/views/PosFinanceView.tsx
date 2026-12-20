@@ -799,7 +799,12 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                             >
                               {tx.type === 'borrow' ? 'ยืม' : 'คืน'} ฿
                               {formatMoney(tx.amount)} (
-                              {tx.method === 'cash' ? 'เงินสด' : 'โอน'}) •{' '}
+                              {tx.method === 'cash'
+                                ? 'เงินสด'
+                                : tx.method === 'transfer'
+                                ? 'โอน'
+                                : 'หักค่าแรง'}
+                              ) •{' '}
                               {formatThaiDate(tx.createdAt)}
                             </span>
                           ))}
@@ -960,10 +965,16 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                           className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
                             exp.paymentMethod === 'cash'
                               ? 'bg-[#edf8f0] text-[#1d6f3a]'
-                              : 'bg-[#e8f2ff] text-[#0057b8]'
+                              : exp.paymentMethod === 'transfer'
+                              ? 'bg-[#e8f2ff] text-[#0057b8]'
+                              : 'bg-[#f3e8ff] text-[#6b21a8]'
                           }`}
                         >
-                          {exp.paymentMethod === 'cash' ? 'เงินสด' : 'บัญชีร้าน'}
+                          {exp.paymentMethod === 'cash'
+                            ? 'เงินสด'
+                            : exp.paymentMethod === 'transfer'
+                            ? 'บัญชีร้าน'
+                            : 'หักค่าแรง'}
                         </span>
                       </div>
                       <p className="text-xs text-[#86868b] truncate">
@@ -976,21 +987,23 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                       <span className="text-sm font-bold text-[#b4232c] mr-1">
                         -฿{formatMoney(exp.amount)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingExpense(exp);
-                          setExpCategory(exp.category);
-                          setExpTitle(exp.title);
-                          setExpAmount(String(exp.amount));
-                          setExpMethod(exp.paymentMethod);
-                          setExpNote(exp.note || '');
-                        }}
-                        className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center cursor-pointer"
-                        title="แก้ไข"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                      {exp.paymentMethod !== 'wage_deduction' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExpense(exp);
+                            setExpCategory(exp.category);
+                            setExpTitle(exp.title);
+                            setExpAmount(String(exp.amount));
+                            setExpMethod(exp.paymentMethod as 'cash' | 'transfer');
+                            setExpNote(exp.note || '');
+                          }}
+                          className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center cursor-pointer"
+                          title="แก้ไข"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setDeleteExpenseTarget(exp)}
@@ -1118,11 +1131,14 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             </h3>
             <p className="text-xs text-[#6e6e73] leading-relaxed">
               ลบ "{deleteExpenseTarget.title}" (฿
-              {formatMoney(deleteExpenseTarget.amount)}) และคืนเงินกลับเข้า
-              {deleteExpenseTarget.paymentMethod === 'cash'
-                ? 'เงินสดในเก๊ะ'
-                : 'บัญชีร้าน'}{' '}
-              อัตโนมัติ
+              {formatMoney(deleteExpenseTarget.amount)})
+              {deleteExpenseTarget.paymentMethod === 'wage_deduction'
+                ? ' (รายการหักค่าแรง — ไม่กระทบเงินสด/บัญชีร้าน)'
+                : ` และคืนเงินกลับเข้า${
+                    deleteExpenseTarget.paymentMethod === 'cash'
+                      ? 'เงินสดในเก๊ะ'
+                      : 'บัญชีร้าน'
+                  } อัตโนมัติ`}
             </p>
             <div className="flex justify-end gap-2">
               <button

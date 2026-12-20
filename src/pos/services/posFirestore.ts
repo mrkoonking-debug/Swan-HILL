@@ -417,6 +417,7 @@ export interface CreateQuickDebtorInput {
   group: 'resort_guest' | 'general';
   linkedRoomNumber?: string;
   linkedBookingId?: string;
+  creditLimit?: number;
 }
 
 export const createQuickPosDebtor = async (
@@ -431,6 +432,10 @@ export const createQuickPosDebtor = async (
   const cleanPhone = input.phone?.trim();
   const cleanRoom = input.linkedRoomNumber?.trim();
   const cleanBookingId = input.linkedBookingId?.trim();
+  const cleanLimit =
+    input.creditLimit !== undefined && !Number.isNaN(input.creditLimit) && input.creditLimit > 0
+      ? round2(input.creditLimit)
+      : undefined;
 
   const debtor: PosDebtor = {
     id,
@@ -440,6 +445,7 @@ export const createQuickPosDebtor = async (
     totalCharged: 0,
     totalPaid: 0,
     updatedAt: now,
+    ...(cleanLimit !== undefined ? { creditLimit: cleanLimit } : {}),
     ...(cleanPhone ? { phone: cleanPhone } : {}),
     ...(cleanRoom ? { linkedRoomNumber: cleanRoom } : {}),
     ...(cleanBookingId ? { linkedBookingId: cleanBookingId } : {}),
@@ -454,6 +460,47 @@ export const createQuickPosDebtor = async (
   }
   await setDoc(ref, debtor);
   return debtor;
+};
+
+export interface UpdatePosDebtorPatch {
+  name?: string;
+  phone?: string;
+  group?: 'resort_guest' | 'general';
+  linkedRoomNumber?: string;
+  creditLimit?: number;
+}
+
+export const updatePosDebtor = async (
+  debtorId: string,
+  patch: UpdatePosDebtorPatch
+): Promise<void> => {
+  const data: Record<string, unknown> = {
+    updatedAt: new Date().toISOString(),
+  };
+  if (patch.name !== undefined && patch.name.trim()) {
+    data.name = patch.name.trim();
+  }
+  if (patch.group !== undefined) {
+    data.group = patch.group;
+  }
+  if (patch.phone !== undefined) {
+    data.phone = patch.phone.trim();
+  }
+  if (patch.linkedRoomNumber !== undefined) {
+    data.linkedRoomNumber = patch.linkedRoomNumber.trim();
+  }
+  if (patch.creditLimit !== undefined) {
+    data.creditLimit = Math.max(0, round2(patch.creditLimit || 0));
+  }
+
+  const ref = doc(db, POS_COL.debtors, debtorId);
+  if (!isOnlineNow()) {
+    setDoc(ref, data, { merge: true }).catch((err) => {
+      console.warn('[POS] deferred offline update debtor warning:', err);
+    });
+    return;
+  }
+  await setDoc(ref, data, { merge: true });
 };
 
 export interface CompletePosSaleInput {
@@ -1056,7 +1103,9 @@ export const fetchDebtorHistory = async (
 export interface ReceiveDebtPaymentInput {
   debtor: PosDebtor;
   amount: number;
-  method: 'cash' | 'transfer';
+  method: 'cash' | 'transfer' | 'wage_deduction';
+  wageBearer?: 'minimart' | 'resort';
+  offsetLoan?: PosCapitalLoan;
   note?: string;
   userName: string;
 }
@@ -1078,7 +1127,24 @@ export const receiveDebtPayment = async (
   const dateKey = formatLocalDate(nowDate);
   const payId = `dpay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const cleanNote = input.note?.trim();
+
+  const isWage = input.method === 'wage_deduction';
   const isCash = input.method === 'cash';
+  const bearer: 'minimart' | 'resort' = input.wageBearer || 'minimart';
+  const offsetLoan = isWage && bearer === 'resort' ? input.offsetLoan : undefined;
+
+  if (offsetLoan) {
+    const remaining = round2(offsetLoan.remainingAmount || 0);
+    if (cleanAmount > round2(remaining + 0.01)) {
+      throw new Error(
+        `ยอดหักกลบมากกว่ายอดเงินยืมคงค้างของ "${offsetLoan.lenderName}"`
+      );
+    }
+  }
+
+  const pendingResortReimbursement = Boolean(
+    isWage && bearer === 'resort' && !offsetLoan
+  );
 
   const paymentDoc: PosDebtPayment = {
     id: payId,
@@ -1087,12 +1153,22 @@ export const receiveDebtPayment = async (
     debtorName: input.debtor.name,
     amount: cleanAmount,
     method: input.method,
+    ...(isWage ? { wageBearer: bearer } : {}),
+    ...(offsetLoan
+      ? {
+          offsetLoanId: offsetLoan.id,
+          offsetLoanLenderName: offsetLoan.lenderName,
+        }
+      : {}),
+    ...(pendingResortReimbursement ? { pendingResortReimbursement: true } : {}),
     ...(cleanNote ? { note: cleanNote } : {}),
     createdBy: input.userName,
     createdAt: now,
   };
 
-  // STRICT ACCOUNTING RULE: Reduce debt & add cash/bank ONLY. Never add to totalSales/salesCount!
+  // STRICT ACCOUNTING RULE:
+  // - Never add to totalSales/salesCount!
+  // - If wage_deduction: Cash/Bank = 0 (do NOT touch cashBalance, bankBalance, debtRepaidCash, debtRepaidTransfer)
   const batch = writeBatch(db);
   batch.set(doc(db, POS_COL.debtPayments, payId), paymentDoc);
 
@@ -1106,28 +1182,104 @@ export const receiveDebtPayment = async (
     { merge: true }
   );
 
-  batch.set(
-    doc(db, POS_COL.dailySummaries, dateKey),
-    {
-      dateKey,
-      ...(isCash
-        ? { debtRepaidCash: increment(cleanAmount) }
-        : { debtRepaidTransfer: increment(cleanAmount) }),
-    },
-    { merge: true }
-  );
+  if (isWage) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, dateKey),
+      {
+        dateKey,
+        debtRepaidWage: increment(cleanAmount),
+        ...(bearer === 'minimart' ? { totalExpenses: increment(cleanAmount) } : {}),
+      },
+      { merge: true }
+    );
 
-  batch.set(
-    doc(db, POS_COL.storeWallet, 'main'),
-    {
-      totalReceivables: increment(-cleanAmount),
-      ...(isCash
-        ? { cashBalance: increment(cleanAmount) }
-        : { bankBalance: increment(cleanAmount) }),
-      updatedAt: now,
-    },
-    { merge: true }
-  );
+    if (bearer === 'minimart') {
+      const expId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const expenseDoc: PosExpense = {
+        id: expId,
+        dateKey,
+        category: 'ค่าแรง',
+        title: `หักค่าแรงชำระหนี้: ${input.debtor.name}`,
+        amount: cleanAmount,
+        paymentMethod: 'wage_deduction',
+        ...(cleanNote ? { note: cleanNote } : {}),
+        createdBy: input.userName,
+        createdAt: now,
+      };
+      batch.set(doc(db, POS_COL.expenses, expId), expenseDoc);
+
+      batch.set(
+        doc(db, POS_COL.storeWallet, 'main'),
+        {
+          totalReceivables: increment(-cleanAmount),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    } else if (offsetLoan) {
+      const txItem: PosCapitalLoanTransaction = {
+        id: `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'repay',
+        amount: cleanAmount,
+        method: 'wage_deduction',
+        note: `หักค่าแรงลูกหนี้ ${input.debtor.name}${cleanNote ? ` (${cleanNote})` : ''}`,
+        createdBy: input.userName,
+        createdAt: now,
+      };
+      batch.set(
+        doc(db, POS_COL.capitalLoans, offsetLoan.id),
+        {
+          repaidAmount: increment(cleanAmount),
+          remainingAmount: increment(-cleanAmount),
+          transactions: arrayUnion(txItem),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      batch.set(
+        doc(db, POS_COL.storeWallet, 'main'),
+        {
+          totalReceivables: increment(-cleanAmount),
+          totalLoanOutstanding: increment(-cleanAmount),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    } else {
+      batch.set(
+        doc(db, POS_COL.storeWallet, 'main'),
+        {
+          totalReceivables: increment(-cleanAmount),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  } else {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, dateKey),
+      {
+        dateKey,
+        ...(isCash
+          ? { debtRepaidCash: increment(cleanAmount) }
+          : { debtRepaidTransfer: increment(cleanAmount) }),
+      },
+      { merge: true }
+    );
+
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        totalReceivables: increment(-cleanAmount),
+        ...(isCash
+          ? { cashBalance: increment(cleanAmount) }
+          : { bankBalance: increment(cleanAmount) }),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
 
   await commitBatchOfflineSafe(batch);
   return paymentDoc;
@@ -1557,7 +1709,7 @@ export interface UpdatePosExpensePatch {
   category: string;
   title: string;
   amount: number;
-  paymentMethod: 'cash' | 'transfer';
+  paymentMethod: 'cash' | 'transfer' | 'wage_deduction';
   note?: string;
 }
 
@@ -1603,30 +1755,37 @@ export const updatePosExpense = async (
     );
   }
 
-  if (oldExpense.paymentMethod === patch.paymentMethod) {
-    if (amountDiff !== 0) {
+  const walletDelta: Record<string, unknown> = {};
+  if (oldExpense.paymentMethod === 'cash') {
+    walletDelta.cashBalance = increment(oldAmount);
+  } else if (oldExpense.paymentMethod === 'transfer') {
+    walletDelta.bankBalance = increment(oldAmount);
+  }
+  if (patch.paymentMethod === 'cash') {
+    walletDelta.cashBalance =
+      oldExpense.paymentMethod === 'cash'
+        ? increment(-amountDiff)
+        : increment(-newAmount);
+  } else if (patch.paymentMethod === 'transfer') {
+    walletDelta.bankBalance =
+      oldExpense.paymentMethod === 'transfer'
+        ? increment(-amountDiff)
+        : increment(-newAmount);
+  }
+
+  if (Object.keys(walletDelta).length > 0) {
+    if (
+      oldExpense.paymentMethod === patch.paymentMethod &&
+      amountDiff === 0
+    ) {
+      // No wallet change needed
+    } else {
       batch.set(
         doc(db, POS_COL.storeWallet, 'main'),
-        {
-          ...(patch.paymentMethod === 'cash'
-            ? { cashBalance: increment(-amountDiff) }
-            : { bankBalance: increment(-amountDiff) }),
-          updatedAt: now,
-        },
+        { ...walletDelta, updatedAt: now },
         { merge: true }
       );
     }
-  } else {
-    batch.set(
-      doc(db, POS_COL.storeWallet, 'main'),
-      {
-        ...(oldExpense.paymentMethod === 'cash'
-          ? { cashBalance: increment(oldAmount), bankBalance: increment(-newAmount) }
-          : { bankBalance: increment(oldAmount), cashBalance: increment(-newAmount) }),
-        updatedAt: now,
-      },
-      { merge: true }
-    );
   }
 
   await commitBatchOfflineSafe(batch);
@@ -1635,7 +1794,6 @@ export const updatePosExpense = async (
 export const deletePosExpense = async (expense: PosExpense): Promise<void> => {
   const now = new Date().toISOString();
   const cleanAmount = round2(expense.amount);
-  const isCash = expense.paymentMethod === 'cash';
 
   const batch = writeBatch(db);
   batch.delete(doc(db, POS_COL.expenses, expense.id));
@@ -1649,16 +1807,19 @@ export const deletePosExpense = async (expense: PosExpense): Promise<void> => {
     { merge: true }
   );
 
-  batch.set(
-    doc(db, POS_COL.storeWallet, 'main'),
-    {
-      ...(isCash
-        ? { cashBalance: increment(cleanAmount) }
-        : { bankBalance: increment(cleanAmount) }),
-      updatedAt: now,
-    },
-    { merge: true }
-  );
+  // Only refund Cash/Bank when the expense originally came from Cash/Bank (never wage_deduction)
+  if (expense.paymentMethod === 'cash' || expense.paymentMethod === 'transfer') {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        ...(expense.paymentMethod === 'cash'
+          ? { cashBalance: increment(cleanAmount) }
+          : { bankBalance: increment(cleanAmount) }),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
 
   await commitBatchOfflineSafe(batch);
 };

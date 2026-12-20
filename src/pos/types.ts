@@ -81,6 +81,7 @@ export interface PosDebtor {
   linkedBookingId?: string;
   linkedRoomNumber?: string;
   balance: number;
+  creditLimit?: number; // 0 or omitted = unlimited
   totalCharged: number;
   totalPaid: number;
   updatedAt: string;
@@ -92,7 +93,11 @@ export interface PosDebtPayment {
   debtorId: string;
   debtorName: string;
   amount: number;
-  method: 'cash' | 'transfer';
+  method: 'cash' | 'transfer' | 'wage_deduction';
+  wageBearer?: 'minimart' | 'resort';
+  offsetLoanId?: string;
+  offsetLoanLenderName?: string;
+  pendingResortReimbursement?: boolean;
   note?: string;
   createdBy: string;
   createdAt: string;
@@ -108,6 +113,7 @@ export interface PosDailySummary {
   creditSales: number;
   debtRepaidCash: number;
   debtRepaidTransfer: number;
+  debtRepaidWage?: number;
   totalExpenses: number;
   totalWriteOffCost?: number;
 }
@@ -130,7 +136,7 @@ export interface PosCapitalLoanTransaction {
   id: string;
   type: 'borrow' | 'repay';
   amount: number;
-  method: 'cash' | 'transfer';
+  method: 'cash' | 'transfer' | 'wage_deduction';
   note?: string;
   createdBy: string;
   createdAt: string;
@@ -153,7 +159,7 @@ export interface PosExpense {
   category: string;
   title: string;
   amount: number;
-  paymentMethod: 'cash' | 'transfer';
+  paymentMethod: 'cash' | 'transfer' | 'wage_deduction';
   note?: string;
   createdBy: string;
   createdAt: string;
@@ -180,6 +186,7 @@ export const POS_UNITS = ['ชิ้น', 'ขวด', 'กระป๋อง', 
 
 export const POS_EXPENSE_CATEGORIES = [
   'ค่าน้ำ/ค่าไฟ',
+  'ค่าแรง',
   'ถุง/บรรจุภัณฑ์',
   'ค่าขนส่ง/น้ำมัน',
   'ซ่อมแซม/อุปกรณ์',

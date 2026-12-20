@@ -1,10 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Banknote,
   Check,
   Copy,
   History,
   Home,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -20,9 +22,16 @@ import {
   fetchDebtorHistory,
   receiveDebtPayment,
   round2,
+  subscribeToPosCapitalLoans,
+  updatePosDebtor,
   type ResortBookingLinkOption,
 } from '../services/posFirestore';
-import type { PosDebtor, PosDebtPayment, PosSale } from '../types';
+import type {
+  PosCapitalLoan,
+  PosDebtor,
+  PosDebtPayment,
+  PosSale,
+} from '../types';
 
 interface PosDebtorsViewProps {
   debtors: PosDebtor[];
@@ -74,8 +83,21 @@ const buildLineDebtSummary = (
     lines.push('--------------------------------');
     lines.push('ประวัติรับชำระ:');
     payments.forEach((p) => {
-      const mLabel = p.method === 'cash' ? 'เงินสด' : 'โอน';
-      lines.push(`• ${formatThaiDate(p.dateKey)} (${mLabel}) -฿${formatMoney(p.amount)}`);
+      const mLabel =
+        p.method === 'cash'
+          ? 'เงินสด'
+          : p.method === 'transfer'
+          ? 'โอน'
+          : p.wageBearer === 'resort'
+          ? p.offsetLoanLenderName
+            ? `หักค่าแรง • ฝั่งบ้าน (หักกลบทุน ${p.offsetLoanLenderName})`
+            : 'หักค่าแรง • ฝั่งบ้าน (รอชดเชยคืนร้าน)'
+          : 'หักค่าแรง • ฝั่งมินิมาร์ท';
+      lines.push(
+        `• ${formatThaiDate(p.dateKey)} (${mLabel}) -฿${formatMoney(p.amount)}${
+          p.note ? ` [${p.note}]` : ''
+        }`
+      );
     });
   }
 
@@ -104,6 +126,29 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
   const nameRef = useRef<HTMLInputElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
   const roomRef = useRef<HTMLInputElement>(null);
+  const creditLimitRef = useRef<HTMLInputElement>(null);
+
+  // Edit debtor / credit limit modal
+  const [editTarget, setEditTarget] = useState<PosDebtor | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editRoom, setEditRoom] = useState('');
+  const [editGroup, setEditGroup] = useState<'resort_guest' | 'general'>('general');
+  const [editCreditLimit, setEditCreditLimit] = useState('');
+  const [isUpdatingDebtor, setIsUpdatingDebtor] = useState(false);
+
+  // Capital loans (for resort wage deduction offset)
+  const [loans, setLoans] = useState<PosCapitalLoan[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeToPosCapitalLoans(setLoans);
+    return () => unsub();
+  }, []);
+
+  const openLoans = useMemo(
+    () => loans.filter((l) => (l.remainingAmount || 0) > 0),
+    [loans]
+  );
 
   // History modal
   const [detailDebtor, setDetailDebtor] = useState<PosDebtor | null>(null);
@@ -114,7 +159,9 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
 
   // Repayment modal
   const [payTarget, setPayTarget] = useState<PosDebtor | null>(null);
-  const [payMethod, setPayMethod] = useState<'cash' | 'transfer'>('cash');
+  const [payMethod, setPayMethod] = useState<'cash' | 'transfer' | 'wage_deduction'>('cash');
+  const [wageBearer, setWageBearer] = useState<'minimart' | 'resort'>('minimart');
+  const [offsetLoanId, setOffsetLoanId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payNote, setPayNote] = useState('');
   const [isPaying, setIsPaying] = useState(false);
@@ -173,6 +220,8 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
     const rawName = nameRef.current?.value.trim() || '';
     const rawPhone = phoneRef.current?.value.trim() || '';
     const rawRoom = roomRef.current?.value.trim() || '';
+    const rawLimit = creditLimitRef.current?.value.trim() || '';
+    const parsedLimit = rawLimit ? Number(rawLimit) : 0;
 
     if (!rawName) {
       showToast('err', 'กรุณากรอกชื่อลูกหนี้');
@@ -191,6 +240,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
           addGroup === 'resort_guest' && selectedBookingId
             ? selectedBookingId
             : undefined,
+        creditLimit: !Number.isNaN(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined,
       });
       setIsAddOpen(false);
       setSelectedBookingId('');
@@ -200,6 +250,39 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       showToast('err', msg);
     } finally {
       setIsSavingDebtor(false);
+    }
+  };
+
+  const handleSaveEditDebtor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    if (!editName.trim()) {
+      showToast('err', 'กรุณากรอกชื่อลูกหนี้');
+      return;
+    }
+    const parsedLimit = editCreditLimit.trim() ? Number(editCreditLimit) : 0;
+    if (Number.isNaN(parsedLimit) || parsedLimit < 0) {
+      showToast('err', 'กรุณากรอกวงเงินเครดิตให้ถูกต้อง');
+      return;
+    }
+    setIsUpdatingDebtor(true);
+    try {
+      await updatePosDebtor(editTarget.id, {
+        name: editName.trim(),
+        phone: editPhone.trim(),
+        group: editGroup,
+        linkedRoomNumber: editGroup === 'resort_guest' ? editRoom.trim() : '',
+        creditLimit: parsedLimit,
+      });
+      setEditTarget(null);
+      showToast('ok', 'อัปเดตข้อมูลและวงเงินเครดิตเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'อัปเดตข้อมูลไม่สำเร็จ'
+      );
+    } finally {
+      setIsUpdatingDebtor(false);
     }
   };
 
@@ -252,24 +335,35 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       return;
     }
 
+    const selectedLoan =
+      payMethod === 'wage_deduction' && wageBearer === 'resort' && offsetLoanId
+        ? openLoans.find((l) => l.id === offsetLoanId)
+        : undefined;
+
     setIsPaying(true);
     try {
       await receiveDebtPayment({
         debtor: payTarget,
         amount: amt,
         method: payMethod,
+        wageBearer: payMethod === 'wage_deduction' ? wageBearer : undefined,
+        offsetLoan: selectedLoan,
         note: payNote.trim() || undefined,
         userName,
       });
       setPayTarget(null);
       setPayAmount('');
       setPayNote('');
-      showToast(
-        'ok',
-        `รับชำระหนี้ ฿${formatMoney(amt)} (${
-          payMethod === 'cash' ? 'เงินสด' : 'โอน'
-        }) เรียบร้อย`
-      );
+      setOffsetLoanId('');
+      const label =
+        payMethod === 'cash'
+          ? 'เงินสด'
+          : payMethod === 'transfer'
+          ? 'โอน'
+          : wageBearer === 'resort'
+          ? 'หักค่าแรง (ฝั่งรีสอร์ต/บ้าน)'
+          : 'หักค่าแรง (ฝั่งมินิมาร์ท)';
+      showToast('ok', `รับชำระหนี้ ฿${formatMoney(amt)} (${label}) เรียบร้อย`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'รับชำระหนี้ไม่สำเร็จ';
       showToast('err', msg);
@@ -476,6 +570,20 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                 className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
               />
             </div>
+
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                วงเงินเครดิตสูงสุด (บาท — เว้นว่างหรือ 0 = ไม่จำกัด)
+              </label>
+              <input
+                ref={creditLimitRef}
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="เช่น 1000"
+                className="w-full sm:max-w-[240px] h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm tabular-nums outline-none"
+              />
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
@@ -534,13 +642,19 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
         ) : (
           <div className="divide-y divide-black/[0.05]">
             {filteredDebtors.map((d) => {
-              const hasBalance = (d.balance || 0) > 0;
+              const bal = Math.max(0, d.balance || 0);
+              const hasBalance = bal > 0;
+              const limit = round2(d.creditLimit || 0);
+              const hasLimit = limit > 0;
+              const pct = hasLimit ? (bal / limit) * 100 : 0;
+              const isOver = hasLimit && bal >= limit;
+              const isNear = hasLimit && pct >= 80 && !isOver;
               return (
                 <div
                   key={d.id}
                   className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 space-y-1 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-[#1d1d1f] truncate">
                         {d.name}
@@ -561,12 +675,46 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                           ชำระครบแล้ว
                         </span>
                       )}
+                      {hasLimit && (
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full tabular-nums ${
+                            isOver
+                              ? 'bg-[#fdeff0] text-[#b4232c]'
+                              : isNear
+                              ? 'bg-[#fff6e5] text-[#9a5b00]'
+                              : 'bg-[#edf8f0] text-[#1d6f3a]'
+                          }`}
+                        >
+                          {isOver
+                            ? bal > limit
+                              ? `เกินวงเงิน (${Math.round(pct)}%)`
+                              : 'เต็มวงเงิน (100%)'
+                            : isNear
+                            ? `ใกล้เต็ม (${Math.round(pct)}%)`
+                            : `วงเงินปกติ (${Math.round(pct)}%)`}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[#86868b] tabular-nums">
                       {d.phone ? `${d.phone} • ` : ''}
                       ลงบิลสะสม ฿{formatMoney(d.totalCharged || 0)} • ชำระแล้ว ฿
                       {formatMoney(d.totalPaid || 0)}
+                      {hasLimit ? ` • วงเงิน ฿${formatMoney(limit)}` : ''}
                     </p>
+                    {hasLimit && (
+                      <div className="w-full max-w-xs h-1.5 rounded-full bg-black/[0.06] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isOver
+                              ? 'bg-[#d70015]'
+                              : isNear
+                              ? 'bg-[#d97706]'
+                              : 'bg-[#248a3d]'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 tabular-nums">
@@ -575,8 +723,24 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                         hasBalance ? 'text-[#b4232c]' : 'text-[#1d6f3a]'
                       }`}
                     >
-                      ฿{formatMoney(Math.max(0, d.balance || 0))}
+                      ฿{formatMoney(bal)}
                     </span>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditTarget(d);
+                        setEditName(d.name);
+                        setEditPhone(d.phone || '');
+                        setEditRoom(d.linkedRoomNumber || '');
+                        setEditGroup(d.group);
+                        setEditCreditLimit(d.creditLimit ? String(d.creditLimit) : '');
+                      }}
+                      className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                      title="แก้ไขข้อมูล / วงเงินเครดิต"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
 
                     <button
                       type="button"
@@ -593,6 +757,8 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                         onClick={() => {
                           setPayTarget(d);
                           setPayMethod('cash');
+                          setWageBearer('minimart');
+                          setOffsetLoanId('');
                           setPayAmount(String(round2(d.balance)));
                           setPayNote('');
                         }}
@@ -714,25 +880,67 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                       {detailPayments.length === 0 ? (
                         <p className="text-xs text-[#86868b]">ยังไม่มีประวัติรับชำระ</p>
                       ) : (
-                        detailPayments.map((p) => (
-                          <div
-                            key={p.id}
-                            className="rounded-2xl bg-[#edf8f0] p-3 text-xs flex items-center justify-between gap-2 tabular-nums"
-                          >
-                            <div>
-                              <p className="font-medium text-[#1d6f3a]">
-                                รับชำระ ({p.method === 'cash' ? 'เงินสด' : 'โอน'})
-                                {p.note ? ` • ${p.note}` : ''}
-                              </p>
-                              <p className="text-[11px] text-[#1d6f3a]/75">
-                                {formatDateTimeShort(p.createdAt)} • โดย {p.createdBy}
-                              </p>
+                        detailPayments.map((p) => {
+                          const isWage = p.method === 'wage_deduction';
+                          return (
+                            <div
+                              key={p.id}
+                              className={`rounded-2xl p-3 text-xs space-y-1 tabular-nums ${
+                                isWage ? 'bg-[#f3e8ff]/75' : 'bg-[#edf8f0]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={`font-semibold ${
+                                        isWage ? 'text-[#6b21a8]' : 'text-[#1d6f3a]'
+                                      }`}
+                                    >
+                                      {isWage
+                                        ? 'หักค่าแรง'
+                                        : p.method === 'cash'
+                                        ? 'รับชำระ (เงินสด)'
+                                        : 'รับชำระ (โอน)'}
+                                    </span>
+                                    {isWage && (
+                                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/80 text-[#6b21a8]">
+                                        {p.wageBearer === 'resort'
+                                          ? p.offsetLoanLenderName
+                                            ? `ฝั่งบ้าน • หักกลบทุน ${p.offsetLoanLenderName}`
+                                            : 'ฝั่งบ้าน/รีสอร์ต'
+                                          : 'ฝั่งมินิมาร์ท'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p
+                                    className={`text-[11px] ${
+                                      isWage ? 'text-[#6b21a8]/80' : 'text-[#1d6f3a]/75'
+                                    }`}
+                                  >
+                                    {formatDateTimeShort(p.createdAt)} • โดย {p.createdBy}
+                                    {p.note ? ` • ${p.note}` : ''}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`font-bold shrink-0 ${
+                                    isWage ? 'text-[#6b21a8]' : 'text-[#1d6f3a]'
+                                  }`}
+                                >
+                                  -฿{formatMoney(p.amount)}
+                                </span>
+                              </div>
+                              {p.pendingResortReimbursement && (
+                                <div className="rounded-xl bg-[#fff6e5] text-[#9a5b00] px-2.5 py-1.5 text-[10.5px] font-medium flex items-center gap-1.5">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    ฝั่งบ้าน/รีสอร์ตยังไม่ได้โอนเงินชดเชยคืนร้าน
+                                  </span>
+                                </div>
+                              )}
                             </div>
-                            <span className="font-bold text-[#1d6f3a]">
-                              -฿{formatMoney(p.amount)}
-                            </span>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   </>
@@ -768,10 +976,11 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               </p>
             </div>
 
-            <LiquidSegmentedControl<'cash' | 'transfer'>
+            <LiquidSegmentedControl<'cash' | 'transfer' | 'wage_deduction'>
               options={[
                 { value: 'cash', label: 'เงินสด' },
                 { value: 'transfer', label: 'โอนเงิน' },
+                { value: 'wage_deduction', label: 'หักค่าแรง' },
               ]}
               value={payMethod}
               onChange={setPayMethod}
@@ -779,6 +988,68 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               size="md"
               fullWidth
             />
+
+            {payMethod === 'wage_deduction' && (
+              <div className="space-y-2.5 rounded-2xl bg-[#f3e8ff]/55 border border-[#6b21a8]/15 p-3">
+                <p className="text-[11px] font-semibold text-[#6b21a8]">
+                  ผู้รับภาระค่าแรง
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWageBearer('minimart');
+                      setOffsetLoanId('');
+                    }}
+                    className={`h-8 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                      wageBearer === 'minimart'
+                        ? 'bg-[#6b21a8] text-white'
+                        : 'bg-white text-[#6b21a8] border border-[#6b21a8]/20'
+                    }`}
+                  >
+                    ฝั่งมินิมาร์ท
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWageBearer('resort')}
+                    className={`h-8 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                      wageBearer === 'resort'
+                        ? 'bg-[#6b21a8] text-white'
+                        : 'bg-white text-[#6b21a8] border border-[#6b21a8]/20'
+                    }`}
+                  >
+                    ฝั่งรีสอร์ต/บ้าน
+                  </button>
+                </div>
+
+                {wageBearer === 'resort' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] text-[#6b21a8]">
+                      เลือกเจ้าหนี้เงินยืมทุนเพื่อหักกลบ (ไม่บังคับ)
+                    </label>
+                    <select
+                      value={offsetLoanId}
+                      onChange={(e) => setOffsetLoanId(e.target.value)}
+                      className="w-full h-9 px-3 rounded-full bg-white text-[11px] text-[#1d1d1f] outline-none border border-[#6b21a8]/20"
+                    >
+                      <option value="">
+                        -- ไม่หักกลบ (รอฝั่งบ้านโอนเงินชดเชยคืนร้าน) --
+                      </option>
+                      {openLoans.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.lenderName} (คงค้าง ฿{formatMoney(l.remainingAmount)})
+                        </option>
+                      ))}
+                    </select>
+                    {!offsetLoanId && (
+                      <p className="text-[10.5px] text-[#9a5b00] bg-[#fff6e5] rounded-xl px-2.5 py-1.5">
+                        ระบบจะขึ้นเตือนในประวัติว่า "ฝั่งบ้าน/รีสอร์ตยังไม่ได้โอนเงินชดเชยคืนร้าน"
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -807,20 +1078,51 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">
-                หมายเหตุ (ถ้ามี)
+                หมายเหตุ (เช่น ทำงานอะไร / วันที่)
               </label>
               <input
                 type="text"
                 value={payNote}
                 onChange={(e) => setPayNote(e.target.value)}
-                placeholder="เช่น จ่ายตอนเช็กเอาท์"
+                placeholder={
+                  payMethod === 'wage_deduction'
+                    ? 'เช่น ทำความสะอาดห้อง S1 วันที่ 20/12'
+                    : 'เช่น จ่ายตอนเช็กเอาท์'
+                }
                 className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-xs outline-none"
               />
             </div>
 
-            <div className="rounded-2xl bg-[#edf8f0] text-[#1d6f3a] px-3.5 py-2.5 text-[11px] leading-relaxed">
-              ระบบจะลดยอดหนี้คงค้างและบวกเงินเข้ายอดรับชำระหนี้วันนี้{' '}
-              <strong>โดยไม่บวกเป็นยอดขายซ้ำ</strong>
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 text-[11px] leading-relaxed ${
+                payMethod === 'wage_deduction'
+                  ? 'bg-[#f3e8ff] text-[#6b21a8]'
+                  : 'bg-[#edf8f0] text-[#1d6f3a]'
+              }`}
+            >
+              {payMethod === 'wage_deduction' ? (
+                wageBearer === 'minimart' ? (
+                  <>
+                    ลดยอดหนี้ + บันทึกค่าใช้จ่ายร้าน (หมวดค่าแรง) •{' '}
+                    <strong>ไม่บวกยอดขายและไม่กระทบเงินสด/บัญชีร้าน (0 บาท)</strong>
+                  </>
+                ) : offsetLoanId ? (
+                  <>
+                    ลดยอดหนี้ + หักลดยอดเงินยืมลงทุนคงค้าง •{' '}
+                    <strong>ไม่บวกยอดขายและไม่กระทบเงินสด/บัญชีร้าน (0 บาท)</strong>
+                  </>
+                ) : (
+                  <>
+                    ลดยอดหนี้ + บันทึกติดป้ายรอฝั่งบ้านโอนชดเชย •{' '}
+                    <strong>ไม่บวกยอดขายและไม่กระทบเงินสด/บัญชีร้าน (0 บาท)</strong>
+                  </>
+                )
+              ) : (
+                <>
+                  ระบบจะลดยอดหนี้คงค้างและบวกเงินเข้ายอดรับชำระหนี้วันนี้{' '}
+                  <strong>โดยไม่บวกเป็นยอดขายซ้ำ</strong>
+                </>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-1">
@@ -838,6 +1140,111 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 {isPaying ? 'กำลังบันทึก...' : 'ยืนยันรับชำระหนี้'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Debtor / Credit Limit Modal */}
+      {editTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isUpdatingDebtor) setEditTarget(null);
+          }}
+        >
+          <form
+            onSubmit={handleSaveEditDebtor}
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              แก้ไขข้อมูล & วงเงินเครดิต
+            </h3>
+
+            <LiquidSegmentedControl<'resort_guest' | 'general'>
+              options={[
+                { value: 'resort_guest', label: 'แขกบ้านพัก' },
+                { value: 'general', label: 'ลูกค้าทั่วไป' },
+              ]}
+              value={editGroup}
+              onChange={setEditGroup}
+              variant="emerald"
+              size="sm"
+              fullWidth
+            />
+
+            <div>
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                ชื่อลูกหนี้ *
+              </label>
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {editGroup === 'resort_guest' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    เลขห้อง
+                  </label>
+                  <input
+                    type="text"
+                    value={editRoom}
+                    onChange={(e) => setEditRoom(e.target.value)}
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                  />
+                </div>
+              )}
+              <div className={editGroup === 'resort_guest' ? '' : 'col-span-2'}>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  เบอร์โทร
+                </label>
+                <input
+                  type="text"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                วงเงินเครดิตสูงสุด (บาท — 0 หรือว่าง = ไม่จำกัด)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={editCreditLimit}
+                onChange={(e) => setEditCreditLimit(e.target.value)}
+                placeholder="ไม่จำกัด"
+                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-semibold text-right tabular-nums outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isUpdatingDebtor}
+                onClick={() => setEditTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={isUpdatingDebtor}
+                className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingDebtor ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
               </button>
             </div>
           </form>

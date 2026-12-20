@@ -77,7 +77,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const newDebtorNameRef = useRef<HTMLInputElement>(null);
   const newDebtorRoomRef = useRef<HTMLInputElement>(null);
   const newDebtorPhoneRef = useRef<HTMLInputElement>(null);
+  const newDebtorLimitRef = useRef<HTMLInputElement>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const [approvedOverLimitKey, setApprovedOverLimitKey] = useState<string | null>(null);
 
   const [autoPrint, setAutoPrint] = useState<boolean>(() => {
     try {
@@ -177,6 +179,33 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     [debtors, selectedDebtorId]
   );
 
+  // Live Credit Limit Check
+  const creditCheck = useMemo(() => {
+    const oldBalance = round2(Math.max(0, selectedDebtor?.balance || 0));
+    const projectedBalance = round2(oldBalance + totalAmount);
+    const limit = round2(selectedDebtor?.creditLimit || 0);
+    const hasLimit = Boolean(selectedDebtor) && limit > 0;
+    const ratio = hasLimit ? projectedBalance / limit : 0;
+    const isOverLimit = hasLimit && projectedBalance > limit;
+    const isNearLimit = hasLimit && !isOverLimit && ratio >= 0.8;
+    const overAmount = isOverLimit ? round2(projectedBalance - limit) : 0;
+    const approvalKey = selectedDebtor ? `${selectedDebtor.id}:${totalAmount}` : '';
+    return {
+      oldBalance,
+      projectedBalance,
+      limit,
+      hasLimit,
+      pct: Math.round(ratio * 100),
+      isOverLimit,
+      isNearLimit,
+      overAmount,
+      approvalKey,
+    };
+  }, [selectedDebtor, totalAmount]);
+
+  const isOverLimitApproved =
+    !creditCheck.isOverLimit || approvedOverLimitKey === creditCheck.approvalKey;
+
   const addProductToCart = (product: PosProduct, qtyToAdd = 1) => {
     setCart((prev) => {
       const idx = prev.findIndex((e) => e.product.id === product.id);
@@ -245,6 +274,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     const rawName = newDebtorNameRef.current?.value.trim() || '';
     const rawRoom = newDebtorRoomRef.current?.value.trim() || '';
     const rawPhone = newDebtorPhoneRef.current?.value.trim() || '';
+    const rawLimit = newDebtorLimitRef.current?.value.trim() || '';
+    const parsedLimit = rawLimit ? Number(rawLimit) : 0;
 
     if (!rawName) {
       showToast('err', 'กรุณากรอกชื่อลูกหนี้');
@@ -258,12 +289,14 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
         group: newDebtorGroup,
         linkedRoomNumber: rawRoom || undefined,
         phone: rawPhone || undefined,
+        creditLimit: !Number.isNaN(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined,
       });
       setSelectedDebtorId(created.id);
       setIsQuickDebtorOpen(false);
       if (newDebtorNameRef.current) newDebtorNameRef.current.value = '';
       if (newDebtorRoomRef.current) newDebtorRoomRef.current.value = '';
       if (newDebtorPhoneRef.current) newDebtorPhoneRef.current.value = '';
+      if (newDebtorLimitRef.current) newDebtorLimitRef.current.value = '';
       showToast('ok', `เพิ่มลูกหนี้ "${created.name}" แล้ว`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'เพิ่มลูกหนี้ไม่สำเร็จ';
@@ -288,6 +321,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       showToast('err', 'กรุณาเลือกลูกหนี้ก่อนลงบิล');
       return;
     }
+    if (paymentMethod === 'credit' && creditCheck.isOverLimit && !isOverLimitApproved) {
+      showToast('err', 'กรุณาติ๊กอนุมัติให้ลงบิลเกินวงเงินเครดิตก่อนปิดบิล');
+      return;
+    }
 
     setIsSubmittingSale(true);
     try {
@@ -302,6 +339,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       setCart([]);
       setCashReceivedInput('');
       setScanInput('');
+      setApprovedOverLimitKey(null);
       setReceiptAutoPrint(autoPrint);
       setReceiptSale(sale);
       showToast(
@@ -742,15 +780,76 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                         placeholder="เบอร์โทร (ถ้ามี)"
                         className="flex-1 h-9 px-3 rounded-full bg-white text-xs outline-none border border-black/[0.06]"
                       />
-                      <button
-                        type="button"
-                        disabled={isCreatingDebtor}
-                        onClick={() => void handleCreateQuickDebtor()}
-                        className="h-9 px-4 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
-                      >
-                        {isCreatingDebtor ? '...' : 'บันทึก'}
-                      </button>
+                      <input
+                        ref={newDebtorLimitRef}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="วงเงิน (ถ้ามี)"
+                        className="w-28 h-9 px-3 rounded-full bg-white text-xs outline-none border border-black/[0.06] tabular-nums"
+                      />
                     </div>
+                    <button
+                      type="button"
+                      disabled={isCreatingDebtor}
+                      onClick={() => void handleCreateQuickDebtor()}
+                      className="w-full h-9 px-4 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {isCreatingDebtor ? 'กำลังบันทึก...' : 'บันทึกลูกหนี้ใหม่'}
+                    </button>
+                  </div>
+                )}
+
+                {selectedDebtor && (
+                  <div className="space-y-2 tabular-nums">
+                    <div className="rounded-2xl bg-[#f5f5f7] border border-black/[0.05] px-3.5 py-2.5 text-[11px] flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[#6e6e73]">
+                        ค้างเดิม ฿{formatMoney(creditCheck.oldBalance)} + บิลนี้ ฿
+                        {formatMoney(totalAmount)}
+                      </span>
+                      <span className="font-bold text-[#1d1d1f]">
+                        = ฿{formatMoney(creditCheck.projectedBalance)}
+                        {creditCheck.hasLimit
+                          ? ` / ฿${formatMoney(creditCheck.limit)}`
+                          : ' (ไม่จำกัด)'}
+                      </span>
+                    </div>
+
+                    {creditCheck.isNearLimit && (
+                      <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/30 text-[#9a5b00] px-3.5 py-2 text-[11px] font-medium flex items-center gap-2">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          ใกล้เต็มวงเงินเครดิตแล้ว ({creditCheck.pct}% ของวงเงิน ฿
+                          {formatMoney(creditCheck.limit)})
+                        </span>
+                      </div>
+                    )}
+
+                    {creditCheck.isOverLimit && (
+                      <div className="rounded-2xl bg-[#fdeff0] border border-[#d70015]/25 text-[#b4232c] px-3.5 py-2.5 space-y-2 text-[11px]">
+                        <div className="flex items-start gap-2 font-semibold">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>
+                            เกินวงเงินเครดิต ฿{formatMoney(creditCheck.overAmount)} (
+                            {creditCheck.pct}% ของวงเงิน ฿
+                            {formatMoney(creditCheck.limit)})
+                          </span>
+                        </div>
+                        <label className="flex items-center gap-2 cursor-pointer font-medium text-[#1d1d1f] bg-white/80 rounded-xl px-2.5 py-2">
+                          <input
+                            type="checkbox"
+                            checked={isOverLimitApproved}
+                            onChange={(e) =>
+                              setApprovedOverLimitKey(
+                                e.target.checked ? creditCheck.approvalKey : null
+                              )
+                            }
+                            className="w-4 h-4 accent-[#b4232c] rounded cursor-pointer"
+                          />
+                          <span>อนุมัติให้ลงบิลเกินวงเงินสำหรับบิลนี้</span>
+                        </label>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -762,7 +861,13 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
 
             <button
               type="button"
-              disabled={isSubmittingSale || liveCart.length === 0}
+              disabled={
+                isSubmittingSale ||
+                liveCart.length === 0 ||
+                (paymentMethod === 'credit' &&
+                  creditCheck.isOverLimit &&
+                  !isOverLimitApproved)
+              }
               onClick={() => void handleCompleteSale()}
               className="w-full h-12 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-white text-sm font-semibold cursor-pointer disabled:opacity-40 transition-all tabular-nums"
             >

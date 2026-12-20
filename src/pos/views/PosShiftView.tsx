@@ -112,8 +112,10 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
     );
     const debtRepaidCash = round2(dailySummary?.debtRepaidCash ?? 0);
     const debtRepaidTransfer = round2(dailySummary?.debtRepaidTransfer ?? 0);
+    const debtRepaidWage = round2(dailySummary?.debtRepaidWage ?? 0);
     const openingFloat = round2(activeOpenShift?.openingFloat ?? 0);
 
+    // STRICT: Wage deduction NEVER enters cash drawer expected cash
     const expectedCash = round2(openingFloat + netCashSales + debtRepaidCash);
     const totalTransferToday = round2(transferSales + debtRepaidTransfer);
 
@@ -125,6 +127,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
       creditSales,
       debtRepaidCash,
       debtRepaidTransfer,
+      debtRepaidWage,
       totalTransferToday,
       openingFloat,
       expectedCash,
@@ -221,6 +224,11 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           <p className="text-xl font-bold text-[#1d6f3a] mt-0.5">
             ฿{formatMoney(calc.debtRepaidCash + calc.debtRepaidTransfer)}
           </p>
+          {calc.debtRepaidWage > 0 && (
+            <p className="text-[10.5px] text-[#6b21a8] font-medium mt-0.5">
+              + หักค่าแรง ฿{formatMoney(calc.debtRepaidWage)} (ไม่เข้าเก๊ะ)
+            </p>
+          )}
         </div>
       </div>
 
@@ -338,6 +346,11 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
               <span>ยอดขายโอน: ฿{formatMoney(calc.transferSales)}</span>
               <span>รับหนี้โอน: ฿{formatMoney(calc.debtRepaidTransfer)}</span>
               <span>ลงบิลใหม่: ฿{formatMoney(calc.creditSales)}</span>
+              {calc.debtRepaidWage > 0 && (
+                <span className="text-[#6b21a8] font-medium">
+                  รับหนี้หักค่าแรง: ฿{formatMoney(calc.debtRepaidWage)} (ไม่รวมในเก๊ะ)
+                </span>
+              )}
             </div>
           </div>
 
