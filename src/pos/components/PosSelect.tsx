@@ -60,7 +60,7 @@ export const PosSelect: React.FC<PosSelectProps> = ({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full h-11 px-4 rounded-xl bg-[#F2F4F7] hover:bg-[#EAECEF] focus:bg-white border border-black/[0.06] focus:border-[#007AFF]/50 text-left text-sm text-[#1d1d1f] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none ${buttonClassName}`}
+        className={`w-full h-11 px-4 rounded-full bg-[#F2F4F7] hover:bg-[#EAECEF] focus:bg-white border border-black/[0.06] focus:border-[#007AFF]/50 text-left text-sm text-[#1d1d1f] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none ${buttonClassName}`}
       >
         <span
           className={`truncate ${

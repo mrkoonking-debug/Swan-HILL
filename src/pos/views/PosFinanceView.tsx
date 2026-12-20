@@ -717,7 +717,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             <button
               type="submit"
               disabled={isSavingBorrow}
-              className="w-full sm:w-auto h-11 px-6 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
+              className="w-full sm:w-auto h-11 px-6 rounded-full bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {isSavingBorrow ? 'กำลังบันทึก...' : 'บันทึกเงินยืมลงทุน'}
             </button>
@@ -921,7 +921,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             <button
               type="submit"
               disabled={isSavingExpense}
-              className="w-full sm:w-auto h-11 px-6 rounded-2xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
+              className="w-full sm:w-auto h-11 px-6 rounded-full bg-[#007AFF] hover:bg-[#0066D6] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {isSavingExpense
                 ? 'กำลังบันทึก...'

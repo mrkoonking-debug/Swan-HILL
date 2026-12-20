@@ -410,7 +410,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCsvOpen(true)}
-              className="h-11 px-4 rounded-xl bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="h-11 px-4 rounded-full bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Upload className="w-4 h-4" />
               <span>นำเข้า CSV</span>
@@ -418,7 +418,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <button
               type="button"
               onClick={() => openNewForm('')}
-              className="h-11 px-5 rounded-xl bg-[#D97706] hover:bg-[#B45309] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+              className="h-11 px-5 rounded-full bg-[#D97706] hover:bg-[#B45309] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>เพิ่มสินค้าใหม่</span>
@@ -440,7 +440,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
-                className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
+                className="w-full h-11 pl-10 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
               />
             </div>
 
@@ -608,7 +608,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingProduct}
-                    className="h-10 px-5 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+                    className="h-10 px-5 rounded-full bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-xs"
                   >
                     {isSavingProduct ? 'กำลังบันทึก...' : 'บันทึกสินค้า'}
                   </button>
@@ -996,7 +996,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           <button
             type="submit"
             disabled={!isOnline || isReceiving || !selectedProduct || stockCalc.addedQty <= 0}
-            className="w-full h-13 rounded-2xl bg-[#28A745] hover:bg-[#218838] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all shadow-sm"
+            className="w-full h-13 rounded-full bg-[#28A745] hover:bg-[#218838] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all shadow-sm"
           >
             {isReceiving ? 'กำลังบันทึกรับของเข้า...' : 'ยืนยันรับของเข้าและอัปเดตทุนเฉลี่ย'}
           </button>

@@ -470,7 +470,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           <button
             type="button"
             onClick={toggleAutoPrint}
-            className={`h-11 px-4 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`h-11 px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
               autoPrint
                 ? 'bg-[#EEF5FF] text-[#1D4ED8]'
                 : 'bg-white text-[#475467] hover:bg-[#F2F4F7] border border-black/[0.06]'
@@ -485,7 +485,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             <button
               type="button"
               onClick={() => setIsScannerOpen(true)}
-              className="h-11 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-xs transition-all"
+              className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-xs transition-all"
             >
               <Camera className="w-4.5 h-4.5" />
               <span>สแกนกล้อง</span>
@@ -510,7 +510,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   onChange={(e) => setScanInput(e.target.value)}
                   onKeyDown={handleScanKeyDown}
                   placeholder="ยิงบาร์โค้ด USB แล้วกด Enter หรือพิมพ์ชื่อสินค้า..."
-                  className="w-full h-12 pl-12 pr-4 rounded-xl bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 focus:ring-4 focus:ring-[#2563EB]/10 text-base text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
+                  className="w-full h-12 pl-12 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 focus:ring-4 focus:ring-[#2563EB]/10 text-base text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
                 />
               </div>
 
@@ -687,15 +687,25 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </span>
             </div>
 
-            {/* Payment Method — Balanced Squircle Soft-Borderless */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Payment Method — Sliding Capsule Track */}
+            <div className="relative p-1 rounded-full bg-[#E5E8EE] grid grid-cols-3 gap-0">
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full shadow-[0_2px_8px_rgba(15,23,42,0.16)] transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  paymentMethod === 'cash'
+                    ? 'bg-[#16A34A] translate-x-0'
+                    : paymentMethod === 'transfer'
+                    ? 'bg-[#2563EB] translate-x-full'
+                    : 'bg-[#D97706] translate-x-[200%]'
+                }`}
+              />
               <button
                 type="button"
                 onClick={() => setPaymentMethod('cash')}
-                className={`h-11 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                className={`relative z-10 h-10 rounded-full text-sm font-semibold cursor-pointer transition-colors duration-200 ${
                   paymentMethod === 'cash'
-                    ? 'bg-[#16A34A] text-white shadow-xs'
-                    : 'bg-[#F2F4F7] text-[#344054] hover:bg-[#DCFCE7]'
+                    ? 'text-white'
+                    : 'text-[#475467] hover:text-[#1d1d1f]'
                 }`}
               >
                 เงินสด
@@ -703,10 +713,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPaymentMethod('transfer')}
-                className={`h-11 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                className={`relative z-10 h-10 rounded-full text-sm font-semibold cursor-pointer transition-colors duration-200 ${
                   paymentMethod === 'transfer'
-                    ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'bg-[#F2F4F7] text-[#344054] hover:bg-[#DBEAFE]'
+                    ? 'text-white'
+                    : 'text-[#475467] hover:text-[#1d1d1f]'
                 }`}
               >
                 โอน
@@ -714,21 +724,21 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPaymentMethod('credit')}
-                className={`h-11 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                className={`relative z-10 h-10 rounded-full text-sm font-semibold cursor-pointer transition-colors duration-200 ${
                   paymentMethod === 'credit'
-                    ? 'bg-[#D97706] text-white shadow-xs'
-                    : 'bg-[#F2F4F7] text-[#344054] hover:bg-[#FEF3C7]'
+                    ? 'text-white'
+                    : 'text-[#475467] hover:text-[#1d1d1f]'
                 }`}
               >
                 ลงบิล
               </button>
             </div>
 
-            {/* Cash Options — Flush Alignment + Borderless Pastel Thai Banknotes */}
+            {/* Cash Options — Flush Alignment + Borderless Pastel Capsule Banknotes */}
             {paymentMethod === 'cash' && (
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-[#475467]">
+                  <label className="block text-xs font-semibold text-[#475467] px-1">
                     รับเงิน (บาท)
                   </label>
                   <input
@@ -738,14 +748,14 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                     value={cashReceivedInput}
                     onChange={(e) => setCashReceivedInput(e.target.value)}
                     placeholder={String(totalAmount)}
-                    className="w-full h-12 px-4 rounded-xl bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#16A34A]/50 text-xl font-extrabold text-right tabular-nums outline-none transition-all"
+                    className="w-full h-12 px-5 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#16A34A]/50 text-xl font-extrabold text-right tabular-nums outline-none transition-all"
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setCashReceivedInput(String(totalAmount))}
-                    className="h-11 rounded-xl bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-bold active:scale-[0.97] transition-all cursor-pointer"
+                    className="h-11 rounded-full bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-bold active:scale-[0.97] transition-all cursor-pointer"
                   >
                     พอดี
                   </button>
@@ -754,13 +764,13 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       key={note.amount}
                       type="button"
                       onClick={() => setCashReceivedInput(String(note.amount))}
-                      className={`h-11 rounded-xl text-sm font-extrabold tabular-nums active:scale-[0.97] transition-all cursor-pointer ${note.className}`}
+                      className={`h-11 rounded-full text-sm font-extrabold tabular-nums active:scale-[0.97] transition-all cursor-pointer ${note.className}`}
                     >
                       ฿{note.amount}
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center justify-between rounded-xl bg-[#ECFDF3] px-4 py-3 tabular-nums">
+                <div className="flex items-center justify-between rounded-full bg-[#ECFDF3] px-5 py-3 tabular-nums">
                   <span className="text-sm font-semibold text-[#15803D]">เงินทอน</span>
                   <span
                     className={`text-2xl font-extrabold ${
@@ -928,7 +938,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   !isOverLimitApproved)
               }
               onClick={() => void handleCompleteSale()}
-              className="w-full h-14 rounded-xl bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:bg-[#CBD5E1] disabled:text-[#64748B] disabled:cursor-not-allowed transition-all shadow-xs tabular-nums"
+              className="w-full h-14 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:bg-[#CBD5E1] disabled:text-[#64748B] disabled:cursor-not-allowed transition-all shadow-xs tabular-nums"
             >
               {isSubmittingSale
                 ? 'กำลังบันทึกบิล...'

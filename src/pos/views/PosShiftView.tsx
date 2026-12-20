@@ -319,7 +319,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           <button
             type="submit"
             disabled={isOpening}
-            className="w-full h-13 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+            className="w-full h-13 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold cursor-pointer disabled:opacity-50 shadow-xs"
           >
             {isOpening ? 'กำลังเปิดกะ...' : 'เปิดกะการทำงาน'}
           </button>
@@ -471,7 +471,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
             type="button"
             disabled={Number.isNaN(countedNum) || countedNum < 0}
             onClick={() => setConfirmCloseOpen(true)}
-            className="w-full h-13 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 shadow-xs"
+            className="w-full h-13 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 shadow-xs"
           >
             <Lock className="w-4.5 h-4.5" />
             <span>ปิดกะและบันทึกยอด</span>

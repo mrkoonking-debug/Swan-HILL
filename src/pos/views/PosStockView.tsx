@@ -367,7 +367,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
           <button
             type="submit"
             disabled={isSaving || !selectedProduct || qtyNum <= 0}
-            className="w-full h-13 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-base font-bold cursor-pointer disabled:opacity-45 shadow-xs transition-colors"
+            className="w-full h-13 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-base font-bold cursor-pointer disabled:opacity-45 shadow-xs transition-colors"
           >
             {isSaving ? 'กำลังบันทึก...' : 'ยืนยันบันทึกรายการ'}
           </button>

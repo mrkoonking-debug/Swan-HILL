@@ -495,7 +495,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
         <button
           type="button"
           onClick={openAddForm}
-          className="h-11 px-5 rounded-xl bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+          className="h-11 px-5 rounded-full bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
         >
           <Plus className="w-4 h-4" />
           <span>เพิ่มลูกหนี้</span>
@@ -796,7 +796,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                           setPayAmount(String(round2(d.balance)));
                           setPayNote('');
                         }}
-                        className="h-9 px-3.5 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                        className="h-9 px-3.5 rounded-full bg-[#28A745] hover:bg-[#218838] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
                       >
                         <Banknote className="w-3.5 h-3.5" />
                         <span>รับชำระหนี้</span>

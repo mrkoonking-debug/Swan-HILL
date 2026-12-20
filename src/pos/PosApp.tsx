@@ -92,7 +92,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         <div className="p-3.5 border-b border-[#E5E8EE]">
           <Link
             to="/dashboard"
-            className="w-full h-11 px-4 rounded-xl bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-11 px-4 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <Home className="w-4 h-4 text-[#007AFF]" />
             <span>สลับไประบบบ้านพัก</span>
@@ -109,7 +109,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-[14px] font-semibold transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full text-[14px] font-semibold transition-all duration-200 cursor-pointer ${
                   isActive
                     ? `${theme.activeBg} ${theme.activeText}`
                     : 'bg-transparent text-[#3A3A3C] hover:bg-[#F2F4F7]'
@@ -117,7 +117,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <span
-                    className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 shadow-xs ${theme.iconBg}`}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-xs ${theme.iconBg}`}
                   >
                     <Icon className="w-[18px] h-[18px]" />
                   </span>
@@ -138,7 +138,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="w-full h-10 rounded-2xl bg-[#FFEBE9] hover:bg-[#FFD8D4] text-[#C92A2A] border border-[#FFB8B2] text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            className="w-full h-10 rounded-full bg-[#FFEBE9] hover:bg-[#FFD8D4] text-[#C92A2A] border border-[#FFB8B2] text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
             <LogOut className="w-4 h-4" />
             <span>ออกจากระบบ</span>
@@ -205,14 +205,14 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`h-10 pl-2 pr-3.5 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-2 transition-colors ${
+                  className={`h-10 pl-1.5 pr-3.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-2 transition-all duration-200 ${
                     isActive
                       ? `${theme.activeBg} ${theme.activeText}`
                       : 'bg-[#F2F4F7] text-[#3A3A3C]'
                   }`}
                 >
                   <span
-                    className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${theme.iconBg}`}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${theme.iconBg}`}
                   >
                     <Icon className="w-3.5 h-3.5" />
                   </span>
