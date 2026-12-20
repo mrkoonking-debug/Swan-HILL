@@ -204,6 +204,7 @@ export interface ReceiveStockInInput {
   addedQty: number;
   unitCost: number;
   paymentSource?: 'cash' | 'transfer' | 'unpaid_capital';
+  capitalLenderName?: string;
   packNote?: string;
   note?: string;
   userName: string;
@@ -227,6 +228,12 @@ export const receiveStockIn = async (
   }
 
   const paymentSource = input.paymentSource || 'transfer';
+  const cleanLender = (input.capitalLenderName || '').trim();
+  const estAddedCost = round2(input.addedQty * input.unitCost);
+  if (paymentSource === 'unpaid_capital' && estAddedCost > 0 && !cleanLender) {
+    throw new Error('กรุณาระบุชื่อเจ้าหนี้ทุนสำหรับการรับของเข้าแบบยังไม่หักเงิน');
+  }
+
   const now = new Date().toISOString();
   const dateKey = formatLocalDate(new Date());
   const productRef = doc(db, POS_COL.products, input.productId);
@@ -234,12 +241,19 @@ export const receiveStockIn = async (
   const summaryRef = doc(db, POS_COL.dailySummaries, dateKey);
   const moveId = `mv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const moveRef = doc(db, POS_COL.stockMovements, moveId);
+  const loanDocId = cleanLender ? `loan-${sanitizeDocId(cleanLender)}` : '';
+  const loanRef = loanDocId ? doc(db, POS_COL.capitalLoans, loanDocId) : null;
 
   const result = await runTransaction(db, async (tx) => {
     const prodSnap = await tx.get(productRef);
     if (!prodSnap.exists()) {
       throw new Error('ไม่พบสินค้านี้ในระบบ');
     }
+
+    const loanSnap =
+      paymentSource === 'unpaid_capital' && loanRef
+        ? await tx.get(loanRef)
+        : null;
 
     const prod = prodSnap.data() as PosProduct;
     const oldStock = Math.max(0, prod.stockQty || 0);
@@ -268,11 +282,47 @@ export const receiveStockIn = async (
       unitCost: round2(input.unitCost),
       paymentSource,
       ...(input.packNote ? { packNote: input.packNote } : {}),
-      ...(input.note ? { note: input.note } : {}),
+      ...(input.note
+        ? { note: input.note }
+        : paymentSource === 'unpaid_capital' && cleanLender
+        ? { note: `เจ้าหนี้ทุน: ${cleanLender}` }
+        : {}),
       createdBy: input.userName,
       createdAt: now,
     };
     tx.set(moveRef, movement);
+
+    // If unpaid_capital: record matching capital loan liability atomically so Net Worth stays balanced (+Inventory - Loan = 0)
+    if (paymentSource === 'unpaid_capital' && addedCostValue > 0 && loanRef) {
+      const existingLoan = loanSnap?.exists()
+        ? (loanSnap.data() as PosCapitalLoan)
+        : null;
+      const noteText = `รับของเข้า: ${prod.name} (+${round2(input.addedQty)} ${
+        prod.unit
+      })${input.note ? ` • ${input.note}` : ''}`;
+      const txItem: PosCapitalLoanTransaction = {
+        id: `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'borrow',
+        amount: addedCostValue,
+        method: 'stock_in',
+        note: noteText,
+        createdBy: input.userName,
+        createdAt: now,
+      };
+      tx.set(
+        loanRef,
+        {
+          id: loanDocId,
+          lenderName: existingLoan?.lenderName || cleanLender,
+          borrowedAmount: increment(addedCostValue),
+          repaidAmount: increment(0),
+          remainingAmount: increment(addedCostValue),
+          transactions: arrayUnion(txItem),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
 
     tx.set(
       walletRef,
@@ -283,6 +333,9 @@ export const receiveStockIn = async (
           : {}),
         ...(paymentSource === 'transfer' && addedCostValue > 0
           ? { bankBalance: increment(-addedCostValue) }
+          : {}),
+        ...(paymentSource === 'unpaid_capital' && addedCostValue > 0
+          ? { totalLoanOutstanding: increment(addedCostValue) }
           : {}),
         updatedAt: now,
       },
@@ -791,17 +844,26 @@ export interface CsvImportResult {
   inventoryValueDelta: number;
 }
 
+export interface CsvImportFundingOptions {
+  paymentSource: 'cash' | 'transfer' | 'unpaid_capital';
+  capitalLenderName?: string;
+}
+
 export const importPosProductsBatch = async (
   rows: CsvImportProductRow[],
   existingProducts: PosProduct[],
   duplicateMode: 'skip' | 'overwrite',
-  userName: string
+  userName: string,
+  fundingOptions?: CsvImportFundingOptions
 ): Promise<CsvImportResult> => {
   if (!isOnlineNow()) {
     throw new Error(
       'ขณะนี้กำลัง Offline ไม่สามารถนำเข้าไฟล์ CSV ได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน'
     );
   }
+
+  const paymentSource = fundingOptions?.paymentSource || 'unpaid_capital';
+  const cleanLender = (fundingOptions?.capitalLenderName || '').trim();
 
   const nowDate = new Date();
   const now = nowDate.toISOString();
@@ -927,15 +989,73 @@ export const importPosProductsBatch = async (
   }
 
   if (inventoryValueDelta !== 0) {
+    if (
+      paymentSource === 'unpaid_capital' &&
+      inventoryValueDelta > 0 &&
+      !cleanLender
+    ) {
+      throw new Error(
+        'กรุณาระบุชื่อเจ้าหนี้ทุนสำหรับมูลค่าสต็อกตั้งต้นในไฟล์ CSV'
+      );
+    }
+
     batch.set(
       doc(db, POS_COL.storeWallet, 'main'),
       {
         totalInventoryCostValue: increment(inventoryValueDelta),
+        ...(paymentSource === 'cash'
+          ? { cashBalance: increment(-inventoryValueDelta) }
+          : {}),
+        ...(paymentSource === 'transfer'
+          ? { bankBalance: increment(-inventoryValueDelta) }
+          : {}),
+        ...(paymentSource === 'unpaid_capital'
+          ? { totalLoanOutstanding: increment(inventoryValueDelta) }
+          : {}),
         updatedAt: now,
       },
       { merge: true }
     );
     opCount += 1;
+
+    if (paymentSource === 'cash' && inventoryValueDelta > 0) {
+      batch.set(
+        doc(db, POS_COL.dailySummaries, dateKey),
+        {
+          dateKey,
+          cashStockIn: increment(inventoryValueDelta),
+        },
+        { merge: true }
+      );
+      opCount += 1;
+    }
+
+    if (paymentSource === 'unpaid_capital' && cleanLender && inventoryValueDelta > 0) {
+      const loanDocId = `loan-${sanitizeDocId(cleanLender)}`;
+      const txItem: PosCapitalLoanTransaction = {
+        id: `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'borrow',
+        amount: inventoryValueDelta,
+        method: 'stock_in',
+        note: `นำเข้าสินค้า CSV (ใหม่ ${importedCount} / เขียนทับ ${overwrittenCount})`,
+        createdBy: userName,
+        createdAt: now,
+      };
+      batch.set(
+        doc(db, POS_COL.capitalLoans, loanDocId),
+        {
+          id: loanDocId,
+          lenderName: cleanLender,
+          borrowedAmount: increment(inventoryValueDelta),
+          repaidAmount: increment(0),
+          remainingAmount: increment(inventoryValueDelta),
+          transactions: arrayUnion(txItem),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      opCount += 1;
+    }
   }
 
   await flushIfNeeded(true);

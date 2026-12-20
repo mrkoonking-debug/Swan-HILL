@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -24,11 +24,13 @@ import {
   round2,
   sanitizeDocId,
   savePosProduct,
+  subscribeToPosCapitalLoans,
   updatePosProductFlags,
 } from '../services/posFirestore';
 import {
   POS_CATEGORIES,
   POS_UNITS,
+  type PosCapitalLoan,
   type PosProduct,
 } from '../types';
 
@@ -81,7 +83,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [stockPaymentSource, setStockPaymentSource] = useState<
     'cash' | 'transfer' | 'unpaid_capital'
   >('transfer');
+  const [stockCapitalLender, setStockCapitalLender] = useState('');
+  const [loans, setLoans] = useState<PosCapitalLoan[]>([]);
   const [isReceiving, setIsReceiving] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeToPosCapitalLoans(setLoans);
+    return () => unsub();
+  }, []);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     if (toastTimerRef.current !== null) {
@@ -335,6 +344,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       showToast('err', 'กรุณากรอกจำนวนรับเข้ามากกว่า 0');
       return;
     }
+    if (
+      stockPaymentSource === 'unpaid_capital' &&
+      stockCalc.totalCost > 0 &&
+      !stockCapitalLender.trim()
+    ) {
+      showToast('err', 'กรุณาระบุชื่อเจ้าหนี้ทุนก่อนบันทึกรับของเข้า');
+      return;
+    }
 
     setIsReceiving(true);
     try {
@@ -348,6 +365,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         addedQty: stockCalc.addedQty,
         unitCost: stockCalc.unitCost,
         paymentSource: stockPaymentSource,
+        capitalLenderName:
+          stockPaymentSource === 'unpaid_capital'
+            ? stockCapitalLender.trim()
+            : undefined,
         packNote,
         note: stockNote.trim() || undefined,
         userName,
@@ -898,8 +919,48 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 ? 'หักเงินสดออกจากเก๊ะ + หักจากเงินสดใน Wallet และสูตรปิดกะวันนี้'
                 : stockPaymentSource === 'transfer'
                 ? 'หักเงินจากบัญชีธนาคารร้านใน Wallet ให้สมดุลกับมูลค่าสต็อกที่เพิ่ม'
-                : 'ยังไม่หักเงินสด/บัญชีร้าน (เหมาะสำหรับสต็อกยกมาหรือเจ้าของควักเงินส่วนตัวก่อน)'}
+                : 'เพิ่มยอดเงินยืมลงทุนคู่กับมูลค่าสต็อกในธุรกรรมเดียวกัน (Net Worth คงเดิม 0.00 ไม่เด้งกำไรทิพย์)'}
             </p>
+
+            {stockPaymentSource === 'unpaid_capital' && (
+              <div className="rounded-2xl bg-[#f5f5f7] border border-black/[0.06] p-3 space-y-2">
+                <label className="block text-xs font-medium text-[#1d1d1f]">
+                  ชื่อเจ้าหนี้ทุน * (เลือกชื่อเดิมหรือพิมพ์ใหม่)
+                </label>
+                <input
+                  type="text"
+                  list="pos-stockin-lenders"
+                  required={stockCalc.totalCost > 0}
+                  value={stockCapitalLender}
+                  onChange={(e) => setStockCapitalLender(e.target.value)}
+                  placeholder="เช่น คิง, แม่, พ่อ"
+                  className="w-full h-10 px-4 rounded-full bg-white border border-black/[0.08] text-sm text-[#1d1d1f] outline-none"
+                />
+                <datalist id="pos-stockin-lenders">
+                  {loans.map((l) => (
+                    <option key={l.id} value={l.lenderName} />
+                  ))}
+                </datalist>
+                {loans.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {loans.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setStockCapitalLender(l.lenderName)}
+                        className={`h-7 px-3 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                          stockCapitalLender.trim() === l.lenderName
+                            ? 'bg-[#1d1d1f] text-white'
+                            : 'bg-white text-[#6e6e73] border border-black/[0.08] hover:text-[#1d1d1f]'
+                        }`}
+                      >
+                        {l.lenderName}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div>
@@ -1032,6 +1093,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         isOpen={isCsvOpen}
         onClose={() => setIsCsvOpen(false)}
         existingProducts={products}
+        loans={loans}
         isOnline={isOnline}
         userName={userName}
         onImported={(summaryText) => showToast('ok', summaryText)}

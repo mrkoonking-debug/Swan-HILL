@@ -803,6 +803,8 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                                 ? 'เงินสด'
                                 : tx.method === 'transfer'
                                 ? 'โอน'
+                                : tx.method === 'stock_in'
+                                ? 'ทุนของเข้า'
                                 : 'หักค่าแรง'}
                               ) •{' '}
                               {formatThaiDate(tx.createdAt)}

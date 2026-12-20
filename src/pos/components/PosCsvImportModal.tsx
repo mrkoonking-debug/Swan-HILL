@@ -10,15 +10,22 @@ import {
 } from 'lucide-react';
 import {
   importPosProductsBatch,
+  round2,
   sanitizeDocId,
   type CsvImportProductRow,
 } from '../services/posFirestore';
-import { POS_CATEGORIES, POS_UNITS, type PosProduct } from '../types';
+import {
+  POS_CATEGORIES,
+  POS_UNITS,
+  type PosCapitalLoan,
+  type PosProduct,
+} from '../types';
 
 interface PosCsvImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingProducts: PosProduct[];
+  loans: PosCapitalLoan[];
   isOnline: boolean;
   userName: string;
   onImported: (summaryText: string) => void;
@@ -136,6 +143,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   isOpen,
   onClose,
   existingProducts,
+  loans,
   isOnline,
   userName,
   onImported,
@@ -144,36 +152,63 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
+  const [fundingSource, setFundingSource] = useState<
+    'cash' | 'transfer' | 'unpaid_capital'
+  >('unpaid_capital');
+  const [lenderName, setLenderName] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
 
-  const existingBarcodeSet = useMemo(() => {
-    const s = new Set<string>();
+  const existingByKey = useMemo(() => {
+    const m = new Map<string, PosProduct>();
     existingProducts.forEach((p) => {
-      s.add(p.id);
+      m.set(p.id, p);
       if (p.barcode) {
-        s.add(p.barcode.trim());
-        s.add(sanitizeDocId(p.barcode));
+        m.set(p.barcode.trim(), p);
+        m.set(sanitizeDocId(p.barcode), p);
       }
     });
-    return s;
+    return m;
   }, [existingProducts]);
 
   const stats = useMemo(() => {
     let invalidCount = 0;
     let duplicateCount = 0;
     let readyCount = 0;
+    let estimatedInventoryDelta = 0;
     parsedRows.forEach((r) => {
-      if (r.errors.length > 0) invalidCount += 1;
-      else if (r.isDuplicate) {
+      if (r.errors.length > 0) {
+        invalidCount += 1;
+        return;
+      }
+      if (r.isDuplicate) {
         duplicateCount += 1;
-        if (duplicateMode === 'overwrite') readyCount += 1;
+        if (duplicateMode === 'overwrite') {
+          readyCount += 1;
+          const existing = r.barcode
+            ? existingByKey.get(r.barcode) ||
+              existingByKey.get(sanitizeDocId(r.barcode))
+            : undefined;
+          const oldVal = existing
+            ? Math.max(0, existing.stockQty || 0) *
+              Math.max(0, existing.costAvg || 0)
+            : 0;
+          const newVal = Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
+          estimatedInventoryDelta += newVal - oldVal;
+        }
       } else {
         readyCount += 1;
+        estimatedInventoryDelta +=
+          Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
       }
     });
-    return { invalidCount, duplicateCount, readyCount };
-  }, [parsedRows, duplicateMode]);
+    return {
+      invalidCount,
+      duplicateCount,
+      readyCount,
+      estimatedInventoryDelta: round2(estimatedInventoryDelta),
+    };
+  }, [parsedRows, duplicateMode, existingByKey]);
 
   if (!isOpen) return null;
 
@@ -239,8 +274,8 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         const sanitized = barcode ? sanitizeDocId(barcode) : '';
         const isDuplicate =
           Boolean(barcode) &&
-          (existingBarcodeSet.has(barcode) ||
-            existingBarcodeSet.has(sanitized) ||
+          (existingByKey.has(barcode) ||
+            existingByKey.has(sanitized) ||
             seenInFile.has(sanitized));
         if (barcode && errors.length === 0) {
           seenInFile.add(sanitized);
@@ -293,6 +328,17 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
 
     if (validRows.length === 0) return;
 
+    if (
+      fundingSource === 'unpaid_capital' &&
+      stats.estimatedInventoryDelta > 0 &&
+      !lenderName.trim()
+    ) {
+      setParseError(
+        'กรุณาระบุชื่อเจ้าหนี้ทุนสำหรับมูลค่าสต็อกตั้งต้นในไฟล์ CSV เพื่อไม่ให้ Net Worth เด้งกำไรทิพย์'
+      );
+      return;
+    }
+
     setIsImporting(true);
     setParseError(null);
     try {
@@ -300,7 +346,12 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         validRows,
         existingProducts,
         duplicateMode,
-        userName
+        userName,
+        {
+          paymentSource: fundingSource,
+          capitalLenderName:
+            fundingSource === 'unpaid_capital' ? lenderName.trim() : undefined,
+        }
       );
       const summary = `นำเข้าสำเร็จ ${res.importedCount} • เขียนทับ ${res.overwrittenCount} • ข้าม ${res.skippedCount}`;
       onImported(summary);
@@ -438,6 +489,95 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Funding source for initial CSV stock cost */}
+            {stats.estimatedInventoryDelta > 0 && (
+              <div className="rounded-2xl bg-[#f5f5f7] border border-black/[0.06] p-3.5 space-y-2.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#1d1d1f]">
+                    แหล่งเงินสำหรับมูลค่าสต็อกตั้งต้น
+                  </span>
+                  <span className="font-bold text-[#1d1d1f] tabular-nums">
+                    ฿{stats.estimatedInventoryDelta.toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFundingSource('unpaid_capital')}
+                    className={`h-8 px-3 rounded-full text-[11px] font-medium cursor-pointer ${
+                      fundingSource === 'unpaid_capital'
+                        ? 'bg-[#1d1d1f] text-white'
+                        : 'bg-white text-[#6e6e73] border border-black/[0.08]'
+                    }`}
+                  >
+                    ยังไม่หักเงิน/ทุนลงเพิ่ม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFundingSource('transfer')}
+                    className={`h-8 px-3 rounded-full text-[11px] font-medium cursor-pointer ${
+                      fundingSource === 'transfer'
+                        ? 'bg-[#1d1d1f] text-white'
+                        : 'bg-white text-[#6e6e73] border border-black/[0.08]'
+                    }`}
+                  >
+                    หักบัญชีร้าน
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFundingSource('cash')}
+                    className={`h-8 px-3 rounded-full text-[11px] font-medium cursor-pointer ${
+                      fundingSource === 'cash'
+                        ? 'bg-[#1d1d1f] text-white'
+                        : 'bg-white text-[#6e6e73] border border-black/[0.08]'
+                    }`}
+                  >
+                    หักเงินสดในเก๊ะ
+                  </button>
+                </div>
+
+                {fundingSource === 'unpaid_capital' && (
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      list="pos-csv-lenders"
+                      value={lenderName}
+                      onChange={(e) => setLenderName(e.target.value)}
+                      placeholder="ชื่อเจ้าหนี้ทุน * (เช่น คิง, แม่, พ่อ)"
+                      className="w-full h-9 px-3.5 rounded-full bg-white border border-black/[0.08] text-xs outline-none"
+                    />
+                    <datalist id="pos-csv-lenders">
+                      {loans.map((l) => (
+                        <option key={l.id} value={l.lenderName} />
+                      ))}
+                    </datalist>
+                    {loans.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {loans.map((l) => (
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => setLenderName(l.lenderName)}
+                            className={`h-6 px-2.5 rounded-full text-[10.5px] font-medium cursor-pointer ${
+                              lenderName.trim() === l.lenderName
+                                ? 'bg-[#1d1d1f] text-white'
+                                : 'bg-white text-[#6e6e73] border border-black/[0.08]'
+                            }`}
+                          >
+                            {l.lenderName}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-[10.5px] text-[#6e6e73]">
+                      บันทึกเป็นเงินยืมลงทุนคู่กับสต็อกตั้งต้นทันที กัน Net Worth เด้งกำไรทิพย์
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Preview Table */}
             <div className="flex-1 overflow-auto rounded-2xl border border-black/[0.06] bg-white">

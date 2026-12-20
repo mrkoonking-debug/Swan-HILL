@@ -145,7 +145,7 @@ export interface PosCapitalLoanTransaction {
   id: string;
   type: 'borrow' | 'repay';
   amount: number;
-  method: 'cash' | 'transfer' | 'wage_deduction';
+  method: 'cash' | 'transfer' | 'wage_deduction' | 'stock_in';
   note?: string;
   createdBy: string;
   createdAt: string;
