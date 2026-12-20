@@ -457,17 +457,26 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
 
           {/* Counted Cash Input */}
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[#6e6e73]">
-              เงินสดที่นับได้จริงตอนปิดกะ (บาท) *
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-[#6e6e73]">
+                เงินสดที่นับได้จริงตอนปิดกะ (บาท) *
+              </label>
+              <button
+                type="button"
+                onClick={() => setCountedCashInput(String(calc.expectedCash))}
+                className="h-7 px-3 rounded-full bg-[#EBF8F6] hover:bg-[#D4F0EB] text-[#0F766E] text-[11px] font-semibold cursor-pointer transition-colors tabular-nums"
+              >
+                เติมยอดตรงตามที่ควรมี (฿{formatMoney(calc.expectedCash)})
+              </button>
+            </div>
             <input
               type="number"
               min="0"
               step="0.01"
               value={countedCashInput}
               onChange={(e) => setCountedCashInput(e.target.value)}
-              placeholder={`ควรมี ฿${formatMoney(calc.expectedCash)}`}
-              className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
+              placeholder="พิมพ์ยอดเงินสดที่นับได้จริง..."
+              className="w-full h-12 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
             />
             {cashDiff !== null && (
               <div className="flex items-center justify-between rounded-2xl px-4 py-2.5 text-xs font-semibold tabular-nums bg-[#f5f5f7]">

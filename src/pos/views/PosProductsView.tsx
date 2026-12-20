@@ -474,7 +474,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={handleSearchKeyDown}
-                  placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
+                  placeholder="ค้นหาชื่อ หรือบาร์โค้ด..."
                   className="w-full h-11 pl-10 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
                 />
               </div>

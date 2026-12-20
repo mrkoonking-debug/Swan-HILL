@@ -83,7 +83,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   };
 
   return (
-    <div className="flex h-screen bg-[#ECEEF2] text-[#1d1d1f] overflow-hidden font-['Prompt']">
+    <div className="fixed inset-0 md:static flex h-[100dvh] w-full max-w-[100vw] bg-[#ECEEF2] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt']">
       {/* Desktop Sidebar — iOS Settings Style */}
       <aside className="hidden md:flex w-64 bg-white border-r border-[#D5D9E0] flex-col h-screen sticky top-0 shrink-0 shadow-[2px_0_16px_-8px_rgba(15,23,42,0.08)]">
         <div className="px-5 h-16 border-b border-[#E5E8EE] flex items-center justify-between gap-2">
@@ -220,7 +220,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
           </div>
         </header>
 
-        <main className="flex-1 p-3 sm:p-5 md:p-6 pb-24 md:pb-6 overflow-y-auto max-w-6xl w-full mx-auto">
+        <main className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 sm:p-5 md:p-6 pb-28 md:pb-8 max-w-6xl mx-auto">
           {activeTab === 'checkout' ? (
             <PosCheckoutView
               products={products}
@@ -260,81 +260,86 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (4 big iOS-style buttons) */}
-      <nav
-        aria-label="เมนูหลักมือถือ"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-xl border-t border-[#D5D9E0] shadow-[0_-4px_20px_-8px_rgba(15,23,42,0.12)] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="grid grid-cols-4 gap-1">
-          {[
-            { id: 'checkout' as PosTab, label: 'ขายหน้าร้าน', icon: ShoppingCart },
-            { id: 'products' as PosTab, label: 'สินค้า', icon: Package },
-            { id: 'stock' as PosTab, label: 'สต็อก', icon: ArrowLeftRight },
-          ].map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            const theme = POS_NAV_THEME[item.id];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setIsMobileDrawerOpen(false);
-                }}
-                className="flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl cursor-pointer active:scale-95 transition-transform"
-              >
-                <span
-                  className={`w-10 h-7 rounded-full flex items-center justify-center transition-colors ${
-                    isActive ? theme.iconBg : 'bg-transparent text-[#667085]'
-                  }`}
-                >
-                  <Icon className="w-[19px] h-[19px]" />
-                </span>
-                <span
-                  className={`text-[11px] font-semibold leading-none ${
-                    isActive ? theme.activeText : 'text-[#667085]'
-                  }`}
-                >
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
+      {/* Mobile Floating Frosted-Glass Capsule Bottom Bar (4 frequent shortcuts, matching Resort PMS style) */}
+      {(() => {
+        const bottomShortcuts: {
+          id: PosTab;
+          label: string;
+          icon: React.FC<{ className?: string }>;
+        }[] = [
+          { id: 'checkout', label: 'ขายหน้าร้าน', icon: ShoppingCart },
+          { id: 'products', label: 'สินค้า', icon: Package },
+          { id: 'debtors', label: 'ลงบิล', icon: Users },
+          { id: 'shift', label: 'ปิดกะ', icon: Clock },
+        ];
+        const activeIdx = bottomShortcuts.findIndex((s) => s.id === activeTab);
+        const activeTheme =
+          activeIdx >= 0 ? POS_NAV_THEME[bottomShortcuts[activeIdx].id] : null;
 
-          {(() => {
-            const isDrawerTabActive =
-              activeTab === 'debtors' ||
-              activeTab === 'shift' ||
-              activeTab === 'finance';
-            const activeMenu = isDrawerTabActive || isMobileDrawerOpen;
-            return (
-              <button
-                type="button"
-                onClick={() => setIsMobileDrawerOpen(true)}
-                className="flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl cursor-pointer active:scale-95 transition-transform"
+        return (
+          <nav
+            aria-label="ทางลัดหลักมือถือ"
+            className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-0 z-40 px-3 pointer-events-none flex justify-center"
+          >
+            <div className="pointer-events-auto w-full max-w-[365px] bg-[#fbfbfd]/92 backdrop-blur-2xl border border-black/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.03)] rounded-full p-1.5 relative select-none">
+              {/* Sliding Spring Capsule Indicator */}
+              <div
+                aria-hidden="true"
+                className="absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/4)] flex items-center justify-center pointer-events-none z-10 will-change-transform"
+                style={{
+                  transform: `translate3d(${Math.max(0, activeIdx) * 100}%, 0, 0)`,
+                  opacity: activeIdx >= 0 ? 1 : 0,
+                  transition:
+                    'transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease',
+                }}
               >
-                <span
-                  className={`w-10 h-7 rounded-full flex items-center justify-center transition-colors ${
-                    activeMenu
-                      ? 'bg-[#334155] text-white'
-                      : 'bg-transparent text-[#667085]'
+                <div
+                  className={`w-[92%] h-[92%] rounded-full border border-black/[0.05] transition-colors duration-200 ${
+                    activeTheme ? activeTheme.activeBg : 'bg-[#f2f2f7]'
                   }`}
-                >
-                  <Menu className="w-[19px] h-[19px]" />
-                </span>
-                <span
-                  className={`text-[11px] font-semibold leading-none ${
-                    activeMenu ? 'text-[#1d1d1f]' : 'text-[#667085]'
-                  }`}
-                >
-                  เมนู
-                </span>
-              </button>
-            );
-          })()}
-        </div>
-      </nav>
+                />
+              </div>
+
+              {/* 4 Shortcut Buttons */}
+              <div className="grid grid-cols-4 items-center relative z-20">
+                {bottomShortcuts.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  const theme = POS_NAV_THEME[item.id];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setIsMobileDrawerOpen(false);
+                      }}
+                      className="flex flex-col items-center justify-center py-2 px-1 rounded-full transition-all duration-200 active:scale-90 cursor-pointer"
+                    >
+                      <Icon
+                        className={`w-[18px] h-[18px] transition-transform duration-300 ${
+                          isActive
+                            ? `stroke-[2.5] scale-110 ${theme.activeText}`
+                            : 'stroke-2 text-slate-400'
+                        }`}
+                      />
+                      <span
+                        className={`text-[10.5px] mt-0.5 tracking-tight whitespace-nowrap transition-colors duration-200 ${
+                          isActive
+                            ? `font-bold ${theme.activeText}`
+                            : 'font-semibold text-slate-400'
+                        }`}
+                      >
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </nav>
+        );
+      })()}
 
       {/* Mobile Left Slide-Out Drawer */}
       <div
@@ -384,14 +389,9 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
 
           <div className="flex-1 p-3.5 space-y-1.5 overflow-y-auto">
             <p className="text-[11px] font-semibold text-[#667085] px-2 pb-1">
-              บัญชีและการจัดการ
+              เมนูระบบ POS ทั้งหมด
             </p>
-            {NAV_ITEMS.filter(
-              (item) =>
-                item.id === 'debtors' ||
-                item.id === 'shift' ||
-                item.id === 'finance'
-            ).map((item) => {
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               const theme = POS_NAV_THEME[item.id];

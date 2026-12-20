@@ -7,6 +7,8 @@ interface PosReceiptModalProps {
   sale: PosSale | null;
   onClose: () => void;
   autoPrint?: boolean;
+  autoPrintEnabled?: boolean;
+  onToggleAutoPrint?: () => void;
 }
 
 const formatThaiDateTime = (iso: string): string => {
@@ -72,6 +74,8 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
   sale,
   onClose,
   autoPrint = false,
+  autoPrintEnabled = false,
+  onToggleAutoPrint,
 }) => {
   const receiptRef = useRef<HTMLDivElement>(null);
   const autoPrintedSaleIdRef = useRef<string | null>(null);
@@ -365,6 +369,25 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
             ปิดหน้าต่าง
           </button>
         </div>
+
+        {onToggleAutoPrint && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-white border border-black/[0.06]">
+            <span className="text-[11.5px] font-medium text-[#344054]">
+              พิมพ์ใบเสร็จอัตโนมัติหลังขาย (สำหรับคอม)
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoPrintEnabled}
+              onClick={onToggleAutoPrint}
+              className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer inline-flex items-center ${
+                autoPrintEnabled ? 'bg-[#16A34A] justify-end' : 'bg-black/15 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

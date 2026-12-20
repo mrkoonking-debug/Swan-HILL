@@ -4,7 +4,6 @@ import {
   Check,
   Minus,
   Plus,
-  Printer,
   Receipt,
   Search,
   ShoppingCart,
@@ -466,32 +465,16 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           size="md"
         />
 
-        <div className="flex items-center gap-2">
+        {subTab === 'sell' && (
           <button
             type="button"
-            onClick={toggleAutoPrint}
-            className={`h-11 px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              autoPrint
-                ? 'bg-[#EEF5FF] text-[#1D4ED8]'
-                : 'bg-white text-[#475467] hover:bg-[#F2F4F7] border border-black/[0.06]'
-            }`}
-            title="พิมพ์ใบเสร็จอัตโนมัติหลังขาย (สำหรับ PC)"
+            onClick={() => setIsScannerOpen(true)}
+            className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-xs transition-all"
           >
-            <Printer className="w-4 h-4" />
-            <span>Auto-Print: {autoPrint ? 'เปิด' : 'ปิด'}</span>
+            <Camera className="w-4.5 h-4.5" />
+            <span>สแกนกล้อง</span>
           </button>
-
-          {subTab === 'sell' && (
-            <button
-              type="button"
-              onClick={() => setIsScannerOpen(true)}
-              className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-xs transition-all"
-            >
-              <Camera className="w-4.5 h-4.5" />
-              <span>สแกนกล้อง</span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* SELL TAB */}
@@ -1098,6 +1081,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       <PosReceiptModal
         sale={receiptSale}
         autoPrint={receiptAutoPrint}
+        autoPrintEnabled={autoPrint}
+        onToggleAutoPrint={toggleAutoPrint}
         onClose={() => setReceiptSale(null)}
       />
 
