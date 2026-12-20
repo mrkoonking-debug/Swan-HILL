@@ -28,15 +28,12 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Format phone number input nicely on typing (e.g. 0812345678 -> 081-234-5678)
+  // Allow digits, hyphens, and spaces freely up to 10 digits (normalized on submit)
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value.replace(/[^0-9]/g, '').slice(0, 10);
-    if (val.length <= 3) {
-      setPhone(val);
-    } else if (val.length <= 6) {
-      setPhone(`${val.slice(0, 3)}-${val.slice(3)}`);
-    } else {
-      setPhone(`${val.slice(0, 3)}-${val.slice(3, 6)}-${val.slice(6)}`);
+    const raw = e.target.value.replace(/[^0-9-\s]/g, '');
+    const digits = raw.replace(/[^0-9]/g, '');
+    if (digits.length <= 10) {
+      setPhone(raw);
     }
   };
 
@@ -192,10 +189,10 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
             <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b] pointer-events-none" />
             <input
               type="tel"
-              inputMode="numeric"
+              inputMode="tel"
               value={phone}
               onChange={handlePhoneChange}
-              placeholder="เบอร์โทรศัพท์ (08X-XXX-XXXX)"
+              placeholder="เบอร์โทรศัพท์"
               autoComplete="tel"
               required
               className="w-full h-12 pl-11 pr-4 rounded-full bg-[#f5f5f7] focus:bg-white border border-transparent focus:border-black/20 focus:ring-4 focus:ring-black/[0.04] text-[15px] text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all tracking-wide"
