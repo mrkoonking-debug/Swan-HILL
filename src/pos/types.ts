@@ -123,6 +123,8 @@ export interface PosDailySummary {
   cashCapitalIn?: number;
   cashCapitalOut?: number;
   cashReimbursed?: number;
+  cashTransferIn?: number;
+  cashTransferOut?: number;
   totalExpenses: number;
   totalWriteOffCost?: number;
 }
@@ -181,6 +183,16 @@ export interface PosStoreWallet {
   totalReceivables: number;
   totalLoanOutstanding: number;
   updatedAt?: string;
+}
+
+export interface PosCashTransfer {
+  id: string;
+  dateKey: string;
+  direction: 'cash_to_bank' | 'bank_to_cash';
+  amount: number;
+  note?: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export const POS_CATEGORIES = [

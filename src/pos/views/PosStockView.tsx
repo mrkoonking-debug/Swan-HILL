@@ -6,9 +6,11 @@ import {
   PackageMinus,
   Search,
   X,
+  Camera,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
+import { PosCameraScanner } from '../components/PosCameraScanner';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
   recordStockAdjustment,
@@ -80,6 +82,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   const [qtyInput, setQtyInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   // History filter state
   const [typeFilter, setTypeFilter] = useState<'all' | PosStockMovementType>('all');
@@ -141,10 +144,8 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
     });
   }, [movements, typeFilter, historySearch]);
 
-  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const code = barcodeScan.trim();
+  const handleSelectBarcode = (rawCode: string) => {
+    const code = rawCode.trim();
     if (!code) return;
     const found = activeProducts.find(
       (p) => p.barcode === code || p.id === code
@@ -156,6 +157,12 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
     } else {
       showToast('err', `ไม่พบบาร์โค้ด ${code}`);
     }
+  };
+
+  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    handleSelectBarcode(barcodeScan);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -234,14 +241,25 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                 ยิงบาร์โค้ดเพื่อเลือกสินค้า (Enter)
               </label>
-              <input
-                type="text"
-                value={barcodeScan}
-                onChange={(e) => setBarcodeScan(e.target.value)}
-                onKeyDown={handleBarcodeEnter}
-                placeholder="ยิงบาร์โค้ดที่นี่..."
-                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={barcodeScan}
+                  onChange={(e) => setBarcodeScan(e.target.value)}
+                  onKeyDown={handleBarcodeEnter}
+                  placeholder="ยิงบาร์โค้ดที่นี่..."
+                  className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIsScannerOpen(true)}
+                  className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                  title="สแกนบาร์โค้ดด้วยกล้อง"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span className="hidden sm:inline">สแกน</span>
+                </button>
+              </div>
             </div>
 
             <div>
@@ -265,22 +283,15 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
             <label className="block text-xs font-medium text-[#6e6e73]">
               ประเภทการตัดจ่าย *
             </label>
-            <div className="flex flex-wrap gap-2">
-              {WRITEOFF_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setWriteOffType(opt.id)}
-                  className={`h-9 px-4 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                    writeOffType === opt.id
-                      ? 'bg-[#1d1d1f] text-white'
-                      : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <PosSegmentedControl<WriteOffType>
+              options={WRITEOFF_OPTIONS.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+              }))}
+              value={writeOffType}
+              onChange={setWriteOffType}
+              size="sm"
+            />
           </div>
 
           {writeOffType === 'adjust' && (
@@ -477,6 +488,15 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Camera Scanner (Single Mode) */}
+      <PosCameraScanner
+        isOpen={isScannerOpen}
+        mode="single"
+        title="สแกนหาสินค้าที่จะตัดสต็อก"
+        onClose={() => setIsScannerOpen(false)}
+        onScanSingle={handleSelectBarcode}
+      />
 
       {/* Toast */}
       {toast && (

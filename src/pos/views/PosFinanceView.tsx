@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Check,
   Pencil,
@@ -23,13 +24,16 @@ import {
   THAI_MONTHS_FULL,
 } from '../../utils/dateUtils';
 import {
+  addPosCashTransfer,
   addPosExpense,
+  deletePosCashTransfer,
   deletePosExpense,
   recalculatePosStoreWallet,
   recordCapitalLoanTransaction,
   round2,
   subscribeToMonthDailySummaries,
   subscribeToPosCapitalLoans,
+  subscribeToPosCashTransfers,
   subscribeToPosExpenses,
   subscribeToPosStoreWallet,
   updatePosExpense,
@@ -37,6 +41,7 @@ import {
 import {
   POS_EXPENSE_CATEGORIES,
   type PosCapitalLoan,
+  type PosCashTransfer,
   type PosDailySummary,
   type PosExpense,
   type PosStoreWallet,
@@ -82,15 +87,27 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   const todayKey = formatLocalDate(new Date());
   const defaultMonth = todayKey.slice(0, 7);
 
-  const [subTab, setSubTab] = useState<'dashboard' | 'capital' | 'expenses'>(
-    'dashboard'
-  );
+  const [subTab, setSubTab] = useState<
+    'dashboard' | 'capital' | 'expenses' | 'transfers'
+  >('dashboard');
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
 
   const [wallet, setWallet] = useState<PosStoreWallet>(DEFAULT_WALLET);
   const [monthSummaries, setMonthSummaries] = useState<PosDailySummary[]>([]);
   const [loans, setLoans] = useState<PosCapitalLoan[]>([]);
   const [expenses, setExpenses] = useState<PosExpense[]>([]);
+  const [cashTransfers, setCashTransfers] = useState<PosCashTransfer[]>([]);
+
+  // Cash transfer form state
+  const [transferDirection, setTransferDirection] = useState<
+    'cash_to_bank' | 'bank_to_cash'
+  >('cash_to_bank');
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferNote, setTransferNote] = useState('');
+  const [isSavingTransfer, setIsSavingTransfer] = useState(false);
+  const [deleteTransferTarget, setDeleteTransferTarget] =
+    useState<PosCashTransfer | null>(null);
+  const [isDeletingTransfer, setIsDeletingTransfer] = useState(false);
 
   const [isRecalculating, setIsRecalculating] = useState(false);
 
@@ -142,10 +159,12 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     const unsubWallet = subscribeToPosStoreWallet(setWallet);
     const unsubLoans = subscribeToPosCapitalLoans(setLoans);
     const unsubExpenses = subscribeToPosExpenses(setExpenses, 100);
+    const unsubTransfers = subscribeToPosCashTransfers(setCashTransfers, 100);
     return () => {
       unsubWallet();
       unsubLoans();
       unsubExpenses();
+      unsubTransfers();
     };
   }, []);
 
@@ -413,6 +432,56 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     }
   };
 
+  const handleTransferSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(transferAmount);
+    if (Number.isNaN(amt) || amt <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนเงินมากกว่า 0');
+      return;
+    }
+    setIsSavingTransfer(true);
+    try {
+      await addPosCashTransfer({
+        direction: transferDirection,
+        amount: amt,
+        note: transferNote.trim() || undefined,
+        userName,
+      });
+      setTransferAmount('');
+      setTransferNote('');
+      showToast(
+        'ok',
+        transferDirection === 'cash_to_bank'
+          ? `บันทึกนำเงินสดฝากบัญชีร้าน ฿${formatMoney(amt)} เรียบร้อย`
+          : `บันทึกเบิกเงินจากบัญชีใส่เก๊ะ ฿${formatMoney(amt)} เรียบร้อย`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกรายการโยกเงินไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingTransfer(false);
+    }
+  };
+
+  const handleConfirmDeleteTransfer = async () => {
+    if (!deleteTransferTarget) return;
+    setIsDeletingTransfer(true);
+    try {
+      await deletePosCashTransfer(deleteTransferTarget);
+      setDeleteTransferTarget(null);
+      showToast('ok', 'ลบรายการโยกเงินและคืนยอดกระเป๋าเดิมเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบรายการโยกเงินไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingTransfer(false);
+    }
+  };
+
   const renderPnlCard = (
     title: string,
     subtitle: string,
@@ -476,7 +545,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Sub Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <PosSegmentedControl<'dashboard' | 'capital' | 'expenses'>
+        <PosSegmentedControl<'dashboard' | 'capital' | 'expenses' | 'transfers'>
           options={[
             {
               value: 'dashboard',
@@ -492,6 +561,11 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               value: 'expenses',
               label: 'ค่าใช้จ่ายร้าน',
               icon: <Receipt className="w-4 h-4" />,
+            },
+            {
+              value: 'transfers',
+              label: 'โยกเงิน',
+              icon: <ArrowLeftRight className="w-4 h-4" />,
             },
           ]}
           value={subTab}
@@ -1024,6 +1098,158 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
         </div>
       )}
 
+      {/* CASH TRANSFERS TAB (Cash Drawer <-> Store Bank) */}
+      {subTab === 'transfers' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
+            <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+              <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+                <span>เงินสดในเก๊ะปัจจุบัน</span>
+              </p>
+              <p className="text-2xl font-extrabold text-[#15803D] mt-1">
+                ฿{formatMoney(wallet.cashBalance)}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+              <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#2563EB]" />
+                <span>เงินในบัญชีร้านปัจจุบัน</span>
+              </p>
+              <p className="text-2xl font-extrabold text-[#1D4ED8] mt-1">
+                ฿{formatMoney(wallet.bankBalance)}
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleTransferSubmit}
+            className="bg-white rounded-2xl border border-black/[0.04] p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.08)] space-y-4 max-w-2xl"
+          >
+            <h3 className="text-sm font-bold text-[#1d1d1f] inline-flex items-center gap-2">
+              <ArrowLeftRight className="w-4 h-4 text-[#0D9488]" />
+              <span>โยกเงินระหว่างเก๊ะ ↔ บัญชีร้าน</span>
+            </h3>
+
+            <PosSegmentedControl<'cash_to_bank' | 'bank_to_cash'>
+              options={[
+                { value: 'cash_to_bank', label: 'เก๊ะเงินสด → ฝากบัญชีร้าน' },
+                { value: 'bank_to_cash', label: 'บัญชีร้าน → เบิกใส่เก๊ะ' },
+              ]}
+              value={transferDirection}
+              onChange={setTransferDirection}
+              size="md"
+              fullWidth
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนเงินที่โยก (บาท) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={transferAmount}
+                  onChange={(e) => setTransferAmount(e.target.value)}
+                  placeholder="เช่น 1000"
+                  className="w-full h-11 px-4 rounded-full bg-[#F2F4F7] focus:bg-white text-sm font-bold text-right tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุ (ถ้ามี)
+                </label>
+                <input
+                  type="text"
+                  value={transferNote}
+                  onChange={(e) => setTransferNote(e.target.value)}
+                  placeholder={
+                    transferDirection === 'cash_to_bank'
+                      ? 'เช่น นำเงินสดฝากตู้ CDM'
+                      : 'เช่น เบิกแบงก์ย่อยไว้ทอน'
+                  }
+                  className="w-full h-11 px-4 rounded-full bg-[#F2F4F7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#EBF8F6] text-[#0F766E] px-4 py-2.5 text-[11.5px] leading-relaxed">
+              ระบบจะปรับยอดเงินสดและบัญชีร้านสวนทางกันเท่าๆ กันในธุรกรรมเดียว{' '}
+              <strong>ยอด Net Worth คงเดิม 100%</strong> (ไม่นับเป็นยอดขายหรือค่าใช้จ่าย และรวมในสูตรปิดกะนับเงินสดอัตโนมัติ)
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingTransfer}
+              className="w-full sm:w-auto h-11 px-6 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+            >
+              {isSavingTransfer ? 'กำลังบันทึก...' : 'บันทึกรายการโยกเงิน'}
+            </button>
+          </form>
+
+          {/* Transfer History */}
+          <div className="bg-white rounded-2xl border border-black/[0.04] overflow-hidden shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+            {cashTransfers.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <ArrowLeftRight className="w-8 h-8 text-[#86868b] mx-auto" />
+                <p className="text-sm font-medium text-[#1d1d1f]">
+                  ยังไม่มีประวัติการโยกเงิน
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-black/[0.05]">
+                {cashTransfers.map((tr) => {
+                  const isToBank = tr.direction === 'cash_to_bank';
+                  return (
+                    <div
+                      key={tr.id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                              isToBank
+                                ? 'bg-[#EEF5FF] text-[#1D4ED8]'
+                                : 'bg-[#ECFDF3] text-[#15803D]'
+                            }`}
+                          >
+                            {isToBank
+                              ? 'เก๊ะเงินสด → บัญชีร้าน'
+                              : 'บัญชีร้าน → เก๊ะเงินสด'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#667085] truncate">
+                          {formatTimeShort(tr.createdAt)} • โดย {tr.createdBy}
+                          {tr.note ? ` • ${tr.note}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <span className="text-sm font-bold text-[#1d1d1f] mr-1">
+                          ฿{formatMoney(tr.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTransferTarget(tr)}
+                          className="w-8 h-8 rounded-full bg-[#FFEBE9] hover:bg-[#FFD8D4] text-[#C92A2A] flex items-center justify-center cursor-pointer"
+                          title="ลบรายการโยกเงิน"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Repay Loan Modal */}
       {repayTarget && (
         <div
@@ -1113,6 +1339,53 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Cash Transfer Confirm Modal */}
+      {deleteTransferTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingTransfer) setDeleteTransferTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-bold text-[#1d1d1f]">
+              ยืนยันลบรายการโยกเงิน?
+            </h3>
+            <p className="text-xs text-[#475467] leading-relaxed">
+              ลบรายการ{' '}
+              <strong>
+                {deleteTransferTarget.direction === 'cash_to_bank'
+                  ? 'เก๊ะเงินสด → บัญชีร้าน'
+                  : 'บัญชีร้าน → เก๊ะเงินสด'}
+              </strong>{' '}
+              จำนวน <strong>฿{formatMoney(deleteTransferTarget.amount)}</strong> และคืนยอดกลับเข้ากระเป๋าเดิมและสรุปวันที่{' '}
+              {formatThaiDate(deleteTransferTarget.dateKey)} อัตโนมัติ
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingTransfer}
+                onClick={() => setDeleteTransferTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#F2F4F7] text-xs font-semibold cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingTransfer}
+                onClick={() => void handleConfirmDeleteTransfer()}
+                className="h-10 px-5 rounded-full bg-[#C92A2A] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingTransfer ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -14,10 +14,12 @@ import {
   RotateCcw,
   AlertTriangle,
   Upload,
+  Camera,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
+import { PosCameraScanner } from '../components/PosCameraScanner';
 import {
   deleteOrArchivePosProduct,
   lookupOpenFoodFacts,
@@ -65,6 +67,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
+  const [scannerContext, setScannerContext] = useState<
+    null | 'search' | 'form' | 'stock_in'
+  >(null);
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -188,6 +193,35 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setIsQuickItem(product.isQuickItem);
     setFormKey((k) => k + 1);
     setIsFormOpen(true);
+  };
+
+  const handleCameraBarcodeScanned = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+
+    if (scannerContext === 'form') {
+      if (barcodeInputRef.current) {
+        barcodeInputRef.current.value = code;
+      }
+      setHasBarcodeInput(true);
+      showToast('ok', `สแกนบาร์โค้ด: ${code}`);
+      if (isOnline) {
+        void handleLookupBarcode(code);
+      }
+      window.setTimeout(() => nameInputRef.current?.focus(), 80);
+      return;
+    }
+
+    const found = products.find((p) => p.barcode === code || p.id === code);
+    if (found) {
+      setSelectedProductId(found.id);
+      setSubTab('stock_in');
+      showToast('ok', `เลือกสินค้าเพื่อรับเข้า: ${found.name}`);
+    } else {
+      setSubTab('list');
+      openNewForm(code);
+      showToast('ok', `ไม่พบบาร์โค้ด ${code} • เปิดฟอร์มเพิ่มสินค้าใหม่ให้แล้ว`);
+    }
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -432,16 +466,27 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         <div className="space-y-4">
           {/* Search / Barcode Scan Bar */}
           <div className="bg-white rounded-2xl border border-black/[0.04] p-3.5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] flex flex-col sm:flex-row sm:items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#667085] absolute left-4 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
-                className="w-full h-11 pl-10 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
-              />
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-[#667085] absolute left-4 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
+                  className="w-full h-11 pl-10 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setScannerContext('search')}
+                className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                title="สแกนบาร์โค้ดด้วยกล้อง"
+              >
+                <Camera className="w-4 h-4" />
+                <span>สแกนกล้อง</span>
+              </button>
             </div>
 
             {archivedProducts.length > 0 && (
@@ -504,8 +549,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       }}
                       disabled={!!editingId}
                       placeholder="เช่น 8851959132012"
-                      className="flex-1 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none disabled:opacity-60"
+                      className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none disabled:opacity-60"
                     />
+                    {!editingId && (
+                      <button
+                        type="button"
+                        onClick={() => setScannerContext('form')}
+                        className="h-10 px-3.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                        title="สแกนบาร์โค้ดด้วยกล้อง"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">สแกน</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isLookingUp || !hasBarcodeInput}
@@ -768,14 +824,25 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                 ยิงบาร์โค้ดเพื่อเลือกสินค้า (Enter)
               </label>
-              <input
-                type="text"
-                value={stockBarcodeInput}
-                onChange={(e) => setStockBarcodeInput(e.target.value)}
-                onKeyDown={handleStockBarcodeEnter}
-                placeholder="ยิงบาร์โค้ดที่นี่..."
-                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={stockBarcodeInput}
+                  onChange={(e) => setStockBarcodeInput(e.target.value)}
+                  onKeyDown={handleStockBarcodeEnter}
+                  placeholder="ยิงบาร์โค้ดที่นี่..."
+                  className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setScannerContext('stock_in')}
+                  className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                  title="สแกนบาร์โค้ดด้วยกล้อง"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span className="hidden sm:inline">สแกน</span>
+                </button>
+              </div>
             </div>
 
             <div>
@@ -1084,6 +1151,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         isOnline={isOnline}
         userName={userName}
         onImported={(summaryText) => showToast('ok', summaryText)}
+      />
+
+      {/* Camera Scanner (Single Mode) */}
+      <PosCameraScanner
+        isOpen={scannerContext !== null}
+        mode="single"
+        title={
+          scannerContext === 'form'
+            ? 'สแกนบาร์โค้ดเพื่อกรอกสินค้า'
+            : 'สแกนบาร์โค้ดเพื่อรับเข้า / เพิ่มใหม่'
+        }
+        onClose={() => setScannerContext(null)}
+        onScanSingle={handleCameraBarcodeScanned}
       />
 
       {/* Toast */}

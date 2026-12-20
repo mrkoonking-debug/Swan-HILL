@@ -691,13 +691,23 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             <div className="relative p-1 rounded-full bg-[#E5E8EE] grid grid-cols-3 gap-0">
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full shadow-[0_2px_8px_rgba(15,23,42,0.16)] transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  paymentMethod === 'cash'
-                    ? 'bg-[#16A34A] translate-x-0'
-                    : paymentMethod === 'transfer'
-                    ? 'bg-[#2563EB] translate-x-full'
-                    : 'bg-[#D97706] translate-x-[200%]'
-                }`}
+                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full shadow-[0_2px_8px_rgba(15,23,42,0.16)] will-change-transform"
+                style={{
+                  backgroundColor:
+                    paymentMethod === 'cash'
+                      ? '#16A34A'
+                      : paymentMethod === 'transfer'
+                      ? '#2563EB'
+                      : '#D97706',
+                  transform:
+                    paymentMethod === 'cash'
+                      ? 'translate3d(0%, 0, 0)'
+                      : paymentMethod === 'transfer'
+                      ? 'translate3d(100%, 0, 0)'
+                      : 'translate3d(200%, 0, 0)',
+                  transition:
+                    'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), background-color 250ms ease',
+                }}
               />
               <button
                 type="button"

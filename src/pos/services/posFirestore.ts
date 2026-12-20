@@ -22,6 +22,7 @@ import { formatLocalDate } from '../../utils/dateUtils';
 import type {
   PosCapitalLoan,
   PosCapitalLoanTransaction,
+  PosCashTransfer,
   PosDailySummary,
   PosDebtor,
   PosDebtPayment,
@@ -46,6 +47,7 @@ export const POS_COL = {
   shifts: 'pos_shifts',
   capitalLoans: 'pos_capital_loans',
   expenses: 'pos_expenses',
+  cashTransfers: 'pos_cash_transfers',
   storeWallet: 'pos_store_wallet',
 } as const;
 
@@ -2057,4 +2059,125 @@ export const reimburseResortWagePayment = async (
     reimbursedMethod: method,
     reimbursedBy: userName,
   };
+};
+
+// ===== Cash Drawer <-> Store Bank Transfers =====
+
+export const subscribeToPosCashTransfers = (
+  onUpdate: (transfers: PosCashTransfer[]) => void,
+  maxItems = 100
+) => {
+  const q = query(
+    collection(db, POS_COL.cashTransfers),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosCashTransfer[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosCashTransfer);
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] cash transfers listener warning:', err);
+    }
+  );
+};
+
+export interface AddPosCashTransferInput {
+  direction: 'cash_to_bank' | 'bank_to_cash';
+  amount: number;
+  note?: string;
+  userName: string;
+}
+
+export const addPosCashTransfer = async (
+  input: AddPosCashTransferInput
+): Promise<PosCashTransfer> => {
+  const cleanAmount = round2(input.amount);
+  if (Number.isNaN(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const id = `ctr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanNote = input.note?.trim();
+  const isCashToBank = input.direction === 'cash_to_bank';
+
+  const transferDoc: PosCashTransfer = {
+    id,
+    dateKey,
+    direction: input.direction,
+    amount: cleanAmount,
+    ...(cleanNote ? { note: cleanNote } : {}),
+    createdBy: input.userName,
+    createdAt: now,
+  };
+
+  // Net Worth stays identical: cashBalance and bankBalance move opposite by exact same amount
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.cashTransfers, id), transferDoc);
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      cashBalance: increment(isCashToBank ? -cleanAmount : cleanAmount),
+      bankBalance: increment(isCashToBank ? cleanAmount : -cleanAmount),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, dateKey),
+    {
+      dateKey,
+      ...(isCashToBank
+        ? { cashTransferOut: increment(cleanAmount) }
+        : { cashTransferIn: increment(cleanAmount) }),
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+  return transferDoc;
+};
+
+export const deletePosCashTransfer = async (
+  transfer: PosCashTransfer
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const cleanAmount = round2(transfer.amount);
+  const isCashToBank = transfer.direction === 'cash_to_bank';
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, POS_COL.cashTransfers, transfer.id));
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      cashBalance: increment(isCashToBank ? cleanAmount : -cleanAmount),
+      bankBalance: increment(isCashToBank ? -cleanAmount : cleanAmount),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, transfer.dateKey),
+    {
+      dateKey: transfer.dateKey,
+      ...(isCashToBank
+        ? { cashTransferOut: increment(-cleanAmount) }
+        : { cashTransferIn: increment(-cleanAmount) }),
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
 };
