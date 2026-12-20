@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Calendar, LogOut, RotateCw, RefreshCw, Menu, X, Sparkles, ClipboardCheck } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { Search, Calendar, RotateCw, Menu, X, Sparkles, ClipboardCheck } from 'lucide-react';
+import { clearAppCacheAndReload } from '../utils/cacheUtils';
 import type { ActiveTab } from './Sidebar';
 
 interface HeaderProps {
@@ -39,10 +39,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [prevSearchTerm, setPrevSearchTerm] = useState(searchTerm);
   const [localSearchTerm, setLocalSearchTerm] = useState(searchTerm);
 
-  const handleSimpleReload = () => {
-    window.location.reload();
-  };
-
   if (searchTerm !== prevSearchTerm) {
     setPrevSearchTerm(searchTerm);
     setLocalSearchTerm(searchTerm);
@@ -73,23 +69,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleClearCacheAndReload = async () => {
     setIsClearing(true);
-    try {
-      if ('caches' in window) {
-        const cacheNames = await caches.keys();
-        await Promise.all(cacheNames.map(name => caches.delete(name)));
-      }
-      const savedSession = sessionStorage.getItem('swanhill_staff_session');
-      sessionStorage.clear();
-      if (savedSession) {
-        sessionStorage.setItem('swanhill_staff_session', savedSession);
-      }
-    } catch (e) {
-      console.error('Error clearing cache:', e);
-    }
-
-    const url = new URL(window.location.href);
-    url.searchParams.set('reload', Date.now().toString());
-    window.location.href = url.toString();
+    await clearAppCacheAndReload();
   };
 
   const titles: Record<ActiveTab, { title: string; subtitle: string }> = {
@@ -121,9 +101,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="bg-[#fbfbfd]/85 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-30">
-      {/* Mobile Top App Bar */}
-      <div className="md:hidden px-3.5 py-2.5 bg-[#fbfbfd] text-[#1d1d1f] border-b border-black/[0.05] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Mobile Top App Bar (Clean, zero overlap) */}
+      <div className="md:hidden px-3 py-2.5 bg-[#fbfbfd] text-[#1d1d1f] border-b border-black/[0.05] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
           {onOpenMobileDrawer && (
             <button
               type="button"
@@ -152,22 +132,22 @@ export const Header: React.FC<HeaderProps> = ({
             <img
               src="/swan-hill-dark.png"
               alt="Swan HILL"
-              className="h-6 w-auto object-contain"
+              className="h-5 w-auto object-contain"
             />
           </button>
         </div>
 
-        {/* Right Action Capsules (Mobile) */}
+        {/* Right Action Capsules (Mobile — compact & non-overlapping) */}
         <div className="flex items-center gap-1.5 shrink-0">
           {onOpenAIAssistant && (
             <button
               type="button"
               onClick={onOpenAIAssistant}
-              className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] text-xs font-medium flex items-center gap-1 transition-all cursor-pointer"
+              className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] flex items-center justify-center transition-all cursor-pointer"
               title="ผู้ช่วยแชท AI ลงข้อมูลอัตโนมัติ"
+              aria-label="ผู้ช่วย AI"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
-              <span>AI</span>
             </button>
           )}
 
@@ -175,11 +155,11 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenQuickChecker}
-              className="h-8 px-3 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-95 text-[#fbfbfd] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+              className="h-8 px-2.5 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-95 text-[#fbfbfd] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer"
               title="เช็คห้องว่างด่วนตามช่วงวัน"
             >
-              <Search className="w-3 h-3" />
-              <span>เช็คห้องว่าง</span>
+              <Search className="w-3 h-3 shrink-0" />
+              <span>เช็คว่าง</span>
             </button>
           )}
 
@@ -189,6 +169,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenChecklistModal}
               className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#6e6e73] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
               title="เช็คลิสต์ตรวจห้องพัก & ของใช้แม่บ้าน"
+              aria-label="เช็คลิสต์แม่บ้าน"
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
             </button>
@@ -196,35 +177,14 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            onClick={handleSimpleReload}
-            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#6e6e73] flex items-center justify-center transition-all cursor-pointer"
-            title="รีเฟรชหน้าเว็บ"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
             onClick={handleClearCacheAndReload}
             disabled={isClearing}
-            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#6e6e73] flex items-center justify-center transition-all cursor-pointer"
-            title="ล้างแคชและโหลดข้อมูลใหม่"
+            className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer disabled:opacity-50"
+            title="ล้างแคชและโหลดข้อมูลใหม่ (รีแคช)"
+            aria-label="รีแคช"
           >
-            <RotateCw className={`w-3.5 h-3.5 ${isClearing ? 'animate-spin' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={async () => {
-              localStorage.removeItem('swanhill_staff_session');
-              sessionStorage.removeItem('swanhill_staff_session');
-              try { await auth.signOut(); } catch {}
-              window.location.href = '/login';
-            }}
-            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-[#fdeff0] text-[#6e6e73] hover:text-[#b4232c] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-            title="ออกจากระบบ"
-          >
-            <LogOut className="w-3.5 h-3.5" />
+            <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearing ? 'animate-spin' : ''}`} />
+            <span>รีแคช</span>
           </button>
         </div>
       </div>
@@ -298,21 +258,13 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             type="button"
-            onClick={handleSimpleReload}
-            className="hidden md:inline-flex w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-95 text-[#6e6e73] items-center justify-center transition-all cursor-pointer"
-            title="รีเฟรชหน้าเว็บ"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
             onClick={handleClearCacheAndReload}
             disabled={isClearing}
-            className="hidden md:inline-flex w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-95 text-[#6e6e73] items-center justify-center transition-all cursor-pointer"
-            title="ล้างแคชและโหลดข้อมูลล่าสุด (Deep Reload)"
+            className="hidden md:inline-flex items-center gap-1.5 px-3 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-95 text-[#1d1d1f] text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
+            title="ล้างแคชและโหลดข้อมูลล่าสุด (รีแคช)"
           >
             <RotateCw className={`w-3.5 h-3.5 ${isClearing ? 'animate-spin' : ''}`} />
+            <span>รีแคช</span>
           </button>
 
           <div className="hidden lg:flex items-center gap-1.5 text-xs font-medium text-[#1d1d1f] bg-[#f2f2f7] px-3.5 h-9 rounded-full shrink-0">

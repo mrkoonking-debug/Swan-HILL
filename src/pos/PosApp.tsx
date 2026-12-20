@@ -13,8 +13,10 @@ import {
   WifiOff,
   Menu,
   X,
+  RotateCw,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
+import { clearAppCacheAndReload } from '../utils/cacheUtils';
 import type { AuthUser } from '../App';
 import { formatLocalDate } from '../utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -49,6 +51,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<PosTab>('checkout');
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [isClearingCache, setIsClearingCache] = useState(false);
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [debtors, setDebtors] = useState<PosDebtor[]>([]);
   const [todaySales, setTodaySales] = useState<PosSale[]>([]);
@@ -72,6 +75,11 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
     sessionStorage.removeItem('swanhill_staff_session');
     try { await auth.signOut(); } catch {}
     window.location.href = '/login';
+  };
+
+  const handleRecache = async () => {
+    setIsClearingCache(true);
+    await clearAppCacheAndReload();
   };
 
   return (
@@ -184,6 +192,19 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {/* Recache Button (Mobile & Desktop) */}
+              <button
+                type="button"
+                onClick={() => void handleRecache()}
+                disabled={isClearingCache}
+                className="h-9 px-3 rounded-full bg-[#F2F4F7] hover:bg-[#E5E8EE] active:scale-95 text-[#344054] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
+                title="ล้างแคชและโหลดข้อมูลใหม่ (รีแคช)"
+                aria-label="รีแคช"
+              >
+                <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearingCache ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">รีแคช</span>
+              </button>
+
               {/* Online / Offline Status Pill */}
               <span
                 className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold border ${
