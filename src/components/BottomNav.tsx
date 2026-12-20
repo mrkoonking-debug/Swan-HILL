@@ -29,14 +29,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <div className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-0 z-40 px-3 pointer-events-none flex justify-center">
       {/* Light Frosted Glass Floating Capsule matching user screenshot */}
-      <div className="pointer-events-auto w-full max-w-[365px] bg-white/95 backdrop-blur-2xl border border-slate-200/90 shadow-[0_12px_36px_rgba(0,0,0,0.1),0_2px_8px_rgba(0,0,0,0.04)] rounded-full p-1.5 relative select-none">
+      <div className="pointer-events-auto w-full max-w-[365px] bg-[#fbfbfd]/92 backdrop-blur-2xl border border-black/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.03)] rounded-full p-1.5 relative select-none">
         
         {/* --- Sliding Spring Active Capsule Indicator --- */}
         <div 
           className="absolute top-1.5 bottom-1.5 left-1.5 w-[calc((100%-12px)/5)] flex items-center justify-center pointer-events-none z-10 transition-transform duration-350 ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform"
           style={{ transform: `translateX(${activeColIndex * 100}%)` }}
         >
-          <div className="w-[92%] h-[90%] rounded-full bg-slate-100/95 border border-slate-200/90 shadow-[inset_0_1px_2px_rgba(0,0,0,0.03),0_1px_2px_rgba(0,0,0,0.04)]" />
+          <div className="w-[92%] h-[90%] rounded-full bg-[#f2f2f7] border border-black/[0.05]" />
         </div>
 
         {/* 5-Column Interactive Grid */}
@@ -71,12 +71,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           {/* Col 2: Center Cyan Action Button (+) - FLUSH INSIDE PILL */}
           <div className="flex items-center justify-center">
             <button
+              type="button"
               onClick={onOpenNewBooking}
-              className="w-10 h-10 rounded-full bg-gradient-to-tr from-sky-500 to-cyan-400 text-white flex items-center justify-center shadow-[0_4px_14px_rgba(14,165,233,0.38)] active:scale-90 hover:scale-105 transition-all duration-200 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] flex items-center justify-center shadow-md active:scale-90 transition-all duration-200 cursor-pointer"
               title="เพิ่มการจองใหม่"
               aria-label="สร้างการจองใหม่"
             >
-              <Plus className="w-5 h-5 stroke-[2.8]" />
+              <Plus className="w-5 h-5 stroke-[2.4]" />
             </button>
           </div>
 

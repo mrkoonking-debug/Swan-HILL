@@ -6,7 +6,6 @@ import {
   Calendar,
   Users,
   ArrowRight,
-  LogIn,
 } from 'lucide-react';
 import type { PublicAvailabilitySlot, PublicRoomInfo } from './types/pms';
 import { initialRooms } from './data/initialData';
@@ -37,6 +36,15 @@ const PIN_COORDINATES: Record<string, { top: string; left: string }> = {
 };
 
 const WEEKDAYS_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+const ROOM_SHORT_LABEL: Record<string, string> = {
+  S1: 'หลังกลาง',
+  S2: 'หลังกลาง',
+  S3: 'หลังใหญ่',
+  S4: 'หลังใหญ่',
+  S5: 'บ้านแฝดซ้าย',
+  S6: 'บ้านแฝดขวา',
+};
 
 const DEFAULT_PUBLIC_ROOMS: PublicRoomInfo[] = initialRooms.map((r) => ({
   id: r.id,
@@ -158,7 +166,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] font-['Prompt'] flex flex-col">
-      {/* Sticky Minimal Glass Header */}
+      {/* Sticky Minimal Glass Header (No prominent guest login button) */}
       <header className="sticky top-0 z-40 bg-[#fbfbfd]/85 backdrop-blur-xl border-b border-black/[0.06]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <Link to="/" className="flex items-center shrink-0">
@@ -169,28 +177,21 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             />
           </Link>
 
-          <Link
-            to={isAuthenticated ? '/dashboard' : '/login'}
-            className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-white text-xs sm:text-[13px] font-medium flex items-center gap-1.5 transition-all shadow-xs shrink-0"
-          >
-            {isAuthenticated ? (
-              <>
-                <span>ไปหน้าจัดการ</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            ) : (
-              <>
-                <LogIn className="w-3.5 h-3.5" />
-                <span>เข้าสู่ระบบ</span>
-              </>
-            )}
-          </Link>
+          {isAuthenticated && (
+            <Link
+              to="/dashboard"
+              className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs sm:text-[13px] font-medium flex items-center gap-1.5 transition-all shadow-xs shrink-0"
+            >
+              <span>ไปหน้าจัดการ</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          )}
         </div>
       </header>
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6">
-        {/* Hero Title & Capsule Date Control */}
+        {/* Hero Title & Zero-Shift Capsule Date Control */}
         <section className="text-center space-y-4">
           <div className="space-y-1.5">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1d1d1f]">
@@ -201,27 +202,22 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             </p>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#fbfbfd] border border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#fbfbfd] border border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.04)] tabular-nums">
             <button
               type="button"
               onClick={() => handleShiftDate(-1)}
-              className="w-9 h-9 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#f2f2f7] active:scale-95 transition-all cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#f2f2f7] active:scale-95 transition-colors cursor-pointer shrink-0"
               aria-label="วันก่อนหน้า"
               title="วันก่อนหน้า"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <label className="relative h-9 px-3.5 rounded-full hover:bg-[#f2f2f7] flex items-center gap-2 cursor-pointer transition-colors">
+            <label className="relative h-9 w-[148px] px-3 rounded-full hover:bg-[#f2f2f7] flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0">
               <Calendar className="w-4 h-4 text-[#6e6e73] shrink-0" />
-              <span className="text-[13px] sm:text-sm font-medium text-[#1d1d1f] whitespace-nowrap">
+              <span className="text-[13px] sm:text-sm font-medium text-[#1d1d1f] whitespace-nowrap tabular-nums">
                 {formatThaiDate(selectedDate)}
               </span>
-              {isViewingToday && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20">
-                  วันนี้
-                </span>
-              )}
               <input
                 type="date"
                 value={selectedDate}
@@ -236,22 +232,25 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             <button
               type="button"
               onClick={() => handleShiftDate(1)}
-              className="w-9 h-9 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#f2f2f7] active:scale-95 transition-all cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#f2f2f7] active:scale-95 transition-colors cursor-pointer shrink-0"
               aria-label="วันถัดไป"
               title="วันถัดไป"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
 
-            {!isViewingToday && (
-              <button
-                type="button"
-                onClick={() => syncDateAndMonth(todayStr)}
-                className="h-9 px-3.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-xs font-medium text-[#1d1d1f] transition-colors cursor-pointer mr-0.5"
-              >
-                วันนี้
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isViewingToday}
+              onClick={() => syncDateAndMonth(todayStr)}
+              className={`h-9 w-[60px] rounded-full text-xs font-medium flex items-center justify-center transition-colors shrink-0 ${
+                isViewingToday
+                  ? 'bg-[#edf8f0] text-[#1d6f3a] cursor-default'
+                  : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] cursor-pointer'
+              }`}
+            >
+              วันนี้
+            </button>
           </div>
         </section>
 
@@ -262,9 +261,12 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="text-[13px] sm:text-sm font-medium text-[#1d1d1f]">
-                  แผนผังบ้านพัก • {formatThaiDate(selectedDate)}
+                  แผนผังบ้านพัก •{' '}
+                  <span className="tabular-nums inline-block min-w-[96px]">
+                    {formatThaiDate(selectedDate)}
+                  </span>
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20 tabular-nums min-w-[88px] text-center">
                   ว่าง {availableCount}/{rooms.length} หลัง
                 </span>
               </div>
@@ -347,7 +349,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
                     key={room.id}
                     type="button"
                     onClick={() => setSelectedRoomNumber(room.roomNumber)}
-                    className={`h-8 px-3 rounded-full text-xs font-medium flex items-center gap-1.5 shrink-0 transition-all cursor-pointer border ${
+                    className={`h-8 px-3 rounded-full text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer border ${
                       isSelected
                         ? 'bg-[#1d1d1f] text-[#fbfbfd] border-[#1d1d1f] shadow-xs'
                         : 'bg-[#f2f2f7] text-[#1d1d1f] border-transparent hover:bg-black/[0.07]'
@@ -374,25 +376,30 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
                 <div className="flex items-center gap-3 min-w-0">
                   <HouseLogo roomNumber={selectedRoom.roomNumber} size="md" />
                   <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold text-[#1d1d1f] truncate">
-                      {selectedRoom.name}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#86868b] mt-0.5">
-                      <span className="truncate">{selectedRoom.type}</span>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-[15px] font-semibold text-[#1d1d1f] whitespace-nowrap">
+                        บ้าน {selectedRoom.roomNumber}
+                      </h2>
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73] truncate">
+                        {ROOM_SHORT_LABEL[selectedRoom.roomNumber] || selectedRoom.type}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-[#86868b] mt-0.5 tabular-nums">
                       <span className="flex items-center gap-1 shrink-0">
                         <Users className="w-3 h-3" />
                         {selectedRoom.capacity} ท่าน
                       </span>
+                      <span>•</span>
+                      <span className="font-medium text-[#1d1d1f]">
+                        ฿{selectedRoom.pricePerNight.toLocaleString()}
+                        <span className="text-[#86868b] font-normal"> / คืน</span>
+                      </span>
                     </div>
-                    <p className="text-xs font-medium text-[#1d1d1f] mt-1">
-                      ฿{selectedRoom.pricePerNight.toLocaleString()}
-                      <span className="text-[#86868b] font-normal"> / คืน</span>
-                    </p>
                   </div>
                 </div>
 
                 <span
-                  className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 border ${
+                  className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 border min-w-[68px] text-center ${
                     selectedRoomStatus === 'available'
                       ? 'bg-[#edf8f0] text-[#1d6f3a] border-[#248a3d]/20'
                       : selectedRoomStatus === 'occupied'
@@ -414,26 +421,26 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
               <button
                 type="button"
                 onClick={handlePrevMonth}
-                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] transition-colors cursor-pointer shrink-0"
                 aria-label="เดือนก่อนหน้า"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="text-sm font-semibold text-[#1d1d1f]">
+              <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums min-w-[140px] text-center">
                 {THAI_MONTHS_FULL[calendarMonth]} {calendarYear + 543}
               </span>
               <button
                 type="button"
                 onClick={handleNextMonth}
-                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] transition-colors cursor-pointer shrink-0"
                 aria-label="เดือนถัดไป"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
 
-            {/* 7-Column Real Calendar Grid */}
-            <div className="grid grid-cols-7 gap-1.5 text-center">
+            {/* 7-Column Real Calendar Grid (fixed min-height to prevent height jump) */}
+            <div className="grid grid-cols-7 gap-1.5 text-center min-h-[264px] content-start tabular-nums">
               {WEEKDAYS_TH.map((label) => (
                 <span
                   key={label}
@@ -470,7 +477,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
                         ? 'ไม่ว่าง'
                         : 'ปิดปรับปรุง'
                     }`}
-                    className={`aspect-square rounded-full flex items-center justify-center text-xs font-medium transition-all cursor-pointer active:scale-95 ${dayStyle} ${
+                    className={`aspect-square rounded-full flex items-center justify-center text-xs font-medium transition-colors cursor-pointer active:scale-95 tabular-nums ${dayStyle} ${
                       item.isSelected
                         ? 'ring-2 ring-[#1d1d1f] ring-offset-1 ring-offset-[#fbfbfd] font-semibold z-10'
                         : item.isToday
@@ -502,13 +509,13 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
           </div>
         </section>
 
-        {/* All 6 Houses Overview Grid */}
+        {/* All 6 Houses Minimal Overview Grid */}
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-[15px] font-semibold text-[#1d1d1f]">
               บ้านพักทั้งหมด ({rooms.length} หลัง)
             </h2>
-            <span className="text-xs text-[#86868b]">
+            <span className="text-xs text-[#86868b] tabular-nums">
               สถานะวันที่ {formatThaiDate(selectedDate)}
             </span>
           </div>
@@ -523,30 +530,35 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
                   key={room.id}
                   type="button"
                   onClick={() => setSelectedRoomNumber(room.roomNumber)}
-                  className={`text-left w-full bg-[#fbfbfd] rounded-[24px] p-4 border transition-all cursor-pointer flex items-center justify-between gap-3 active:scale-[0.99] ${
+                  className={`text-left w-full bg-[#fbfbfd] rounded-[24px] p-4 sm:p-5 border transition-all cursor-pointer flex items-center justify-between gap-3 active:scale-[0.99] ${
                     isSelected
-                      ? 'border-[#1d1d1f] shadow-[0_8px_28px_-12px_rgba(0,0,0,0.16)]'
-                      : 'border-black/[0.06] hover:border-black/15 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.08)]'
+                      ? 'ring-2 ring-[#1d1d1f]/85 border-transparent shadow-[0_8px_28px_-12px_rgba(0,0,0,0.12)]'
+                      : 'border-black/[0.06] hover:border-black/15 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <HouseLogo roomNumber={room.roomNumber} size="md" />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1d1d1f] truncate">
-                        {room.name}
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-semibold text-[#1d1d1f] whitespace-nowrap">
+                          บ้าน {room.roomNumber}
+                        </p>
+                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73] truncate">
+                          {ROOM_SHORT_LABEL[room.roomNumber] || room.type}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#86868b] truncate mt-1 tabular-nums">
+                        รองรับ {room.capacity} ท่าน
                       </p>
-                      <p className="text-xs text-[#86868b] truncate mt-0.5">
-                        {room.type} • รองรับ {room.capacity} ท่าน
-                      </p>
-                      <p className="text-xs font-medium text-[#1d1d1f] mt-1">
+                      <p className="text-[13px] font-semibold text-[#1d1d1f] mt-0.5 tabular-nums">
                         ฿{room.pricePerNight.toLocaleString()}
-                        <span className="text-[#86868b] font-normal"> / คืน</span>
+                        <span className="text-xs text-[#86868b] font-normal"> / คืน</span>
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium shrink-0 border ${
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium shrink-0 border min-w-[68px] text-center ${
                       status === 'available'
                         ? 'bg-[#edf8f0] text-[#1d6f3a] border-[#248a3d]/20'
                         : status === 'occupied'
@@ -567,13 +579,13 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
         </section>
       </main>
 
-      {/* Minimal Footer */}
+      {/* Quiet Minimal Footer with Discreet Admin Login Link */}
       <footer className="py-6 border-t border-black/[0.06] mt-4">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#86868b]">
           <span>Swan HILL Resort</span>
           <Link
             to={isAuthenticated ? '/dashboard' : '/login'}
-            className="hover:text-[#1d1d1f] transition-colors"
+            className="text-[11px] text-[#86868b]/80 hover:text-[#1d1d1f] transition-colors"
           >
             {isAuthenticated ? 'ไปยังระบบจัดการรีสอร์ท' : 'เข้าสู่ระบบผู้ดูแล'}
           </Link>

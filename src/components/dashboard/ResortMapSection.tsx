@@ -1,24 +1,24 @@
 import React from 'react';
-import { 
-  Trees, 
-  Home, 
-  Calendar, 
-  Check, 
-  Copy, 
-  Search, 
-  Plus, 
-  Users, 
-  Phone, 
-  Clock, 
-  CheckCircle2, 
-  CreditCard, 
-  UtensilsCrossed, 
-  Receipt, 
+import {
+  Trees,
+  Home,
+  Calendar,
+  Check,
+  Copy,
+  Search,
+  Plus,
+  Users,
+  Phone,
+  Clock,
+  CheckCircle2,
+  CreditCard,
+  UtensilsCrossed,
+  Receipt,
   ChevronRight,
-  ChevronLeft
+  ChevronLeft,
 } from 'lucide-react';
 import type { Room, Booking, RoomStatus } from '../../types/pms';
-import { formatThaiDate, shiftDateStr } from '../../utils/dateUtils';
+import { formatThaiDate, shiftDateStr, THAI_MONTHS_FULL } from '../../utils/dateUtils';
 import { LiquidSegmentedControl } from '../LiquidSegmentedControl';
 
 // 3D Masterplan Coordinate Pin Locations (Strictly accurate to real Swan HILL architecture)
@@ -30,6 +30,8 @@ const PIN_COORDINATES: Record<string, { top: string; left: string }> = {
   S2: { top: '39%', left: '66%' },
   S1: { top: '47%', left: '83%' },
 };
+
+const WEEKDAYS_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 
 export interface ResortMapSectionProps {
   rooms: Room[];
@@ -89,18 +91,24 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
   onOpenChecklistModal,
 }) => {
   const selectedMapRoom = rooms.find(r => r.roomNumber === selectedMapRoomNumber) || rooms[0];
-  const selectedMapRoomState = selectedMapRoom 
-    ? getRoomStatusOnDate(selectedMapRoom) 
+  const selectedMapRoomState = selectedMapRoom
+    ? getRoomStatusOnDate(selectedMapRoom)
     : { status: 'available' as RoomStatus, booking: undefined };
   const selectedMapBooking = selectedMapRoomState.booking;
 
-  // Helper for single room 30-day availability
-  const getRoomMonthAvailability = (roomId: string) => {
-    const daysInSeptember = Array.from({ length: 30 }, (_, i) => {
+  // Real dynamic month calendar derived from selectedDate
+  const dateParts = selectedDate.split('-').map(Number);
+  const calendarYear = dateParts[0] || new Date().getFullYear();
+  const calendarMonth = (dateParts[1] || new Date().getMonth() + 1) - 1;
+  const firstWeekday = new Date(calendarYear, calendarMonth, 1).getDay();
+  const daysInMonth = new Date(calendarYear, calendarMonth + 1, 0).getDate();
+
+  const getRoomMonthAvailability = (roomId: string, roomNumber: string) => {
+    return Array.from({ length: daysInMonth }, (_, i) => {
       const d = i + 1;
-      const dateStr = `2026-09-${String(d).padStart(2, '0')}`;
-      const hasBooking = bookings.find(b => 
-        (b.roomId === roomId || b.roomNumber === roomId) &&
+      const dateStr = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const hasBooking = bookings.find(b =>
+        (b.roomId === roomId || b.roomNumber === roomNumber) &&
         b.checkInDate <= dateStr &&
         b.checkOutDate > dateStr &&
         b.status !== 'cancelled' &&
@@ -113,42 +121,41 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
         booking: hasBooking,
       };
     });
-    return daysInSeptember;
   };
 
-  const selectedRoomDays = selectedMapRoom ? getRoomMonthAvailability(selectedMapRoom.id) : [];
+  const selectedRoomDays = selectedMapRoom
+    ? getRoomMonthAvailability(selectedMapRoom.id, selectedMapRoom.roomNumber)
+    : [];
 
   return (
     <div className="space-y-4 animate-view-transition">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        
-        {/* LEFT / TOP: 3D Interactive Masterplan Map (7 cols on desktop) */}
-        <div className="lg:col-span-7 bg-slate-950 rounded-3xl border border-slate-800 overflow-hidden shadow-xl flex flex-col">
-          
-          {/* Map Header Bar with Date Navigator */}
-          <div className="p-3 bg-slate-900/95 text-white flex items-center justify-between border-b border-slate-800 text-xs flex-wrap gap-2">
-            <div className="flex items-center gap-2 font-bold">
-              <Trees className="w-4 h-4 text-emerald-400" />
-              <span>แผนผัง 3D:</span>
-              <div className="flex items-center gap-1">
+        {/* LEFT: 3D Interactive Masterplan Map */}
+        <div className="lg:col-span-7 bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_12px_40px_-16px_rgba(0,0,0,0.08)] flex flex-col">
+          {/* Soft Light Map Header Bar */}
+          <div className="px-4 py-3 border-b border-black/[0.06] flex items-center justify-between flex-wrap gap-2 text-xs">
+            <div className="flex items-center gap-2 font-medium text-[#1d1d1f]">
+              <Trees className="w-4 h-4 text-[#1d6f3a]" />
+              <span>แผนผัง 3D</span>
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#f2f2f7]">
                 {onShiftDate && (
                   <button
                     type="button"
                     onClick={() => onShiftDate(-1)}
-                    className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#fbfbfd] transition-colors cursor-pointer"
                     title="ดูวันก่อนหน้า"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
                 )}
-                <span className="text-emerald-300 font-extrabold px-2 py-0.5 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-[11px] sm:text-xs">
-                  {formatThaiDate(selectedDate)} {isViewingToday ? '(วันนี้)' : ''}
+                <span className="text-[#1d1d1f] font-medium w-[112px] text-center tabular-nums text-[11px] sm:text-xs whitespace-nowrap">
+                  {formatThaiDate(selectedDate)}
                 </span>
                 {onShiftDate && (
                   <button
                     type="button"
                     onClick={() => onShiftDate(1)}
-                    className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[#1d1d1f] hover:bg-[#fbfbfd] transition-colors cursor-pointer"
                     title="ดูวันถัดไป"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -157,30 +164,28 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-[11px]">
-              <span className="flex items-center gap-1 font-bold text-emerald-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span> ว่าง
+            <div className="flex items-center gap-3 text-[11px] text-[#6e6e73]">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#248a3d]"></span> ว่าง
               </span>
-              <span className="flex items-center gap-1 font-bold text-rose-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span> มีคนพัก
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#d70015]/85"></span> มีคนพัก
               </span>
-              <span className="flex items-center gap-1 font-bold text-amber-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span> รอแม่บ้าน
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#d97706]"></span> รอแม่บ้าน
               </span>
             </div>
           </div>
-          {/* Masterplan Image with Interactive Overlay Pins */}
-          <div className="relative w-full aspect-video bg-slate-900 select-none overflow-hidden group">
-            <img 
-              src="/swan-hill-masterplan.jpg" 
+
+          {/* Masterplan Image with Clean Apple Capsule Pins */}
+          <div className="relative w-full aspect-video bg-[#e5e5ea] select-none overflow-hidden">
+            <img
+              src="/swan-hill-masterplan.jpg"
               alt="Swan HILL 3D Masterplan"
               className="w-full h-full object-cover"
             />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/10 pointer-events-none" />
 
-            {/* Ambient dark gradient overlay at top/bottom for crispness */}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/20 pointer-events-none" />
-
-            {/* Interactive Room Hotspot Pins: ONLY S1 - S6 (Clean, Circular, Unobstructed) */}
             {rooms.map((room) => {
               const coords = PIN_COORDINATES[room.roomNumber] || { top: '50%', left: '50%' };
               const isSelected = selectedMapRoomNumber === room.roomNumber;
@@ -189,73 +194,60 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
               const isOccupied = roomState.status === 'occupied';
               const isCleaning = roomState.status === 'cleaning';
 
+              const pinClasses = isAvailable
+                ? 'bg-[#248a3d]/95 text-[#fbfbfd] border-[#fbfbfd]/90'
+                : isOccupied
+                ? 'bg-[#d70015]/90 text-[#fbfbfd] border-[#fbfbfd]/90'
+                : isCleaning
+                ? 'bg-[#d97706]/95 text-[#fbfbfd] border-[#fbfbfd]/90'
+                : 'bg-neutral-500/95 text-[#fbfbfd] border-[#fbfbfd]/90';
+
               return (
                 <button
                   key={room.id}
+                  type="button"
                   onClick={() => {
                     onSelectMapRoomNumber(room.roomNumber);
                     onRightPanelTabChange('single');
                   }}
                   style={{ top: coords.top, left: coords.left }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all duration-300 group/pin z-20 ${
-                    isSelected ? 'scale-125 z-30' : 'hover:scale-110'
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all duration-200 z-20 ${
+                    isSelected ? 'scale-115 z-30' : 'hover:scale-110'
                   }`}
                   title={`บ้าน ${room.roomNumber}`}
                 >
-                  {/* Outer Glowing Pulse */}
-                  <span className={`absolute -inset-1 rounded-full opacity-75 blur-xs ${
-                    isAvailable ? 'bg-emerald-400/80 animate-ping' :
-                    isOccupied ? 'bg-rose-500/80 animate-pulse' :
-                    isCleaning ? 'bg-amber-400/90 animate-pulse' : 'bg-slate-400/80'
-                  }`} />
-
-                  {/* Clean, Compact Circular Room Pin Badge - ONLY S1, S2, S3... */}
-                  <div className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full shadow-2xl flex items-center justify-center border-2 transition-all backdrop-blur-md ${
-                    isSelected
-                      ? 'ring-4 ring-white bg-slate-950 text-white border-emerald-400 shadow-emerald-500/80'
-                      : isAvailable
-                      ? 'bg-emerald-600/95 text-white border-emerald-200 shadow-emerald-950/60'
-                      : isOccupied
-                      ? 'bg-rose-600/95 text-white border-rose-200 shadow-rose-950/60'
-                      : isCleaning
-                      ? 'bg-amber-500/95 text-white border-amber-200 shadow-amber-950/60'
-                      : 'bg-slate-700/95 text-white border-slate-400 shadow-slate-950/60'
-                  }`}>
-                    <span className="font-black text-xs sm:text-sm tracking-tight text-white drop-shadow-sm">
+                  <div
+                    className={`h-8 min-w-8 sm:h-9 sm:min-w-9 px-2 rounded-full shadow-lg flex items-center justify-center border-2 transition-all ${pinClasses} ${
+                      isSelected ? 'ring-4 ring-[#fbfbfd]/90 shadow-xl' : ''
+                    }`}
+                  >
+                    <span className="font-semibold text-xs sm:text-[13px] tracking-tight">
                       {room.roomNumber}
                     </span>
                   </div>
-
-                  {/* Locator Arrow Indicator when selected */}
-                  {isSelected && (
-                    <div className="absolute left-1/2 -translate-x-1/2 -bottom-2 w-0 h-0 border-x-4 border-x-transparent border-t-4 border-t-white drop-shadow-md" />
-                  )}
                 </button>
               );
             })}
 
-            {/* Bottom Watermark Tag */}
-            <div className="absolute bottom-2 left-3 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-lg text-[10px] text-slate-300 font-medium pointer-events-none">
-              แตะที่ป้ายบ้านพักบนแผนที่ 3D เพื่อดูรายละเอียดสถานะประจำวันที่ {formatThaiDate(selectedDate)}
+            <div className="absolute bottom-3 left-3 bg-[#fbfbfd]/85 backdrop-blur-md px-3 py-1 rounded-full text-[11px] text-[#1d1d1f] font-normal shadow-xs border border-[#fbfbfd]/70 pointer-events-none">
+              แตะที่ป้ายบ้านพักเพื่อดูสถานะวันที่ {formatThaiDate(selectedDate)}
             </div>
           </div>
         </div>
 
-        {/* RIGHT: RoomScope-style Inspector & Multi-Room Availability Panel (5 cols on desktop) */}
-        <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 shadow-xl p-4 md:p-5 flex flex-col justify-between min-h-[640px]">
-          
-          {/* Tab Switcher: Apple Liquid Glass Sliding Capsule */}
+        {/* RIGHT: Inspector & Multi-Room Availability Panel */}
+        <div className="lg:col-span-5 bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] shadow-[0_12px_40px_-16px_rgba(0,0,0,0.08)] p-4 md:p-5 flex flex-col justify-between min-h-[600px]">
           <LiquidSegmentedControl<'all' | 'single'>
             options={[
-              { 
-                value: 'all', 
-                label: `⚡ สรุปทั้ง 6 หลัง (ว่าง ${rooms.filter(r => getRoomStatusOnDate(r).status === 'available').length})`,
-                icon: <Home className="w-3.5 h-3.5" />
+              {
+                value: 'all',
+                label: `สรุปทั้ง ${rooms.length} หลัง (ว่าง ${rooms.filter(r => getRoomStatusOnDate(r).status === 'available').length})`,
+                icon: <Home className="w-3.5 h-3.5" />,
               },
-              { 
-                value: 'single', 
-                label: `บ้าน ${selectedMapRoom?.roomNumber || 'S1'} (${formatThaiDate(selectedDate)})`,
-                icon: <Calendar className="w-3.5 h-3.5" />
+              {
+                value: 'single',
+                label: `บ้าน ${selectedMapRoom?.roomNumber || 'S1'}`,
+                icon: <Calendar className="w-3.5 h-3.5" />,
               },
             ]}
             value={rightPanelTab}
@@ -267,13 +259,13 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
 
           {/* TAB 1: ALL 6 HOUSES AVAILABILITY */}
           {rightPanelTab === 'all' && (
-            <div className="flex-1 flex flex-col justify-between space-y-3 animate-in fade-in mt-3">
-              <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
+            <div className="flex-1 flex flex-col justify-between space-y-3 animate-in fade-in mt-3.5">
+              <div className="flex items-center justify-between pb-3 border-b border-black/[0.06] text-xs">
                 <div>
-                  <span className="text-[11px] text-slate-400 font-medium block">
-                    {isViewingToday ? '📌 สถานะวันนี้' : '📅 สถานะประจำวันที่'}
+                  <span className="text-[11px] text-[#86868b] font-normal block">
+                    {isViewingToday ? 'สถานะวันนี้' : 'สถานะประจำวันที่'}
                   </span>
-                  <span className="font-bold text-slate-900 text-sm">
+                  <span className="font-semibold text-[#1d1d1f] text-sm">
                     {formatThaiDate(selectedDate)}
                   </span>
                 </div>
@@ -282,17 +274,17 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                   <button
                     type="button"
                     onClick={onCopyAvailableRoomsOnDate}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-800 font-bold text-xs rounded-xl border border-emerald-200 transition-all cursor-pointer"
+                    className="h-8 flex items-center gap-1 px-3 bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-95 text-[#1d1d1f] font-medium text-xs rounded-full transition-all cursor-pointer"
                     title="คัดลอกข้อความสรุปบ้านที่ว่าง ส่งตอบลูกค้าใน LINE"
                   >
                     {copiedLineAllSuccess ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600 stroke-2" />
-                        <span>คัดลอกแล้ว!</span>
+                        <Check className="w-3.5 h-3.5 text-[#1d6f3a]" />
+                        <span className="text-[#1d6f3a]">คัดลอกแล้ว</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                        <Copy className="w-3.5 h-3.5 text-[#6e6e73]" />
                         <span>คัดลอกส่ง LINE</span>
                       </>
                     )}
@@ -301,16 +293,15 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                   <button
                     type="button"
                     onClick={onOpenQuickChecker}
-                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl border border-slate-200 cursor-pointer"
+                    className="w-8 h-8 flex items-center justify-center bg-[#f2f2f7] hover:bg-black/[0.07] text-[#6e6e73] rounded-full cursor-pointer transition-colors"
                     title="เปิดระบบเช็คห้องว่างช่วงวันอื่น"
                   >
-                    <Search className="w-4 h-4" />
+                    <Search className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* List of all 6 Houses */}
-              <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-0.5 flex-1">
+              <div className="space-y-2 max-h-[480px] overflow-y-auto pr-0.5 flex-1">
                 {rooms.map((room) => {
                   const roomState = getRoomStatusOnDate(room);
                   const isAvail = roomState.status === 'available';
@@ -320,41 +311,41 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                   return (
                     <div
                       key={room.id}
-                      className={`p-3 rounded-2xl border transition-all flex items-center justify-between gap-2.5 ${
-                        isAvail
-                          ? 'bg-emerald-50/40 border-emerald-300 hover:border-emerald-500 shadow-2xs'
-                          : isClean
-                          ? 'bg-amber-50/40 border-amber-300/80 shadow-2xs'
-                          : 'bg-slate-50 border-slate-200/80'
-                      }`}
+                      className="p-3 rounded-[20px] bg-[#f5f5f7]/75 border border-black/[0.05] hover:border-black/15 transition-all flex items-center justify-between gap-2.5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-xs ${
-                          isAvail ? 'bg-emerald-600 text-white' : isOcc ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white'
-                        }`}>
+                        <div
+                          className={`w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 ${
+                            isAvail
+                              ? 'bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20'
+                              : isOcc
+                              ? 'bg-[#fdeff0] text-[#b4232c] border border-[#d70015]/15'
+                              : 'bg-[#fff6e5] text-[#9a5b00] border border-[#d97706]/20'
+                          }`}
+                        >
                           {room.roomNumber}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900 text-xs">
+                            <span className="font-semibold text-[#1d1d1f] text-xs">
                               บ้าน {room.roomNumber}
                             </span>
-                            <span className="text-[11px] text-slate-500 truncate">
+                            <span className="text-[11px] text-[#86868b] truncate">
                               ({room.type})
                             </span>
                           </div>
                           <div className="flex items-center gap-2 text-[11px] mt-0.5">
                             {isAvail ? (
-                              <span className="text-emerald-700 font-bold">
-                                ฿{room.pricePerNight.toLocaleString()}/คืน &bull; ว่างพร้อมจอง
+                              <span className="text-[#1d6f3a] font-medium">
+                                ฿{room.pricePerNight.toLocaleString()}/คืน • ว่างพร้อมจอง
                               </span>
                             ) : isClean ? (
-                              <span className="text-amber-800 font-bold truncate">
-                                🟡 รอทำความสะอาด {roomState.booking ? `(เพิ่งเช็คเอาท์: ${roomState.booking.guestName})` : ''}
+                              <span className="text-[#9a5b00] font-medium truncate">
+                                รอทำความสะอาด {roomState.booking ? `(${roomState.booking.guestName})` : ''}
                               </span>
                             ) : (
-                              <span className="text-rose-600 font-medium truncate">
-                                🔴 มีคนพัก: {roomState.booking?.guestName || 'ติดจอง'}
+                              <span className="text-[#b4232c] font-medium truncate">
+                                มีคนพัก: {roomState.booking?.guestName || 'ติดจอง'}
                               </span>
                             )}
                           </div>
@@ -375,7 +366,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                                 onOpenNewBooking();
                               }
                             }}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs rounded-xl shadow-2xs flex items-center gap-1 transition-all cursor-pointer"
+                            className="h-8 px-3 bg-[#1d1d1f] hover:bg-black active:scale-95 text-[#fbfbfd] font-medium text-xs rounded-full flex items-center gap-1 transition-all cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>จอง</span>
@@ -387,13 +378,13 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                               if (onOpenChecklistModal) onOpenChecklistModal(room);
                               else onTriggerConfirmClean(room);
                             }}
-                            className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold rounded-lg border border-amber-300 transition-all cursor-pointer"
+                            className="h-8 px-2.5 bg-[#fff6e5] hover:bg-[#ffedd5] text-[#9a5b00] text-[11px] font-medium rounded-full border border-[#d97706]/20 transition-all cursor-pointer"
                             title="ตรวจของใช้ & เปิดห้องว่าง"
                           >
                             ตรวจเปิดห้อง
                           </button>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-bold border border-rose-200">
+                          <span className="px-2.5 py-1 rounded-full bg-[#fdeff0] text-[#b4232c] text-[11px] font-medium border border-[#d70015]/15">
                             มีคนพัก
                           </span>
                         )}
@@ -404,7 +395,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                             onSelectMapRoomNumber(room.roomNumber);
                             onRightPanelTabChange('single');
                           }}
-                          className="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-600 text-xs rounded-xl border border-slate-200 transition-all cursor-pointer"
+                          className="h-8 px-3 bg-[#fbfbfd] hover:bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium rounded-full border border-black/[0.08] transition-all cursor-pointer"
                           title={`ดูปฏิทินของบ้าน ${room.roomNumber}`}
                         >
                           ปฏิทิน
@@ -417,65 +408,84 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
             </div>
           )}
 
-          {/* TAB 2: SINGLE ROOM DETAILS & 30-DAY CALENDAR */}
+          {/* TAB 2: SINGLE ROOM DETAILS & REAL DYNAMIC MONTHLY CALENDAR */}
           {rightPanelTab === 'single' && selectedMapRoom && (
-            <div className="flex-1 flex flex-col justify-between space-y-3 animate-in fade-in mt-3">
+            <div className="flex-1 flex flex-col justify-between space-y-3 animate-in fade-in mt-3.5">
               <div className="space-y-3">
-                {/* Header: Room Title & Price (Reflecting selectedDate status) */}
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2.5">
-                    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black text-base shadow-sm ${
-                      selectedMapRoomState.status === 'available' ? 'bg-emerald-600 text-white' :
-                      selectedMapRoomState.status === 'occupied' ? 'bg-rose-600 text-white' :
-                      selectedMapRoomState.status === 'cleaning' ? 'bg-amber-500 text-white' : 'bg-slate-700 text-white'
-                    }`}>
+                {/* Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-black/[0.06] gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 ${
+                        selectedMapRoomState.status === 'available'
+                          ? 'bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20'
+                          : selectedMapRoomState.status === 'occupied'
+                          ? 'bg-[#fdeff0] text-[#b4232c] border border-[#d70015]/15'
+                          : selectedMapRoomState.status === 'cleaning'
+                          ? 'bg-[#fff6e5] text-[#9a5b00] border border-[#d97706]/20'
+                          : 'bg-[#f2f2f7] text-[#6e6e73]'
+                      }`}
+                    >
                       {selectedMapRoom.roomNumber}
                     </div>
-                    <div>
-                      <h2 className="text-base font-black text-slate-900 flex items-center gap-1.5">
-                        <span>ห้อง {selectedMapRoom.roomNumber}</span>
-                        <span className="text-xs text-slate-500 font-normal">({selectedMapRoom.name})</span>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-[#1d1d1f] truncate">
+                        {selectedMapRoom.name}
                       </h2>
-                      <p className="text-xs text-emerald-800 font-bold">
+                      <p className="text-xs text-[#6e6e73] font-medium">
                         ฿{selectedMapRoom.pricePerNight.toLocaleString()} บาท / คืน
                       </p>
                     </div>
                   </div>
 
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-black border ${
-                    selectedMapRoomState.status === 'available' ? 'bg-emerald-100 text-emerald-900 border-emerald-300' :
-                    selectedMapRoomState.status === 'occupied' ? 'bg-rose-100 text-rose-900 border-rose-300' :
-                    selectedMapRoomState.status === 'cleaning' ? 'bg-amber-100 text-amber-900 border-amber-300' :
-                    'bg-slate-100 text-slate-800 border-slate-300'
-                  }`}>
-                    {selectedMapRoomState.status === 'available' ? '🟢 ว่างพร้อมขาย' :
-                     selectedMapRoomState.status === 'occupied' ? '🔴 มีคนพัก' :
-                     selectedMapRoomState.status === 'cleaning' ? '🟡 รอทำความสะอาด' : '⚪ ปิดปรับปรุง'}
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-medium border shrink-0 min-w-[96px] text-center ${
+                      selectedMapRoomState.status === 'available'
+                        ? 'bg-[#edf8f0] text-[#1d6f3a] border-[#248a3d]/20'
+                        : selectedMapRoomState.status === 'occupied'
+                        ? 'bg-[#fdeff0] text-[#b4232c] border-[#d70015]/15'
+                        : selectedMapRoomState.status === 'cleaning'
+                        ? 'bg-[#fff6e5] text-[#9a5b00] border-[#d97706]/20'
+                        : 'bg-[#f2f2f7] text-[#6e6e73] border-black/[0.08]'
+                    }`}
+                  >
+                    {selectedMapRoomState.status === 'available'
+                      ? 'ว่างพร้อมขาย'
+                      : selectedMapRoomState.status === 'occupied'
+                      ? 'มีคนพัก'
+                      : selectedMapRoomState.status === 'cleaning'
+                      ? 'รอทำความสะอาด'
+                      : 'ปิดปรับปรุง'}
                   </span>
                 </div>
 
-                {/* 30-Day Monthly Availability Calendar for this Room */}
-                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-                    <span className="flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                      สถานะห้องว่าง (แตะวันที่เพื่อดูบนผัง 3D)
+                {/* Dynamic Monthly Availability Calendar */}
+                <div className="bg-[#f5f5f7]/80 p-3.5 rounded-[22px] border border-black/[0.05] space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-medium text-[#1d1d1f]">
+                    <span className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#6e6e73]" />
+                      {THAI_MONTHS_FULL[calendarMonth]} {calendarYear + 543}
                     </span>
-                    <div className="flex items-center gap-2 text-[10px] font-bold">
-                      <span className="flex items-center gap-1 text-emerald-700"><span className="w-2 h-2 rounded-full bg-emerald-500"></span> ว่าง</span>
-                      <span className="flex items-center gap-1 text-rose-700"><span className="w-2 h-2 rounded-full bg-rose-500"></span> เต็ม</span>
+                    <div className="flex items-center gap-2.5 text-[11px] text-[#6e6e73]">
+                      <span className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#248a3d]"></span> ว่าง
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-[#d70015]/85"></span> เต็ม
+                      </span>
                     </div>
                   </div>
 
-                  {/* 7-column Calendar Day Grid */}
-                  <div className="grid grid-cols-7 gap-1 text-center">
-                    {['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'].map((d, i) => (
-                      <span key={i} className="text-[10px] font-bold text-slate-500 py-0.5">{d}</span>
+                  <div className="grid grid-cols-7 gap-1 text-center min-h-[232px] content-start tabular-nums">
+                    {WEEKDAYS_TH.map((d) => (
+                      <span key={d} className="text-[10px] font-medium text-[#86868b] py-0.5">
+                        {d}
+                      </span>
                     ))}
 
-                    {/* September 2026 starts on Tuesday (2 offset spaces) */}
-                    <div className="p-1"></div>
-                    <div className="p-1"></div>
+                    {Array.from({ length: firstWeekday }).map((_, idx) => (
+                      <div key={`empty-${idx}`} />
+                    ))}
 
                     {selectedRoomDays.map((d) => {
                       const isThisSelectedDate = d.dateStr === selectedDate;
@@ -484,18 +494,18 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                           key={d.day}
                           type="button"
                           onClick={() => onSelectDate && onSelectDate(d.dateStr)}
-                          title={`วันที่ ${d.day}: ${d.isOccupied ? `มีคนพัก (${d.booking?.guestName})` : 'ว่างพร้อมจอง'} (แตะเพื่อดูบนแผนที่ 3D)`}
-                          className={`p-1 rounded-lg text-[10px] font-black transition-all flex flex-col items-center justify-center cursor-pointer active:scale-90 ${
+                          title={`วันที่ ${d.day}: ${d.isOccupied ? `มีคนพัก (${d.booking?.guestName})` : 'ว่างพร้อมจอง'}`}
+                          className={`aspect-square rounded-full text-[11px] font-medium transition-all flex items-center justify-center cursor-pointer active:scale-95 ${
                             isThisSelectedDate
-                              ? 'ring-2 ring-slate-900 scale-110 shadow-md z-10'
+                              ? 'ring-2 ring-[#1d1d1f] ring-offset-1 ring-offset-[#f5f5f7] font-semibold z-10'
                               : ''
                           } ${
                             d.isOccupied
-                              ? 'bg-rose-500 text-white shadow-2xs font-black'
-                              : 'bg-emerald-500 text-white shadow-2xs font-bold'
+                              ? 'bg-[#fdeff0] text-[#b4232c] hover:bg-[#f9dee0]'
+                              : 'bg-[#edf8f0] text-[#1d6f3a] hover:bg-[#dff2e5]'
                           }`}
                         >
-                          <span>{d.day}</span>
+                          {d.day}
                         </button>
                       );
                     })}
@@ -503,113 +513,121 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                 </div>
               </div>
 
-              {/* Equalized Lower Details & Actions Section (Reflecting selectedDate status) */}
-              <div className="space-y-2 pt-2 border-t border-slate-100 min-h-[220px] flex flex-col justify-between">
-                {/* Guest & Financial Details Section */}
+              {/* Lower Details & Actions */}
+              <div className="space-y-2.5 pt-2.5 border-t border-black/[0.06] flex flex-col justify-between">
                 {selectedMapRoomState.status === 'occupied' && selectedMapBooking ? (
-                  <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900 flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5 text-blue-600" />
+                  <div className="p-3.5 bg-[#f5f5f7]/80 border border-black/[0.05] rounded-[20px] space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#1d1d1f] flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#1d4ed8]" />
                         {selectedMapBooking.guestName}
                       </span>
-                      <a href={`tel:${selectedMapBooking.guestPhone}`} className="text-[11px] text-blue-700 font-bold flex items-center gap-1 hover:underline">
+                      <a
+                        href={`tel:${selectedMapBooking.guestPhone}`}
+                        className="text-[11px] text-[#1d4ed8] font-medium flex items-center gap-1 hover:underline"
+                      >
                         <Phone className="w-3 h-3" />
                         {selectedMapBooking.guestPhone}
                       </a>
                     </div>
 
                     {selectedMapBooking.groupId && (
-                      <div className="flex items-center justify-between text-[11px] bg-indigo-100/70 p-1.5 rounded-xl border border-indigo-200">
-                        <span className="font-bold text-indigo-900 flex items-center gap-1">
-                          <Users className="w-3.5 h-3.5 text-indigo-600" />
-                          <span>กรุ๊ป: บ้าน <strong>{selectedMapBooking.groupRoomNumbers?.join(' + ') || 'หลายห้อง'}</strong></span>
+                      <div className="flex items-center justify-between text-[11px] bg-[#fbfbfd] px-3 py-1.5 rounded-full border border-black/[0.06]">
+                        <span className="font-medium text-[#1d1d1f] flex items-center gap-1">
+                          <Users className="w-3 h-3 text-[#6e6e73]" />
+                          กรุ๊ป: บ้าน {selectedMapBooking.groupRoomNumbers?.join(' + ') || 'หลายห้อง'}
                         </span>
                         {selectedMapBooking.groupBookingCode && (
-                          <span className="text-[9px] font-mono font-bold text-indigo-700 bg-white px-1.5 py-0.5 rounded border border-indigo-200">
+                          <span className="text-[10px] font-mono text-[#6e6e73]">
                             #{selectedMapBooking.groupBookingCode}
                           </span>
                         )}
                       </div>
                     )}
 
-                    <div className="text-[11px] text-slate-600 flex justify-between font-medium">
+                    <div className="text-[11px] text-[#6e6e73] flex justify-between">
                       <span>เข้าพัก: {formatThaiDate(selectedMapBooking.checkInDate)}</span>
-                      <span>ออก: {formatThaiDate(selectedMapBooking.checkOutDate)} ({selectedMapBooking.totalNights} คืน)</span>
+                      <span>
+                        ออก: {formatThaiDate(selectedMapBooking.checkOutDate)} ({selectedMapBooking.totalNights} คืน)
+                      </span>
                     </div>
 
-                    {/* Financial Breakdown (Paid, Deposit %, Remaining) */}
-                    <div className="pt-2 border-t border-blue-200/80 grid grid-cols-3 gap-1.5 text-center">
-                      <div className="p-1.5 bg-white rounded-xl border border-blue-100">
-                        <span className="text-[9px] text-slate-500 block font-bold">ยอดรวมสุทธิ</span>
-                        <span className="text-xs font-black text-slate-900">
+                    <div className="pt-2 border-t border-black/[0.06] grid grid-cols-3 gap-1.5 text-center">
+                      <div className="p-2 bg-[#fbfbfd] rounded-2xl border border-black/[0.05]">
+                        <span className="text-[10px] text-[#86868b] block">ยอดรวม</span>
+                        <span className="text-xs font-semibold text-[#1d1d1f]">
                           ฿{selectedMapBooking.totalAmount.toLocaleString()}
                         </span>
                       </div>
-                      <div className="p-1.5 bg-emerald-100/80 rounded-xl border border-emerald-200">
-                        <span className="text-[9px] text-emerald-800 block font-bold">
-                          {selectedMapBooking.paidAmount >= selectedMapBooking.totalAmount ? 'ชำระครบ' : `มัดจำ ${((selectedMapBooking.paidAmount / selectedMapBooking.totalAmount) * 100).toFixed(0)}%`}
+                      <div className="p-2 bg-[#edf8f0] rounded-2xl border border-[#248a3d]/15">
+                        <span className="text-[10px] text-[#1d6f3a] block">
+                          {selectedMapBooking.paidAmount >= selectedMapBooking.totalAmount
+                            ? 'ชำระครบ'
+                            : `มัดจำ ${((selectedMapBooking.paidAmount / selectedMapBooking.totalAmount) * 100).toFixed(0)}%`}
                         </span>
-                        <span className="text-xs font-black text-emerald-900">
+                        <span className="text-xs font-semibold text-[#1d6f3a]">
                           ฿{selectedMapBooking.paidAmount.toLocaleString()}
                         </span>
                       </div>
-                      <div className={`p-1.5 rounded-xl border ${selectedMapBooking.totalAmount - selectedMapBooking.paidAmount > 0 ? 'bg-amber-100/90 border-amber-300' : 'bg-slate-100 border-slate-200'}`}>
-                        <span className="text-[9px] text-amber-900 block font-bold">ค้างชำระ</span>
-                        <span className="text-xs font-black text-amber-950">
+                      <div
+                        className={`p-2 rounded-2xl border ${
+                          selectedMapBooking.totalAmount - selectedMapBooking.paidAmount > 0
+                            ? 'bg-[#fff6e5] border-[#d97706]/20'
+                            : 'bg-[#fbfbfd] border-black/[0.05]'
+                        }`}
+                      >
+                        <span className="text-[10px] text-[#9a5b00] block">ค้างชำระ</span>
+                        <span className="text-xs font-semibold text-[#1d1d1f]">
                           ฿{Math.max(0, selectedMapBooking.totalAmount - selectedMapBooking.paidAmount).toLocaleString()}
                         </span>
                       </div>
                     </div>
                   </div>
                 ) : selectedMapRoomState.status === 'cleaning' ? (
-                  <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-amber-950 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        <span>กำลังทำความสะอาด (รอส่งมอบห้อง)</span>
+                  <div className="p-3.5 bg-[#fff6e5]/70 border border-[#d97706]/20 rounded-[20px] space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#9a5b00] flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>กำลังทำความสะอาด</span>
                       </span>
-                      <span className="text-[10px] text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full font-bold">
-                        รอทำความสะอาด
+                      <span className="text-[10px] text-[#9a5b00] bg-[#fbfbfd] px-2.5 py-0.5 rounded-full font-medium">
+                        รอส่งมอบห้อง
                       </span>
                     </div>
                     {selectedMapBooking && (
-                      <p className="text-[11px] text-amber-900 font-medium bg-white/70 p-2 rounded-xl border border-amber-200/60">
-                        🚪 แขกเพิ่งเช็คเอาท์: <strong>คุณ {selectedMapBooking.guestName}</strong> ({formatThaiDate(selectedMapBooking.checkInDate)} - {formatThaiDate(selectedMapBooking.checkOutDate)})
+                      <p className="text-[11px] text-[#1d1d1f] bg-[#fbfbfd]/80 px-3 py-1.5 rounded-2xl">
+                        เพิ่งเช็คเอาท์: <strong>คุณ {selectedMapBooking.guestName}</strong> ({formatThaiDate(selectedMapBooking.checkInDate)} - {formatThaiDate(selectedMapBooking.checkOutDate)})
                       </p>
                     )}
-                    <p className="text-[11px] text-slate-600">
-                      แม่บ้านกำลังตรวจเช็คอุปกรณ์ จัดเก็บขยะ และเปลี่ยนชุดเครื่องนอนสำหรับผู้เข้าพักรอบถัดไป
-                    </p>
-                    <div className="pt-1.5 border-t border-amber-200/80 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                      <div className="p-1 bg-white rounded-xl border border-amber-100 font-bold text-slate-700">ห้อง {selectedMapRoom.roomNumber}</div>
-                      <div className="p-1 bg-white rounded-xl border border-amber-100 font-bold text-slate-700">{selectedMapRoom.type}</div>
-                      <div className="p-1 bg-white rounded-xl border border-amber-100 font-bold text-emerald-800">฿{selectedMapRoom.pricePerNight.toLocaleString()}/คืน</div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#1d1d1f]">ห้อง {selectedMapRoom.roomNumber}</div>
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#6e6e73] truncate px-2">{selectedMapRoom.type}</div>
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#1d6f3a]">฿{selectedMapRoom.pricePerNight.toLocaleString()}/คืน</div>
                     </div>
                   </div>
                 ) : (
-                  <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-emerald-950 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>บ้านพักว่างพร้อมเปิดรับจอง ประจำวันที่ {formatThaiDate(selectedDate)}</span>
+                  <div className="p-3.5 bg-[#edf8f0]/65 border border-[#248a3d]/15 rounded-[20px] space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#1d6f3a] flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>ว่างพร้อมรับจอง ({formatThaiDate(selectedDate)})</span>
                       </span>
-                      <span className="text-[10px] text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full font-bold">
+                      <span className="text-[10px] text-[#1d6f3a] bg-[#fbfbfd] px-2.5 py-0.5 rounded-full font-medium">
                         พร้อมเข้าพัก
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600">
-                      ห้องว่างสะอาดเรียบร้อย อุปกรณ์พร้อมใช้งาน สามารถบันทึกการจองหรือเปิดขายให้ลูกค้าได้ทันที
+                    <p className="text-[11px] text-[#6e6e73]">
+                      ห้องสะอาดเรียบร้อย อุปกรณ์พร้อมใช้งาน สามารถบันทึกการจองได้ทันที
                     </p>
-                    <div className="pt-1.5 border-t border-emerald-200/80 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                      <div className="p-1 bg-white rounded-xl border border-emerald-100 font-bold text-slate-700">สูงสุด {selectedMapRoom.capacity} ท่าน</div>
-                      <div className="p-1 bg-white rounded-xl border border-emerald-100 font-bold text-slate-700">{selectedMapRoom.type}</div>
-                      <div className="p-1 bg-white rounded-xl border border-emerald-100 font-bold text-emerald-800">฿{selectedMapRoom.pricePerNight.toLocaleString()}/คืน</div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#1d1d1f]">สูงสุด {selectedMapRoom.capacity} ท่าน</div>
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#6e6e73] truncate px-2">{selectedMapRoom.type}</div>
+                      <div className="py-1.5 bg-[#fbfbfd] rounded-full font-medium text-[#1d6f3a]">฿{selectedMapRoom.pricePerNight.toLocaleString()}/คืน</div>
                     </div>
                   </div>
                 )}
 
-                {/* Actions for Selected Map Room */}
+                {/* Capsule Action Buttons */}
                 <div className="space-y-1.5">
                   {selectedMapRoomState.status === 'available' && (
                     <div className="grid grid-cols-2 gap-2">
@@ -625,25 +643,25 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                             onOpenNewBooking();
                           }
                         }}
-                        className="col-span-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                        className="col-span-2 h-10 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
                       >
-                        <Plus className="w-4 h-4 stroke-[3]" />
+                        <Plus className="w-4 h-4" />
                         <span>บันทึกการจองห้อง {selectedMapRoom.roomNumber} ({formatThaiDate(selectedDate)})</span>
                       </button>
                       <button
                         type="button"
                         onClick={onOpenQuickChecker}
-                        className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-98 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 border border-slate-200 transition-all cursor-pointer"
+                        className="h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.98] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                       >
-                        <Search className="w-3.5 h-3.5 text-emerald-600" />
+                        <Search className="w-3.5 h-3.5 text-[#6e6e73]" />
                         <span>เช็ควันอื่น</span>
                       </button>
                       <button
                         type="button"
                         onClick={onCopyAvailableRoomsOnDate}
-                        className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-98 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 border border-slate-200 transition-all cursor-pointer"
+                        className="h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.98] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                       >
-                        <Copy className="w-3.5 h-3.5 text-slate-600" />
+                        <Copy className="w-3.5 h-3.5 text-[#6e6e73]" />
                         <span>คัดลอกส่ง LINE</span>
                       </button>
                     </div>
@@ -655,10 +673,10 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenCloneBooking(selectedMapBooking)}
-                          className="col-span-2 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                          className="col-span-2 h-10 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
                         >
-                          <Plus className="w-4 h-4 stroke-[3]" />
-                          <span>จองเพิ่มอีกห้องให้ลูกค้ารายนี้ ({selectedMapBooking.guestName})</span>
+                          <Plus className="w-4 h-4" />
+                          <span>จองเพิ่มอีกห้องให้คุณ {selectedMapBooking.guestName}</span>
                         </button>
                       )}
 
@@ -666,7 +684,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenAddPayment(selectedMapBooking)}
-                          className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                          className="h-9 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] active:scale-[0.98] text-[#1d6f3a] font-medium text-xs flex items-center justify-center gap-1.5 border border-[#248a3d]/20 transition-all cursor-pointer"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
                           <span>การชำระเงิน</span>
@@ -677,7 +695,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenAddOrder(selectedMapBooking)}
-                          className="py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                          className="h-9 rounded-full bg-[#fff6e5] hover:bg-[#ffedd5] active:scale-[0.98] text-[#9a5b00] font-medium text-xs flex items-center justify-center gap-1.5 border border-[#d97706]/20 transition-all cursor-pointer"
                         >
                           <UtensilsCrossed className="w-3.5 h-3.5" />
                           <span>สั่งหมูกระทะ</span>
@@ -688,9 +706,9 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenReceipt(selectedMapBooking)}
-                          className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 border border-slate-200 transition-all cursor-pointer"
+                          className="h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                         >
-                          <Receipt className="w-3.5 h-3.5 text-emerald-600" />
+                          <Receipt className="w-3.5 h-3.5 text-[#6e6e73]" />
                           <span>พิมพ์ใบเสร็จ</span>
                         </button>
                       )}
@@ -701,7 +719,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                           if (onOpenCheckoutModal) onOpenCheckoutModal(selectedMapBooking);
                           else onCheckOutGuest(selectedMapBooking.id);
                         }}
-                        className="py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center gap-1 border border-rose-200 transition-all cursor-pointer"
+                        className="h-9 rounded-full bg-[#fdeff0] hover:bg-[#f9dee0] text-[#b4232c] font-medium text-xs flex items-center justify-center gap-1 border border-[#d70015]/15 transition-all cursor-pointer"
                       >
                         <span>เช็คเอาท์</span>
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -717,7 +735,7 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                           if (onOpenChecklistModal) onOpenChecklistModal(selectedMapRoom);
                           else onTriggerConfirmClean(selectedMapRoom);
                         }}
-                        className="col-span-2 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                        className="col-span-2 h-10 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>ตรวจของใช้แม่บ้าน & เปิดห้องว่าง</span>
@@ -725,9 +743,9 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                       <button
                         type="button"
                         onClick={onOpenQuickChecker}
-                        className="col-span-2 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 border border-slate-200 transition-all cursor-pointer"
+                        className="col-span-2 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                       >
-                        <Search className="w-3.5 h-3.5 text-slate-600" />
+                        <Search className="w-3.5 h-3.5 text-[#6e6e73]" />
                         <span>ตรวจสอบคิวห้องว่างวันอื่น</span>
                       </button>
                     </div>
@@ -738,9 +756,9 @@ export const ResortMapSection: React.FC<ResortMapSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onTriggerConfirmMaintenance(selectedMapRoom)}
-                        className="col-span-2 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                        className="col-span-2 h-10 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
                       >
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <CheckCircle2 className="w-4 h-4" />
                         <span>เปิดใช้งานห้องพัก (เปิดว่าง)</span>
                       </button>
                     </div>

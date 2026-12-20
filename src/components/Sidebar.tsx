@@ -1,18 +1,17 @@
-import { 
+import {
   Home,
   CalendarDays,
   ListOrdered,
-  DollarSign, 
-  LogOut, 
+  DollarSign,
+  LogOut,
   Plus,
   User,
   History,
   Settings,
   Download,
-  Sparkles
+  Sparkles,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
-import { BrandLogo } from './BrandLogo';
 
 export type ActiveTab = 'dashboard' | 'timeline' | 'bookings' | 'finance' | 'logs' | 'settings';
 
@@ -26,9 +25,9 @@ interface SidebarProps {
   onOpenAIAssistant?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ 
-  activeTab, 
-  setActiveTab, 
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  setActiveTab,
   onOpenNewBooking,
   userEmail,
   onOpenInstallPWA,
@@ -48,41 +47,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="hidden md:flex w-60 bg-slate-900 text-white flex-col h-screen sticky top-0 border-r border-slate-800 select-none shrink-0">
-      {/* Official Brand Header (Clickable to Home) */}
-      <div className="p-4 border-b border-slate-800 bg-slate-950 flex items-center justify-between">
-        <BrandLogo 
-          theme="dark" 
-          onClick={() => setActiveTab('dashboard')} 
-        />
+    <aside className="hidden md:flex w-60 bg-[#fbfbfd] text-[#1d1d1f] flex-col h-screen sticky top-0 border-r border-black/[0.06] select-none shrink-0">
+      {/* Clean Minimal Brand Header */}
+      <div className="px-5 h-16 border-b border-black/[0.06] flex items-center">
+        <button
+          type="button"
+          onClick={() => setActiveTab('dashboard')}
+          className="cursor-pointer transition-opacity hover:opacity-80 active:scale-[0.98]"
+          title="Swan HILL - กลับหน้าผังบ้านพัก"
+        >
+          <img
+            src="/swan-hill-dark.png"
+            alt="Swan HILL"
+            className="h-7 w-auto object-contain"
+          />
+        </button>
       </div>
 
-      {/* Action Buttons */}
-      <div className="p-2.5 space-y-2">
+      {/* Action Capsules */}
+      <div className="p-3.5 space-y-2">
         <button
+          type="button"
           onClick={onOpenNewBooking}
-          className="w-full flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-semibold text-xs py-2 px-3 rounded-xl shadow-xs transition-all cursor-pointer"
+          className="w-full h-10 flex items-center justify-center gap-1.5 bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] font-medium text-xs px-4 rounded-full shadow-xs transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>+ บันทึกการจอง</span>
+          <span>บันทึกการจอง</span>
         </button>
 
         {onOpenAIAssistant && (
           <button
+            type="button"
             onClick={onOpenAIAssistant}
-            className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white font-semibold text-xs py-2 px-3 rounded-xl shadow-xs transition-all cursor-pointer border border-purple-400/30"
+            className="w-full h-9 flex items-center justify-center gap-1.5 bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.985] text-[#1d1d1f] font-medium text-xs px-4 rounded-full transition-all cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 fill-current text-yellow-300" />
-            <span>✨ แชท AI ลงข้อมูล</span>
+            <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
+            <span>ผู้ช่วย AI</span>
           </button>
         )}
       </div>
 
       {/* Navigation Menu */}
-      <nav className="flex-1 px-2 space-y-3 overflow-y-auto pt-1">
-        {/* Category 1: ระบบจัดการรีสอร์ท */}
+      <nav className="flex-1 px-3 space-y-5 overflow-y-auto pt-1">
+        {/* Category 1 */}
         <div className="space-y-1">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-3 block">
+          <span className="text-[11px] font-medium text-[#86868b] px-3.5 block mb-1.5">
             ระบบจัดการรีสอร์ท
           </span>
           {coreMenuItems.map((item) => {
@@ -91,23 +100,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setActiveTab(item.id as ActiveTab)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-xs transition-all text-left whitespace-nowrap truncate cursor-pointer ${
-                  isActive 
-                    ? 'bg-emerald-600 text-white shadow-xs' 
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-full font-medium text-[13px] transition-all text-left whitespace-nowrap truncate cursor-pointer ${
+                  isActive
+                    ? 'bg-[#1d1d1f] text-[#fbfbfd] shadow-xs'
+                    : 'text-[#6e6e73] hover:bg-[#f2f2f7] hover:text-[#1d1d1f]'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#fbfbfd]' : 'text-[#86868b]'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Category 2: ประวัติ & ตั้งค่าระบบ */}
-        <div className="space-y-1 pt-2 border-t border-slate-800/80">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-3 block">
+        {/* Category 2 */}
+        <div className="space-y-1 pt-3 border-t border-black/[0.06]">
+          <span className="text-[11px] font-medium text-[#86868b] px-3.5 block mb-1.5">
             ประวัติ & ตั้งค่าระบบ
           </span>
           {systemMenuItems.map((item) => {
@@ -116,14 +126,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setActiveTab(item.id as ActiveTab)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-xs transition-all text-left whitespace-nowrap truncate cursor-pointer ${
-                  isActive 
-                    ? 'bg-emerald-600 text-white shadow-xs' 
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-full font-medium text-[13px] transition-all text-left whitespace-nowrap truncate cursor-pointer ${
+                  isActive
+                    ? 'bg-[#1d1d1f] text-[#fbfbfd] shadow-xs'
+                    : 'text-[#6e6e73] hover:bg-[#f2f2f7] hover:text-[#1d1d1f]'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#fbfbfd]' : 'text-[#86868b]'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -132,31 +143,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* User Info, PWA Install & Sign Out */}
-      <div className="p-3 border-t border-slate-800 bg-slate-950/60 space-y-2">
+      <div className="p-3.5 border-t border-black/[0.06] bg-[#f5f5f7]/60 space-y-2.5">
         {onOpenInstallPWA && !isPWAInstalled && (
           <button
+            type="button"
             onClick={onOpenInstallPWA}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/80 rounded-xl transition-all border border-emerald-800/40 cursor-pointer active:scale-95 shadow-xs"
+            className="w-full h-9 flex items-center justify-center gap-2 px-3 text-xs font-medium text-[#1d1d1f] bg-[#fbfbfd] hover:bg-[#f2f2f7] rounded-full transition-all border border-black/[0.08] cursor-pointer active:scale-[0.985]"
             title="ติดตั้งเป็นแอพลงเครื่อง (PWA)"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>ติดตั้งแอพ (PWA)</span>
+            <Download className="w-3.5 h-3.5 text-[#6e6e73]" />
+            <span>ติดตั้งแอพ</span>
           </button>
         )}
 
-        <div className="flex items-center gap-2 px-1 text-slate-300 text-xs font-medium truncate">
-          <User className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <div className="flex items-center gap-2 px-2 text-[#6e6e73] text-xs font-normal truncate">
+          <User className="w-3.5 h-3.5 text-[#86868b] shrink-0" />
           <span className="truncate">{userEmail || 'ผู้ดูแลระบบ'}</span>
         </div>
 
         <button
+          type="button"
           onClick={async () => {
             localStorage.removeItem('swanhill_staff_session');
             sessionStorage.removeItem('swanhill_staff_session');
             try { await auth.signOut(); } catch {}
             window.location.href = '/login';
           }}
-          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-950/50 hover:text-red-300 rounded-lg transition-colors border border-red-900/30 cursor-pointer"
+          className="w-full h-9 flex items-center justify-center gap-1.5 px-3 text-xs font-medium text-[#b4232c] bg-[#fdeff0]/80 hover:bg-[#fdeff0] rounded-full transition-colors border border-[#d70015]/15 cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>ออกจากระบบ</span>

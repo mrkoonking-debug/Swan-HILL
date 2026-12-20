@@ -815,7 +815,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
   };
 
   return (
-    <div className="flex h-screen bg-slate-100 lg:bg-slate-900 text-slate-900 overflow-hidden font-['Prompt'] select-none">
+    <div className="flex h-screen bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden font-['Prompt'] select-none">
       {/* Desktop Navigation Sidebar */}
       <Sidebar 
         activeTab={activeTab} 
@@ -840,7 +840,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
 
       {/* Main Content Area (Shifts right when Mobile Drawer is opened) */}
       <div 
-        className={`flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-100 transition-transform duration-220 ease-out relative z-10 ${
+        className={`flex-1 flex flex-col min-w-0 overflow-hidden bg-[#f5f5f7] transition-transform duration-220 ease-out relative z-10 ${
           isMobileDrawerOpen ? 'translate-x-[280px] lg:translate-x-0 will-change-transform' : 'translate-x-0'
         }`}
       >
@@ -976,8 +976,8 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
           </div>
 
           {/* Mobile Bottom Date Indicator (moved from header right to bottom on mobile) */}
-          <div className="md:hidden mt-6 mb-24 flex items-center justify-center gap-2 text-xs font-bold text-slate-500 bg-white/90 backdrop-blur-xs py-2 px-4 rounded-full border border-slate-200/80 shadow-2xs mx-auto w-fit select-none">
-            <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+          <div className="md:hidden mt-6 mb-24 flex items-center justify-center gap-2 text-xs font-medium text-[#6e6e73] bg-[#fbfbfd]/90 backdrop-blur-xs py-2 px-4 rounded-full border border-black/[0.06] shadow-2xs mx-auto w-fit select-none tabular-nums">
+            <Calendar className="w-3.5 h-3.5 text-[#6e6e73]" />
             <span>วันนี้: {getTodayThaiLongDate()}</span>
           </div>
         </main>
@@ -1001,11 +1001,11 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
           <button
             type="button"
             onClick={() => setIsAIAssistantOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 text-white font-black text-xs shadow-lg shadow-purple-600/30 active:scale-90 transition-all border border-white/30 cursor-pointer"
-            title="แชทผู้ช่วย AI สำหรับลงข้อมูลอัตโนมัติ"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] font-medium text-xs shadow-lg active:scale-95 transition-all border border-white/10 cursor-pointer"
+            title="ผู้ช่วย AI สำหรับลงข้อมูลอัตโนมัติ"
           >
-            <Sparkles className="w-3.5 h-3.5 fill-current text-yellow-300 animate-pulse" />
-            <span>แชท AI</span>
+            <Sparkles className="w-3.5 h-3.5 text-[#fbfbfd]" />
+            <span>ผู้ช่วย AI</span>
           </button>
         </div>
       )}

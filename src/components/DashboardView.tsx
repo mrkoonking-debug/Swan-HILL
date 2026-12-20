@@ -228,13 +228,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Direct, instant, guaranteed room opening upon cleaning completion
   const handleTriggerConfirmClean = (room: Room) => {
     onUpdateRoomStatus(room.id, 'available');
-    setSuccessToast(`✨ ทำความสะอาดเสร็จแล้ว — เปิดบ้าน ${room.roomNumber} ว่างพร้อมรับจองเรียบร้อย`);
+    setSuccessToast(`ทำความสะอาดเสร็จแล้ว — เปิดบ้าน ${room.roomNumber} ว่างพร้อมรับจองเรียบร้อย`);
     setTimeout(() => setSuccessToast(null), 3000);
   };
 
   const handleTriggerConfirmMaintenance = (room: Room) => {
     onUpdateRoomStatus(room.id, 'available');
-    setSuccessToast(`✨ เปิดใช้งานบ้าน ${room.roomNumber} ว่างพร้อมรับจองเรียบร้อย`);
+    setSuccessToast(`เปิดใช้งานบ้าน ${room.roomNumber} ว่างพร้อมรับจองเรียบร้อย`);
     setTimeout(() => setSuccessToast(null), 3000);
   };
 
@@ -275,12 +275,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 3. VIEW MODE TOGGLE BAR */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
         <div>
-          <h1 className="text-base md:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Trees className="w-5 h-5 text-emerald-600" />
+          <h1 className="text-base md:text-lg font-semibold text-[#1d1d1f] tracking-tight flex items-center gap-2">
+            <Trees className="w-5 h-5 text-[#1d6f3a]" />
             <span>ผังบ้านพัก Swan HILL Resort</span>
           </h1>
-          <p className="text-xs text-slate-500 font-normal">
-            ผัง 3D เสมือนจริง &bull; ตรวจสอบสถานะห้องว่างและรายละเอียดการชำระเงิน
+          <p className="text-xs text-[#86868b] font-normal">
+            ผัง 3D เสมือนจริง • ตรวจสอบสถานะห้องว่างและรายละเอียดการชำระเงิน
           </p>
         </div>
 
@@ -338,12 +338,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* SECTION 1: บ้านพักหลังกลาง (S1, S2 - ฿1,200) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <h2 className="text-xs md:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Home className="w-4 h-4 text-blue-700" />
+              <h2 className="text-xs md:text-sm font-semibold text-[#1d1d1f] flex items-center gap-1.5">
+                <Home className="w-4 h-4 text-[#1d4ed8]" />
                 <span>บ้านพักหลังกลาง (1,200 บาท/คืน) - ห้อง S1, S2</span>
               </h2>
-              <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                บ้านเดี่ยว &bull; เตียงเดี่ยว
+              <span className="text-[11px] font-medium text-[#6e6e73] bg-[#f2f2f7] px-2.5 py-0.5 rounded-full">
+                บ้านเดี่ยว • เตียงเดี่ยว
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -373,12 +373,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* SECTION 2: บ้านพักหลังใหญ่ (S3, S4 - ฿1,500) */}
           <div className="space-y-2 pt-2">
             <div className="flex items-center justify-between px-1">
-              <h2 className="text-xs md:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Home className="w-4 h-4 text-emerald-700" />
+              <h2 className="text-xs md:text-sm font-semibold text-[#1d1d1f] flex items-center gap-1.5">
+                <Home className="w-4 h-4 text-[#1d6f3a]" />
                 <span>บ้านพักหลังใหญ่ (1,500 บาท/คืน) - ห้อง S3, S4</span>
               </h2>
-              <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                บ้านเดี่ยวขนาดใหญ่ &bull; ระระเบียงกว้าง
+              <span className="text-[11px] font-medium text-[#6e6e73] bg-[#f2f2f7] px-2.5 py-0.5 rounded-full">
+                บ้านเดี่ยวขนาดใหญ่ • ระเบียงกว้าง
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -408,12 +408,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* SECTION 3: บ้านพักหลังเล็ก (S5, S6 - ฿1,000) */}
           <div className="space-y-2 pt-2">
             <div className="flex items-center justify-between px-1">
-              <h2 className="text-xs md:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Home className="w-4 h-4 text-amber-700" />
+              <h2 className="text-xs md:text-sm font-semibold text-[#1d1d1f] flex items-center gap-1.5">
+                <Home className="w-4 h-4 text-[#9a5b00]" />
                 <span>บ้านพักหลังเล็ก (1,000 บาท/คืน) - ห้อง S5, S6</span>
               </h2>
-              <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                อาคารบ้านแฝดด้านใน &bull; พักได้ 2 ท่าน
+              <span className="text-[11px] font-medium text-[#6e6e73] bg-[#f2f2f7] px-2.5 py-0.5 rounded-full">
+                อาคารบ้านแฝดด้านใน • พักได้ 2 ท่าน
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -493,8 +493,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* 9. FLOATING SUCCESS TOAST NOTIFICATION */}
       {successToast && (
-        <div className="fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 bg-emerald-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-400/50 backdrop-blur-md flex items-center gap-2.5 animate-in slide-in-from-bottom-5 duration-300 font-bold text-xs sm:text-sm">
-          <Sparkles className="w-5 h-5 text-emerald-300 shrink-0" />
+        <div className="fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 bg-[#1d1d1f] text-[#fbfbfd] px-5 py-3 rounded-full shadow-2xl border border-white/10 backdrop-blur-md flex items-center gap-2.5 animate-in slide-in-from-bottom-5 duration-300 font-medium text-xs sm:text-sm">
+          <Sparkles className="w-4 h-4 text-[#30d158] shrink-0" />
           <span>{successToast}</span>
         </div>
       )}

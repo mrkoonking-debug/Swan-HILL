@@ -82,26 +82,26 @@ export function LiquidSegmentedControl<T extends string>({
     lg: 'px-3.5 py-2 gap-2',
   }[size];
 
-  // Flat original container styles (NO 3D glass, NO water droplets)
+  // Apple-minimal capsule container styles
   const variantTrackClasses = {
-    light: 'bg-slate-100 border border-slate-200 rounded-xl',
-    glass: 'bg-slate-100 border border-slate-200 rounded-xl',
-    emerald: 'bg-slate-100 border border-slate-200 rounded-xl',
-    dark: 'bg-slate-900 border border-slate-800 rounded-xl',
+    light: 'bg-[#f2f2f7] border border-black/[0.06] rounded-full',
+    glass: 'bg-[#f2f2f7] border border-black/[0.06] rounded-full',
+    emerald: 'bg-[#f2f2f7] border border-black/[0.06] rounded-full',
+    dark: 'bg-[#1d1d1f] border border-white/10 rounded-full',
   }[variant];
 
-  // Flat original solid active pill styles
+  // Sliding active capsule pill styles
   const variantPillClasses = {
-    light: 'bg-white text-slate-900 shadow-xs border border-slate-200/80 rounded-lg',
-    glass: 'bg-white text-slate-900 shadow-xs border border-slate-200/80 rounded-lg',
-    emerald: 'bg-emerald-600 text-white shadow-xs rounded-lg',
-    dark: 'bg-slate-800 text-white shadow-xs border border-slate-700 rounded-lg',
+    light: 'bg-[#fbfbfd] text-[#1d1d1f] shadow-[0_1px_4px_rgba(0,0,0,0.08)] border border-black/[0.06] rounded-full',
+    glass: 'bg-[#fbfbfd] text-[#1d1d1f] shadow-[0_1px_4px_rgba(0,0,0,0.08)] border border-black/[0.06] rounded-full',
+    emerald: 'bg-[#1d1d1f] text-[#fbfbfd] shadow-xs rounded-full',
+    dark: 'bg-white/15 text-white rounded-full',
   }[variant];
 
   return (
     <div
       ref={containerRef}
-      className={`relative inline-flex items-center select-none transition-all ${
+      className={`relative inline-flex items-center select-none transition-all tabular-nums ${
         fullWidth ? 'w-full flex' : ''
       } ${sizeClasses} ${variantTrackClasses} ${className}`}
       style={{ WebkitTapHighlightColor: 'transparent' }}
@@ -122,15 +122,15 @@ export function LiquidSegmentedControl<T extends string>({
       {options.map((option, idx) => {
         const isActive = option.value === value;
 
-        let textColorClass = 'text-slate-600 hover:text-slate-900 font-medium';
+        let textColorClass = 'text-[#6e6e73] hover:text-[#1d1d1f] font-medium';
         if (isActive) {
           if (variant === 'emerald' || variant === 'dark') {
-            textColorClass = 'text-white font-semibold';
+            textColorClass = 'text-[#fbfbfd] font-medium';
           } else {
-            textColorClass = 'text-slate-900 font-bold';
+            textColorClass = 'text-[#1d1d1f] font-semibold';
           }
         } else if (variant === 'dark') {
-          textColorClass = 'text-slate-400 hover:text-slate-200 font-medium';
+          textColorClass = 'text-neutral-400 hover:text-white font-medium';
         }
 
         return (
@@ -141,7 +141,7 @@ export function LiquidSegmentedControl<T extends string>({
             }}
             type="button"
             onClick={() => onChange(option.value)}
-            className={`relative z-10 flex items-center justify-center transition-colors duration-150 cursor-pointer rounded-lg active:scale-[0.98] ${buttonPadding} ${textColorClass} ${
+            className={`relative z-10 flex items-center justify-center transition-colors duration-150 cursor-pointer rounded-full active:scale-[0.98] ${buttonPadding} ${textColorClass} ${
               fullWidth ? 'flex-1' : ''
             }`}
           >
@@ -153,12 +153,12 @@ export function LiquidSegmentedControl<T extends string>({
             <span className="truncate">{option.label}</span>
             {option.badge !== undefined && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-medium ${
                   isActive
                     ? variant === 'emerald'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-emerald-100 text-emerald-800'
-                    : 'bg-slate-200 text-slate-600'
+                      ? 'bg-white/20 text-[#fbfbfd]'
+                      : 'bg-[#edf8f0] text-[#1d6f3a]'
+                    : 'bg-black/[0.06] text-[#6e6e73]'
                 }`}
               >
                 {option.badge}
