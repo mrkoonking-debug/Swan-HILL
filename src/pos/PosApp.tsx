@@ -25,6 +25,9 @@ import {
 import type { PosDebtor, PosProduct, PosSale, PosTab } from './types';
 import { PosProductsView } from './views/PosProductsView';
 import { PosCheckoutView } from './views/PosCheckoutView';
+import { PosStockView } from './views/PosStockView';
+import { PosDebtorsView } from './views/PosDebtorsView';
+import { PosShiftView } from './views/PosShiftView';
 
 interface PosAppProps {
   user: AuthUser;
@@ -33,9 +36,9 @@ interface PosAppProps {
 const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: string }>; ready: boolean; phase?: string }[] = [
   { id: 'checkout', label: 'ขายหน้าร้าน', icon: ShoppingCart, ready: true },
   { id: 'products', label: 'สินค้า & รับเข้า', icon: Package, ready: true },
-  { id: 'stock', label: 'สต็อก & ตัดจ่าย', icon: ArrowLeftRight, ready: false, phase: 'Phase 3' },
-  { id: 'debtors', label: 'ลงบิล / ลูกหนี้', icon: Users, ready: false, phase: 'Phase 3' },
-  { id: 'shift', label: 'ปิดกะนับเงินสด', icon: Clock, ready: false, phase: 'Phase 3' },
+  { id: 'stock', label: 'สต็อก & ตัดจ่าย', icon: ArrowLeftRight, ready: true },
+  { id: 'debtors', label: 'ลงบิล / ลูกหนี้', icon: Users, ready: true },
+  { id: 'shift', label: 'ปิดกะนับเงินสด', icon: Clock, ready: true },
   { id: 'finance', label: 'เงินทุน & กำไร', icon: Wallet, ready: false, phase: 'Phase 4' },
 ];
 
@@ -216,6 +219,22 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
             <PosProductsView
               products={products}
               isOnline={isOnline}
+              userName={user.displayName || user.email || 'พนักงาน'}
+            />
+          ) : activeTab === 'stock' ? (
+            <PosStockView
+              products={products}
+              userName={user.displayName || user.email || 'พนักงาน'}
+            />
+          ) : activeTab === 'debtors' ? (
+            <PosDebtorsView
+              debtors={debtors}
+              isOnline={isOnline}
+              userName={user.displayName || user.email || 'พนักงาน'}
+            />
+          ) : activeTab === 'shift' ? (
+            <PosShiftView
+              todaySales={todaySales}
               userName={user.displayName || user.email || 'พนักงาน'}
             />
           ) : (

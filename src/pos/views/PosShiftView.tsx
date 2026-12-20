@@ -1,0 +1,534 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Clock,
+  Lock,
+  Play,
+  X,
+} from 'lucide-react';
+import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
+import {
+  closePosShift,
+  openPosShift,
+  round2,
+  subscribeToPosDailySummary,
+  subscribeToPosShifts,
+} from '../services/posFirestore';
+import type { PosDailySummary, PosSale, PosShift } from '../types';
+
+interface PosShiftViewProps {
+  todaySales: PosSale[];
+  userName: string;
+}
+
+const formatMoney = (val: number): string =>
+  val.toLocaleString('th-TH', {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+const formatTime = (iso?: string): string => {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+export const PosShiftView: React.FC<PosShiftViewProps> = ({
+  todaySales,
+  userName,
+}) => {
+  const todayKey = formatLocalDate(new Date());
+  const [dailySummary, setDailySummary] = useState<PosDailySummary | null>(null);
+  const [shifts, setShifts] = useState<PosShift[]>([]);
+
+  const [openingFloatInput, setOpeningFloatInput] = useState('1000');
+  const [isOpening, setIsOpening] = useState(false);
+
+  const [countedCashInput, setCountedCashInput] = useState('');
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+  // Toast
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, text });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  };
+
+  useEffect(() => {
+    const unsubSummary = subscribeToPosDailySummary(todayKey, setDailySummary);
+    const unsubShifts = subscribeToPosShifts(setShifts, 30);
+    return () => {
+      unsubSummary();
+      unsubShifts();
+    };
+  }, [todayKey]);
+
+  const activeOpenShift = useMemo(
+    () => shifts.find((s) => s.status === 'open') || null,
+    [shifts]
+  );
+
+  const closedShifts = useMemo(
+    () => shifts.filter((s) => s.status === 'closed'),
+    [shifts]
+  );
+
+  // Breakdown from todaySales + dailySummary
+  const calc = useMemo(() => {
+    let grossCashSales = 0;
+    let voidedCashSales = 0;
+    let fallbackTransferSales = 0;
+    let fallbackCreditSales = 0;
+
+    todaySales.forEach((s) => {
+      if (s.paymentMethod === 'cash') {
+        grossCashSales += s.totalAmount;
+        if (s.status === 'voided') voidedCashSales += s.totalAmount;
+      } else if (s.paymentMethod === 'transfer' && s.status === 'completed') {
+        fallbackTransferSales += s.totalAmount;
+      } else if (s.paymentMethod === 'credit' && s.status === 'completed') {
+        fallbackCreditSales += s.totalAmount;
+      }
+    });
+
+    const netCashSales = round2(
+      dailySummary?.cashSales ?? grossCashSales - voidedCashSales
+    );
+    const transferSales = round2(
+      dailySummary?.transferSales ?? fallbackTransferSales
+    );
+    const creditSales = round2(
+      dailySummary?.creditSales ?? fallbackCreditSales
+    );
+    const debtRepaidCash = round2(dailySummary?.debtRepaidCash ?? 0);
+    const debtRepaidTransfer = round2(dailySummary?.debtRepaidTransfer ?? 0);
+    const openingFloat = round2(activeOpenShift?.openingFloat ?? 0);
+
+    const expectedCash = round2(openingFloat + netCashSales + debtRepaidCash);
+    const totalTransferToday = round2(transferSales + debtRepaidTransfer);
+
+    return {
+      grossCashSales: round2(grossCashSales),
+      voidedCashSales: round2(voidedCashSales),
+      netCashSales,
+      transferSales,
+      creditSales,
+      debtRepaidCash,
+      debtRepaidTransfer,
+      totalTransferToday,
+      openingFloat,
+      expectedCash,
+    };
+  }, [todaySales, dailySummary, activeOpenShift]);
+
+  const countedNum =
+    countedCashInput.trim() === '' ? NaN : Number(countedCashInput);
+  const cashDiff = !Number.isNaN(countedNum)
+    ? round2(countedNum - calc.expectedCash)
+    : null;
+
+  const handleOpenShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number(openingFloatInput);
+    if (Number.isNaN(val) || val < 0) {
+      showToast('err', 'กรุณากรอกเงินทอนตั้งต้นที่ถูกต้อง');
+      return;
+    }
+    setIsOpening(true);
+    try {
+      await openPosShift({ openingFloat: val, userName });
+      setCountedCashInput('');
+      showToast('ok', `เปิดกะเรียบร้อย • เงินทอนตั้งต้น ฿${formatMoney(val)}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'เปิดกะไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsOpening(false);
+    }
+  };
+
+  const handleConfirmCloseShift = async () => {
+    if (!activeOpenShift) return;
+    if (Number.isNaN(countedNum) || countedNum < 0) {
+      showToast('err', 'กรุณากรอกเงินสดที่นับได้จริง');
+      return;
+    }
+    setIsClosing(true);
+    try {
+      await closePosShift({
+        shift: activeOpenShift,
+        expectedCash: calc.expectedCash,
+        countedCash: countedNum,
+        summarySnapshot: {
+          dateKey: todayKey,
+          cashSales: calc.netCashSales,
+          transferSales: calc.transferSales,
+          creditSales: calc.creditSales,
+          debtRepaidCash: calc.debtRepaidCash,
+          debtRepaidTransfer: calc.debtRepaidTransfer,
+          totalSales: round2(
+            dailySummary?.totalSales ??
+              calc.netCashSales + calc.transferSales + calc.creditSales
+          ),
+        },
+        closedBy: userName,
+      });
+      setConfirmCloseOpen(false);
+      setCountedCashInput('');
+      showToast('ok', 'ปิดกะและบันทึกยอดเรียบร้อย');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ปิดกะไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsClosing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
+      {/* Top Day Summary KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-[11px] text-[#86868b]">เงินสดที่ควรมีในลิ้นชัก</p>
+          <p className="text-xl font-bold text-[#1d1d1f] mt-0.5">
+            ฿{formatMoney(calc.expectedCash)}
+          </p>
+        </div>
+        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-[11px] text-[#86868b]">ยอดโอนวันนี้ (ขาย + รับหนี้)</p>
+          <p className="text-xl font-bold text-[#0057b8] mt-0.5">
+            ฿{formatMoney(calc.totalTransferToday)}
+          </p>
+        </div>
+        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-[11px] text-[#86868b]">ยอดลงบิลใหม่วันนี้</p>
+          <p className="text-xl font-bold text-[#9a5b00] mt-0.5">
+            ฿{formatMoney(calc.creditSales)}
+          </p>
+        </div>
+        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-[11px] text-[#86868b]">รับชำระหนี้เก่าวันนี้</p>
+          <p className="text-xl font-bold text-[#1d6f3a] mt-0.5">
+            ฿{formatMoney(calc.debtRepaidCash + calc.debtRepaidTransfer)}
+          </p>
+        </div>
+      </div>
+
+      {/* Open Shift Card OR Active Shift Closing Card */}
+      {!activeOpenShift ? (
+        <form
+          onSubmit={handleOpenShift}
+          className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 max-w-xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-full bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center shrink-0">
+              <Play className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#1d1d1f]">
+                เปิดกะการทำงาน ({formatThaiDate(todayKey)})
+              </h2>
+              <p className="text-xs text-[#6e6e73]">
+                ระบุเงินทอนตั้งต้นที่มีอยู่ในลิ้นชักตอนเริ่มกะ
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-[#6e6e73]">
+              เงินทอนตั้งต้นในลิ้นชัก (บาท)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              required
+              value={openingFloatInput}
+              onChange={(e) => setOpeningFloatInput(e.target.value)}
+              className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[0, 500, 1000, 1500, 2000].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setOpeningFloatInput(String(v))}
+                  className="h-7 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-xs font-medium tabular-nums cursor-pointer"
+                >
+                  ฿{v.toLocaleString()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isOpening}
+            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-sm font-medium cursor-pointer disabled:opacity-50"
+          >
+            {isOpening ? 'กำลังเปิดกะ...' : 'เปิดกะการทำงาน'}
+          </button>
+        </form>
+      ) : (
+        <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 max-w-2xl">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-full bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center shrink-0">
+                <Clock className="w-4.5 h-4.5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#1d1d1f]">
+                  กะที่กำลังเปิดอยู่ ({formatThaiDate(activeOpenShift.dateKey)})
+                </h2>
+                <p className="text-xs text-[#6e6e73]">
+                  เปิดกะเมื่อ {formatTime(activeOpenShift.openedAt)} น.
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-xs font-semibold">
+              กำลังเปิดกะ
+            </span>
+          </div>
+
+          {/* Formula Breakdown */}
+          <div className="rounded-[22px] bg-[#f5f5f7] border border-black/[0.05] p-4 space-y-2 text-xs tabular-nums">
+            <div className="flex justify-between">
+              <span className="text-[#6e6e73]">เงินทอนตั้งต้นในลิ้นชัก</span>
+              <span className="font-semibold">฿{formatMoney(calc.openingFloat)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#6e6e73]">
+                + ยอดขายเงินสด (สุทธิ)
+                {calc.voidedCashSales > 0 && (
+                  <span className="text-[11px] text-[#b4232c] ml-1">
+                    (ขาย ฿{formatMoney(calc.grossCashSales)} - ยกเลิก ฿
+                    {formatMoney(calc.voidedCashSales)})
+                  </span>
+                )}
+              </span>
+              <span className="font-semibold text-[#1d6f3a]">
+                +฿{formatMoney(calc.netCashSales)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[#6e6e73]">+ รับชำระหนี้เก่า (เงินสด)</span>
+              <span className="font-semibold text-[#1d6f3a]">
+                +฿{formatMoney(calc.debtRepaidCash)}
+              </span>
+            </div>
+            <div className="border-t border-black/[0.08] pt-2 flex justify-between items-baseline">
+              <span className="text-sm font-semibold text-[#1d1d1f]">
+                เงินสดที่ควรมีในลิ้นชัก
+              </span>
+              <span className="text-xl font-bold text-[#1d1d1f]">
+                ฿{formatMoney(calc.expectedCash)}
+              </span>
+            </div>
+            <div className="border-t border-black/[0.05] pt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6e6e73]">
+              <span>ยอดขายโอน: ฿{formatMoney(calc.transferSales)}</span>
+              <span>รับหนี้โอน: ฿{formatMoney(calc.debtRepaidTransfer)}</span>
+              <span>ลงบิลใหม่: ฿{formatMoney(calc.creditSales)}</span>
+            </div>
+          </div>
+
+          {/* Counted Cash Input */}
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-[#6e6e73]">
+              เงินสดที่นับได้จริงตอนปิดกะ (บาท) *
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={countedCashInput}
+              onChange={(e) => setCountedCashInput(e.target.value)}
+              placeholder={`ควรมี ฿${formatMoney(calc.expectedCash)}`}
+              className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
+            />
+            {cashDiff !== null && (
+              <div className="flex items-center justify-between rounded-2xl px-4 py-2.5 text-xs font-semibold tabular-nums bg-[#f5f5f7]">
+                <span className="text-[#6e6e73]">ส่วนต่างเงินสด (นับได้ - ควรมี)</span>
+                <span
+                  className={
+                    cashDiff === 0
+                      ? 'text-[#1d6f3a]'
+                      : cashDiff > 0
+                      ? 'text-[#0057b8]'
+                      : 'text-[#b4232c]'
+                  }
+                >
+                  {cashDiff === 0
+                    ? 'ตรงพอดี (฿0)'
+                    : cashDiff > 0
+                    ? `เงินเกิน +฿${formatMoney(cashDiff)}`
+                    : `เงินขาด -฿${formatMoney(Math.abs(cashDiff))}`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={Number.isNaN(countedNum) || countedNum < 0}
+            onClick={() => setConfirmCloseOpen(true)}
+            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <Lock className="w-4 h-4" />
+            <span>ปิดกะและบันทึกยอด</span>
+          </button>
+        </div>
+      )}
+
+      {/* Closed Shift History */}
+      <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+        <div className="px-4 py-3.5 border-b border-black/[0.06]">
+          <h3 className="text-sm font-semibold text-[#1d1d1f]">
+            ประวัติการปิดกะ ({closedShifts.length})
+          </h3>
+        </div>
+        {closedShifts.length === 0 ? (
+          <div className="p-8 text-center text-xs text-[#86868b]">
+            ยังไม่มีประวัติการปิดกะ
+          </div>
+        ) : (
+          <div className="divide-y divide-black/[0.05]">
+            {closedShifts.map((s) => {
+              const diff = round2(s.cashDiff ?? 0);
+              return (
+                <div
+                  key={s.id}
+                  className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 tabular-nums"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-[#1d1d1f]">
+                        {formatThaiDate(s.dateKey)}
+                      </span>
+                      <span className="text-xs text-[#86868b]">
+                        {formatTime(s.openedAt)} - {formatTime(s.closedAt)} น.
+                      </span>
+                      <span
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                          diff === 0
+                            ? 'bg-[#edf8f0] text-[#1d6f3a]'
+                            : diff > 0
+                            ? 'bg-[#e8f2ff] text-[#0057b8]'
+                            : 'bg-[#fdeff0] text-[#b4232c]'
+                        }`}
+                      >
+                        {diff === 0
+                          ? 'ตรงพอดี'
+                          : diff > 0
+                          ? `เกิน +฿${formatMoney(diff)}`
+                          : `ขาด -฿${formatMoney(Math.abs(diff))}`}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6e6e73]">
+                      ทอนตั้งต้น ฿{formatMoney(s.openingFloat)} • ควรมี ฿
+                      {formatMoney(s.expectedCash)} • นับจริง ฿
+                      {formatMoney(s.countedCash ?? 0)}
+                      {s.closedBy ? ` • ปิดโดย ${s.closedBy}` : ''}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Confirm Close Shift Modal */}
+      {confirmCloseOpen && activeOpenShift && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isClosing) setConfirmCloseOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันปิดกะการทำงาน?
+            </h3>
+            <div className="rounded-2xl bg-[#f5f5f7] p-4 space-y-1.5 text-xs tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">เงินสดที่ควรมี</span>
+                <span className="font-semibold">฿{formatMoney(calc.expectedCash)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">เงินสดที่นับได้จริง</span>
+                <span className="font-bold">฿{formatMoney(countedNum)}</span>
+              </div>
+              <div className="flex justify-between border-t border-black/[0.06] pt-1.5">
+                <span className="text-[#6e6e73]">ส่วนต่าง</span>
+                <span
+                  className={`font-bold ${
+                    cashDiff === 0
+                      ? 'text-[#1d6f3a]'
+                      : (cashDiff ?? 0) > 0
+                      ? 'text-[#0057b8]'
+                      : 'text-[#b4232c]'
+                  }`}
+                >
+                  {cashDiff === 0
+                    ? '฿0 (ตรงพอดี)'
+                    : `${(cashDiff ?? 0) > 0 ? '+' : '-'}฿${formatMoney(
+                        Math.abs(cashDiff ?? 0)
+                      )}`}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isClosing}
+                onClick={() => setConfirmCloseOpen(false)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isClosing}
+                onClick={() => void handleConfirmCloseShift()}
+                className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isClosing ? 'กำลังปิดกะ...' : 'ยืนยันปิดกะ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
+            toast.type === 'ok'
+              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
+              : 'bg-[#b4232c] text-white'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
+          ) : (
+            <X className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+};

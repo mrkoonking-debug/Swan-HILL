@@ -7,6 +7,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -18,12 +19,16 @@ import {
 import { db } from '../../lib/firebase';
 import { formatLocalDate } from '../../utils/dateUtils';
 import type {
+  PosDailySummary,
   PosDebtor,
+  PosDebtPayment,
   PosPaymentMethod,
   PosProduct,
   PosSale,
   PosSaleItem,
+  PosShift,
   PosStockMovement,
+  PosStockMovementType,
 } from '../types';
 
 export const POS_COL = {
@@ -406,6 +411,7 @@ export interface CreateQuickDebtorInput {
   phone?: string;
   group: 'resort_guest' | 'general';
   linkedRoomNumber?: string;
+  linkedBookingId?: string;
 }
 
 export const createQuickPosDebtor = async (
@@ -419,6 +425,7 @@ export const createQuickPosDebtor = async (
   const id = `debt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const cleanPhone = input.phone?.trim();
   const cleanRoom = input.linkedRoomNumber?.trim();
+  const cleanBookingId = input.linkedBookingId?.trim();
 
   const debtor: PosDebtor = {
     id,
@@ -430,6 +437,7 @@ export const createQuickPosDebtor = async (
     updatedAt: now,
     ...(cleanPhone ? { phone: cleanPhone } : {}),
     ...(cleanRoom ? { linkedRoomNumber: cleanRoom } : {}),
+    ...(cleanBookingId ? { linkedBookingId: cleanBookingId } : {}),
   };
 
   const ref = doc(db, POS_COL.debtors, id);
@@ -865,4 +873,346 @@ export const importPosProductsBatch = async (
     skippedCount,
     inventoryValueDelta,
   };
+};
+
+// ===== Phase 3: Stock Movements, Write-offs, Debtors Repayment & Shifts =====
+
+export const subscribeToPosStockMovements = (
+  onUpdate: (movements: PosStockMovement[]) => void,
+  maxItems = 150
+) => {
+  const q = query(
+    collection(db, POS_COL.stockMovements),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosStockMovement[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosStockMovement);
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] stock movements listener warning:', err);
+    }
+  );
+};
+
+export interface RecordStockAdjustmentInput {
+  product: PosProduct;
+  type: Extract<PosStockMovementType, 'expired' | 'damaged' | 'internal_use' | 'adjust'>;
+  qtyDelta: number;
+  note?: string;
+  userName: string;
+}
+
+export const recordStockAdjustment = async (
+  input: RecordStockAdjustmentInput
+): Promise<void> => {
+  const cleanDelta = round2(input.qtyDelta);
+  if (cleanDelta === 0) {
+    throw new Error('จำนวนที่ตัด/ปรับต้องไม่เท่ากับ 0');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const unitCost = round2(Math.max(0, input.product.costAvg || 0));
+  const costValueDelta = round2(cleanDelta * unitCost);
+  const cleanNote = input.note?.trim();
+  const moveId = `mv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const batch = writeBatch(db);
+
+  batch.set(
+    doc(db, POS_COL.products, input.product.id),
+    {
+      stockQty: increment(cleanDelta),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  const moveDoc: PosStockMovement = {
+    id: moveId,
+    dateKey,
+    productId: input.product.id,
+    productName: input.product.name,
+    type: input.type,
+    qtyDelta: cleanDelta,
+    unitCost,
+    ...(cleanNote ? { note: cleanNote } : {}),
+    createdBy: input.userName,
+    createdAt: now,
+  };
+  batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+
+  if (costValueDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        totalInventoryCostValue: increment(costValueDelta),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export interface ResortBookingLinkOption {
+  id: string;
+  bookingCode: string;
+  guestName: string;
+  guestPhone: string;
+  roomNumber: string;
+  checkInDate: string;
+  checkOutDate: string;
+  status: string;
+}
+
+// Strictly read-only fetch from Resort PMS `bookings` collection (never writes)
+export const fetchActiveResortBookingsReadOnly = async (): Promise<
+  ResortBookingLinkOption[]
+> => {
+  const snap = await getDocs(
+    query(
+      collection(db, 'bookings'),
+      where('status', 'in', ['checked_in', 'confirmed'])
+    )
+  );
+  const list: ResortBookingLinkOption[] = [];
+  snap.forEach((docSnap) => {
+    const data = docSnap.data() as Record<string, unknown>;
+    if (data.deletedAt) return;
+    list.push({
+      id: String(data.id || docSnap.id),
+      bookingCode: String(data.bookingCode || ''),
+      guestName: String(data.guestName || 'ไม่ระบุชื่อ'),
+      guestPhone: String(data.guestPhone || ''),
+      roomNumber: String(data.roomNumber || '-'),
+      checkInDate: String(data.checkInDate || ''),
+      checkOutDate: String(data.checkOutDate || ''),
+      status: String(data.status || 'confirmed'),
+    });
+  });
+
+  list.sort((a, b) => {
+    if (a.status === 'checked_in' && b.status !== 'checked_in') return -1;
+    if (b.status === 'checked_in' && a.status !== 'checked_in') return 1;
+    return a.checkInDate.localeCompare(b.checkInDate);
+  });
+
+  return list;
+};
+
+export const fetchDebtorHistory = async (
+  debtorId: string
+): Promise<{ creditSales: PosSale[]; payments: PosDebtPayment[] }> => {
+  const [salesSnap, paymentsSnap] = await Promise.all([
+    getDocs(
+      query(collection(db, POS_COL.sales), where('debtorId', '==', debtorId))
+    ),
+    getDocs(
+      query(
+        collection(db, POS_COL.debtPayments),
+        where('debtorId', '==', debtorId)
+      )
+    ),
+  ]);
+
+  const creditSales: PosSale[] = [];
+  salesSnap.forEach((d) => creditSales.push(d.data() as PosSale));
+  creditSales.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const payments: PosDebtPayment[] = [];
+  paymentsSnap.forEach((d) => payments.push(d.data() as PosDebtPayment));
+  payments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return { creditSales, payments };
+};
+
+export interface ReceiveDebtPaymentInput {
+  debtor: PosDebtor;
+  amount: number;
+  method: 'cash' | 'transfer';
+  note?: string;
+  userName: string;
+}
+
+export const receiveDebtPayment = async (
+  input: ReceiveDebtPaymentInput
+): Promise<PosDebtPayment> => {
+  const cleanAmount = round2(input.amount);
+  if (Number.isNaN(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('กรุณากรอกยอดรับชำระมากกว่า 0 บาท');
+  }
+  const currentBalance = round2(input.debtor.balance || 0);
+  if (cleanAmount > round2(currentBalance + 0.01)) {
+    throw new Error('ยอดรับชำระมากกว่ายอดหนี้คงค้าง');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const payId = `dpay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanNote = input.note?.trim();
+  const isCash = input.method === 'cash';
+
+  const paymentDoc: PosDebtPayment = {
+    id: payId,
+    dateKey,
+    debtorId: input.debtor.id,
+    debtorName: input.debtor.name,
+    amount: cleanAmount,
+    method: input.method,
+    ...(cleanNote ? { note: cleanNote } : {}),
+    createdBy: input.userName,
+    createdAt: now,
+  };
+
+  // STRICT ACCOUNTING RULE: Reduce debt & add cash/bank ONLY. Never add to totalSales/salesCount!
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.debtPayments, payId), paymentDoc);
+
+  batch.set(
+    doc(db, POS_COL.debtors, input.debtor.id),
+    {
+      balance: increment(-cleanAmount),
+      totalPaid: increment(cleanAmount),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, dateKey),
+    {
+      dateKey,
+      ...(isCash
+        ? { debtRepaidCash: increment(cleanAmount) }
+        : { debtRepaidTransfer: increment(cleanAmount) }),
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      totalReceivables: increment(-cleanAmount),
+      ...(isCash
+        ? { cashBalance: increment(cleanAmount) }
+        : { bankBalance: increment(cleanAmount) }),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+  return paymentDoc;
+};
+
+export const subscribeToPosDailySummary = (
+  dateKey: string,
+  onUpdate: (summary: PosDailySummary | null) => void
+) => {
+  return onSnapshot(
+    doc(db, POS_COL.dailySummaries, dateKey),
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as PosDailySummary) : null);
+    },
+    (err) => {
+      console.warn('[POS] daily summary listener warning:', err);
+    }
+  );
+};
+
+export const subscribeToPosShifts = (
+  onUpdate: (shifts: PosShift[]) => void,
+  maxItems = 30
+) => {
+  const q = query(
+    collection(db, POS_COL.shifts),
+    orderBy('openedAt', 'desc'),
+    limit(maxItems)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosShift[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosShift);
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] shifts listener warning:', err);
+    }
+  );
+};
+
+export const openPosShift = async (input: {
+  openingFloat: number;
+  userName: string;
+}): Promise<PosShift> => {
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const floatVal = round2(Math.max(0, input.openingFloat));
+  const id = `shift-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const shift: PosShift = {
+    id,
+    dateKey,
+    openedAt: now,
+    openingFloat: floatVal,
+    expectedCash: floatVal,
+    status: 'open',
+  };
+
+  const ref = doc(db, POS_COL.shifts, id);
+  if (!isOnlineNow()) {
+    setDoc(ref, shift).catch((err) => {
+      console.warn('[POS] deferred offline open shift warning:', err);
+    });
+    return shift;
+  }
+  await setDoc(ref, shift);
+  return shift;
+};
+
+export const closePosShift = async (input: {
+  shift: PosShift;
+  expectedCash: number;
+  countedCash: number;
+  summarySnapshot: Partial<PosDailySummary>;
+  closedBy: string;
+}): Promise<void> => {
+  const now = new Date().toISOString();
+  const expected = round2(input.expectedCash);
+  const counted = round2(Math.max(0, input.countedCash));
+  const cashDiff = round2(counted - expected);
+
+  const patch = {
+    closedAt: now,
+    expectedCash: expected,
+    countedCash: counted,
+    cashDiff,
+    summarySnapshot: input.summarySnapshot,
+    status: 'closed' as const,
+    closedBy: input.closedBy,
+  };
+
+  const ref = doc(db, POS_COL.shifts, input.shift.id);
+  if (!isOnlineNow()) {
+    updateDoc(ref, patch).catch((err) => {
+      console.warn('[POS] deferred offline close shift warning:', err);
+    });
+    return;
+  }
+  await updateDoc(ref, patch);
 };
