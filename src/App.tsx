@@ -24,8 +24,7 @@ import { HousekeepingChecklistModal } from './components/HousekeepingChecklistMo
 import { LogsView } from './components/LogsView';
 import { SettingsView } from './components/SettingsView';
 import { QuickAvailabilityModal } from './components/QuickAvailabilityModal';
-import { AIAssistantModal } from './components/AIAssistantModal';
-import { Sparkles, Calendar } from 'lucide-react';
+import { Calendar } from 'lucide-react';
 import { usePWA } from './hooks/usePWA';
 import { PWAInstallModal, PWAUpdateBanner } from './components/PWAInstallModal';
 import { initialRooms, initialBookings, initialSettings, initialLogs } from './data/initialData';
@@ -107,7 +106,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isNewBookingOpen, setIsNewBookingOpen] = useState(false);
   const [isQuickCheckerOpen, setIsQuickCheckerOpen] = useState(false);
-  const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
   
   // Use IDs for dynamic reactive booking modals
   const [selectedBookingForAddOrderId, setSelectedBookingForAddOrderId] = useState<string | null>(null);
@@ -825,7 +823,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         userEmail={user.email}
         onOpenInstallPWA={() => setIsInstallModalOpen(true)}
         isPWAInstalled={isInstalled}
-        onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
       />
 
       {/* Mobile Drawer */}
@@ -836,7 +833,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         setActiveTab={setActiveTab}
         onOpenNewBooking={handleOpenNormalBooking}
         userEmail={user.email}
-        onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
       />
 
       {/* Main Content Area (Shifts right when Mobile Drawer is opened) */}
@@ -858,7 +854,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
           onOpenInstallPWA={() => setIsInstallModalOpen(true)}
           isPWAInstalled={isInstalled}
           onOpenQuickChecker={() => setIsQuickCheckerOpen(true)}
-          onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
           onOpenChecklistModal={() => {
             setSelectedChecklistRoomId(undefined);
             setIsChecklistOpen(true);
@@ -992,25 +987,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         />
       </div>
 
-      {/* Mobile Floating AI Assistant Button (Floating quick access on smartphones) */}
-      {!isNewBookingOpen && !isAIAssistantOpen && !selectedBookingForAddOrderId && !selectedBookingForReceiptId && !selectedBookingForPaymentId && !selectedBookingForCheckoutId && !selectedBookingForCancelId && !selectedBookingForEditId && !isChecklistOpen && (
-        <div 
-          className={`fixed bottom-20 right-3.5 z-30 md:hidden transition-transform duration-220 ease-out will-change-transform ${
-            isMobileDrawerOpen ? 'translate-x-[280px]' : 'translate-x-0'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setIsAIAssistantOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] font-medium text-xs shadow-lg active:scale-95 transition-all border border-white/10 cursor-pointer"
-            title="ผู้ช่วย AI สำหรับลงข้อมูลอัตโนมัติ"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#fbfbfd]" />
-            <span>ผู้ช่วย AI</span>
-          </button>
-        </div>
-      )}
-
       {/* Mobile Floating Bottom Navigation (Hidden when modals are open, shifts right with main screen) */}
       {!isNewBookingOpen && !selectedBookingForAddOrderId && !selectedBookingForReceiptId && !selectedBookingForPaymentId && !selectedBookingForCheckoutId && !selectedBookingForCancelId && !selectedBookingForEditId && !isChecklistOpen && (
         <div 
@@ -1040,6 +1016,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         rooms={rooms}
         bookings={bookings}
         onAddBooking={handleAddBooking}
+        onOpenReceipt={(booking) => setSelectedBookingForReceiptId(booking.id)}
         prefillRoomId={prefillRoomId}
         prefillDate={prefillDate}
         prefillCheckOutDate={prefillCheckOutDate}
@@ -1061,26 +1038,6 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
           setPrefillCheckOutDate(checkOut);
           setIsNewBookingOpen(true);
         }}
-      />
-
-      {/* AI Smart Booking Assistant Modal (Chat & Auto Fill with Review Screen) */}
-      <AIAssistantModal
-        isOpen={isAIAssistantOpen}
-        onClose={() => setIsAIAssistantOpen(false)}
-        rooms={rooms}
-        bookings={bookings}
-        onAddBooking={handleAddBooking}
-        onOpenNewBookingWithPrefill={(roomId, checkIn, checkOut, guestName, guestPhone) => {
-          setPrefillRoomId(roomId);
-          setPrefillDate(checkIn);
-          setPrefillCheckOutDate(checkOut);
-          setPrefillGuestName(guestName);
-          setPrefillGuestPhone(guestPhone);
-          setPrefillGroupId(undefined);
-          setPrefillGroupBookingCode(undefined);
-          setIsNewBookingOpen(true);
-        }}
-        onOpenReceipt={(booking) => setSelectedBookingForReceiptId(booking.id)}
       />
 
       {/* In-Stay Add-Ons & Food Ordering Modal */}

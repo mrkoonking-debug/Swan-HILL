@@ -453,7 +453,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 title={`จองห้องเพิ่มให้คุณ ${b.guestName}`}
               >
                 <Plus className="w-3.5 h-3.5 text-indigo-600 stroke-[3]" />
-                <span>+ จองเพิ่มอีกห้อง</span>
+                <span>จองเพิ่มอีกห้อง</span>
               </button>
             )}
 
@@ -538,25 +538,29 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     <div className="space-y-4 md:space-y-6 pb-24 md:pb-12 animate-in fade-in duration-500 font-['Prompt'] select-none">
       
       {/* Top Mode Selector & New Booking Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
-        {/* Toggle between Daily Operations View and All Bookings (Apple Liquid Glass) */}
-        <LiquidSegmentedControl<'daily' | 'all'>
-          options={[
-            { value: 'daily', label: '📅 สมุดงานรายวัน (Daily View)', icon: <CalendarDays className="w-4 h-4" /> },
-            { value: 'all', label: `📋 รายการทั้งหมด (${countTotal})`, icon: <FileSpreadsheet className="w-4 h-4" /> },
-          ]}
-          value={viewMode}
-          onChange={(val) => setViewMode(val)}
-          variant="emerald"
-          size="md"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-[24px] border border-black/[0.06] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.08)]">
+        {/* Toggle between Daily Operations View and All Bookings (Apple Sliding Capsule) */}
+        <div className="w-full sm:w-auto min-w-0">
+          <LiquidSegmentedControl<'daily' | 'all'>
+            options={[
+              { value: 'daily', label: 'สมุดงานรายวัน', icon: <CalendarDays className="w-4 h-4" /> },
+              { value: 'all', label: 'รายการทั้งหมด', badge: countTotal, icon: <FileSpreadsheet className="w-4 h-4" /> },
+            ]}
+            value={viewMode}
+            onChange={(val) => setViewMode(val)}
+            variant="light"
+            size="md"
+            fullWidth
+            className="w-full sm:w-auto"
+          />
+        </div>
 
         <button
           onClick={onOpenNewBooking}
-          className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-medium text-xs sm:text-sm py-2 px-3.5 rounded-xl shadow-xs transition-all cursor-pointer"
+          className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold text-xs sm:text-sm py-2.5 px-4 rounded-full shadow-xs transition-all cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
-          <span>+ สร้างการจองใหม่</span>
+          <span>สร้างการจองใหม่</span>
         </button>
       </div>
 
@@ -592,7 +596,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 title="กลับมาดูสถานะวันปัจจุบัน"
               >
                 <Clock className="w-3.5 h-3.5 shrink-0" />
-                <span>📌 วันนี้</span>
+                <span>วันนี้</span>
               </button>
 
               {/* Next Day Button */}
@@ -635,23 +639,23 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             </div>
           </div>
 
-          {/* Kitchen & External Supplier Summary Bar */}
-          <div className="bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-2xl p-4 border border-slate-800 shadow-md space-y-3">
+          {/* Kitchen & External Supplier Summary Bar (Clean Apple Light Theme) */}
+          <div className="bg-white text-[#1d1d1f] rounded-[24px] p-4 border border-black/[0.06] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.08)] space-y-3">
             
             {/* Header with date info */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold shrink-0 border border-amber-500/30">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
                   <UtensilsCrossed className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-xs sm:text-sm font-semibold flex items-center gap-2 text-white">
+                  <h3 className="text-xs sm:text-sm font-semibold flex items-center gap-2 flex-wrap text-[#1d1d1f]">
                     <span>ยอดอาหาร & สั่งร้านนอก</span>
-                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
                       รวม {activeOnDate.length} ห้อง
                     </span>
                   </h3>
-                  <p className="text-[11px] text-slate-400 font-normal mt-0.5 truncate">
+                  <p className="text-[11px] text-[#86868b] font-normal mt-0.5">
                     สรุปยอดหมูกระทะและอาหารเช้า &bull; {formatThaiDate(selectedDate)}
                   </p>
                 </div>
@@ -659,38 +663,38 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             </div>
 
             {/* PART 1: หมูกระทะ (สั่งร้านนอก) */}
-            <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-800/95 border border-orange-500/30 space-y-2.5 shadow-sm">
-              {/* Header: 1 Single Clean Line */}
-              <div className="flex items-center justify-between gap-2 border-b border-slate-700/60 pb-2 text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="px-2 py-0.5 rounded-md bg-orange-500/20 text-orange-400 border border-orange-500/30 text-xs font-semibold shrink-0">
-                    🛵 สั่งร้านนอก
+            <div className="p-3.5 rounded-2xl bg-[#fff7ed]/80 border border-orange-200/70 space-y-2.5">
+              {/* Header: Wraps cleanly on mobile so supplier name is never squeezed */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/60 pb-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-700 text-[11px] font-semibold shrink-0 whitespace-nowrap">
+                    สั่งร้านนอก
                   </span>
-                  <span className="text-xs sm:text-sm font-bold text-white whitespace-nowrap truncate">
+                  <span className="text-sm font-semibold text-[#1d1d1f]">
                     {(settings?.mookataSupplierName || 'ร้านหมูกระทะ').replace(/\s*\(.*?\)/g, '') || 'ร้านหมูกระทะ'}
                   </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   {settings?.mookataSupplierPhone && (
                     <a
                       href={`tel:${settings.mookataSupplierPhone.replace(/[^0-9+]/g, '')}`}
-                      className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 font-semibold whitespace-nowrap shrink-0 ml-0.5"
+                      className="inline-flex items-center gap-1 text-xs text-[#1d6f3a] bg-[#edf8f0] hover:bg-[#dff2e5] px-2.5 py-1 rounded-full font-medium whitespace-nowrap transition-colors"
                       title="โทรด่วนหาร้าน"
                     >
                       <Phone className="w-3 h-3 shrink-0" />
-                      <span className="whitespace-nowrap">{settings.mookataSupplierPhone}</span>
+                      <span>{settings.mookataSupplierPhone}</span>
                     </a>
                   )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                  <span className="text-xs text-slate-300 font-medium">
-                    สั่งหมูกระทะ <strong className="text-orange-400 font-bold">{housesWithMookata.length}</strong> หลัง
+                  <span className="text-xs font-medium bg-white text-orange-700 border border-orange-200/70 px-2.5 py-1 rounded-full whitespace-nowrap">
+                    สั่ง {housesWithMookata.length} หลัง
                   </span>
                 </div>
               </div>
 
               {/* LIST OF HOUSES (แยกตามรายบ้าน) */}
               {housesWithMookata.length === 0 ? (
-                <div className="p-3 text-center bg-slate-900/60 rounded-xl border border-slate-800 text-xs text-slate-400 font-normal">
+                <div className="p-3.5 text-center bg-white rounded-xl border border-black/[0.06] text-xs text-[#86868b] font-normal">
                   ไม่มีบ้านไหนสั่งหมูกระทะในวันที่ {formatThaiDate(selectedDate)}
                 </div>
               ) : (
@@ -704,10 +708,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     return (
                       <div
                         key={b.id}
-                        className={`p-3 sm:p-3.5 rounded-xl border transition-all space-y-2.5 ${
+                        className={`p-3 sm:p-3.5 rounded-xl bg-white border transition-all space-y-2.5 shadow-2xs ${
                           isOrdered
-                            ? 'bg-slate-900/60 border-emerald-500/40'
-                            : 'bg-slate-900 border-amber-500/50 shadow-xs'
+                            ? 'border-emerald-200/80 ring-1 ring-emerald-500/10'
+                            : 'border-amber-200/90 ring-1 ring-amber-400/15'
                         }`}
                       >
                         {/* House Info & Sets */}
@@ -716,20 +720,20 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             <HouseLogo roomNumber={b.roomNumber} size="sm" />
                             <div>
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-bold text-white">บ้าน {b.roomNumber}</span>
-                                <span className="text-xs text-slate-300 font-medium">({b.guestName})</span>
+                                <span className="text-sm font-semibold text-[#1d1d1f]">บ้าน {b.roomNumber}</span>
+                                <span className="text-xs text-[#6e6e73] font-medium">({b.guestName})</span>
                                 {isOrdered ? (
-                                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[11px] font-semibold inline-flex items-center gap-1">
+                                  <span className="px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-[11px] font-semibold inline-flex items-center gap-1">
                                     <Check className="w-3 h-3 stroke-2" /> โทรสั่งร้านแล้ว
                                   </span>
                                 ) : (
-                                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-semibold inline-flex items-center gap-1">
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-semibold inline-flex items-center gap-1">
                                     <Clock className="w-3 h-3" /> ยังไม่ได้โทรสั่งร้าน
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[11px] text-slate-400 block mt-0.5">
-                                โทรศัพท์ลูกค้า: <a href={`tel:${b.guestPhone}`} className="text-emerald-400 hover:underline">{b.guestPhone}</a>
+                              <span className="text-[11px] text-[#86868b] block mt-0.5">
+                                โทรศัพท์ลูกค้า: <a href={`tel:${b.guestPhone}`} className="text-[#1d6f3a] font-medium hover:underline">{b.guestPhone}</a>
                               </span>
                             </div>
                           </div>
@@ -737,13 +741,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {/* Sets Ordered by this house */}
                           <div className="flex items-center gap-1.5 flex-wrap self-start sm:self-auto">
                             {large > 0 && (
-                              <span className="px-2.5 py-1 rounded-lg bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-semibold inline-flex items-center gap-1">
+                              <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1">
                                 <MookataLargeIcon size={14} />
                                 <span>ชุดใหญ่ {large} ชุด (฿{(large * 500).toLocaleString()})</span>
                               </span>
                             )}
                             {small > 0 && (
-                              <span className="px-2.5 py-1 rounded-lg bg-orange-500/20 text-orange-300 border border-orange-500/30 text-xs font-semibold inline-flex items-center gap-1">
+                              <span className="px-2.5 py-1 rounded-full bg-orange-50 text-orange-700 text-xs font-semibold inline-flex items-center gap-1">
                                 <MookataSmallIcon size={14} />
                                 <span>ชุดเล็ก {small} ชุด (฿{(small * 350).toLocaleString()})</span>
                               </span>
@@ -752,23 +756,23 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
 
                         {/* Actions for this house */}
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800 flex-wrap">
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-black/[0.06] flex-wrap">
                           <div className="flex items-center gap-2 flex-wrap">
                             {/* Copy Order Text specifically for this house */}
                             <button
                               type="button"
                               onClick={() => handleCopyHouseMookata(b)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 active:scale-95 text-orange-300 font-semibold text-xs rounded-xl border border-orange-500/40 transition-all cursor-pointer"
+                              className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-50 hover:bg-orange-100 active:scale-95 text-orange-700 font-semibold text-xs rounded-full transition-all cursor-pointer"
                               title={`คัดลอกข้อความสั่งหมูกระทะเฉพาะของบ้าน ${b.roomNumber}`}
                             >
                               {isCopied ? (
                                 <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-400 stroke-2" />
-                                  <span className="text-emerald-300 font-bold">คัดลอกส่งร้าน (บ้าน {b.roomNumber}) แล้ว!</span>
+                                  <Check className="w-3.5 h-3.5 text-[#1d6f3a] stroke-2" />
+                                  <span className="text-[#1d6f3a] font-semibold">คัดลอกส่งร้าน (บ้าน {b.roomNumber}) แล้ว</span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy className="w-3.5 h-3.5 text-orange-400" />
+                                  <Copy className="w-3.5 h-3.5 text-orange-600" />
                                   <span>คัดลอกส่ง LINE (บ้าน {b.roomNumber})</span>
                                 </>
                               )}
@@ -778,10 +782,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             {settings?.mookataSupplierPhone && (
                               <a
                                 href={`tel:${settings.mookataSupplierPhone.replace(/[^0-9+]/g, '')}`}
-                                className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-medium text-xs rounded-xl border border-slate-700 transition-all"
+                                className="flex items-center gap-1 px-3 py-1.5 bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-95 text-[#1d1d1f] font-medium text-xs rounded-full transition-all"
                                 title="กดโทรสั่งร้านหมูกระทะ"
                               >
-                                <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                                <Phone className="w-3.5 h-3.5 text-[#1d6f3a]" />
                                 <span>โทรสั่งร้าน</span>
                               </a>
                             )}
@@ -791,10 +795,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleMookataOrdered(b)}
-                            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95 ${
+                            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95 ${
                               isOrdered
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                : 'bg-amber-600 hover:bg-amber-700 text-white'
+                                : 'bg-amber-500 hover:bg-amber-600 text-white'
                             }`}
                           >
                             {isOrdered ? (
@@ -804,7 +808,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               </>
                             ) : (
                               <>
-                                <span>✓ ติ๊กเมื่อโทรสั่งร้านแล้ว</span>
+                                <Check className="w-3.5 h-3.5 stroke-2" />
+                                <span>ติ๊กเมื่อโทรสั่งร้านแล้ว</span>
                               </>
                             )}
                           </button>
@@ -816,12 +821,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
               )}
 
               {/* Compact Daily Total Summary Bar */}
-              <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 sm:px-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-3 text-slate-300 font-medium flex-wrap">
-                  <span className="text-slate-400">สรุปยอดรวมทั้งวัน:</span>
-                  <span className="text-red-400">ชุดใหญ่: <strong>{kitchenSummary.mookataLarge}</strong> ชุด</span>
-                  <span className="text-orange-400">ชุดเล็ก: <strong>{kitchenSummary.mookataSmall}</strong> ชุด</span>
-                  <span className="text-white">รวมทั้งหมด: <strong>{kitchenSummary.mookataLarge + kitchenSummary.mookataSmall}</strong> ชุด</span>
+              <div className="bg-white/90 border border-orange-200/60 p-2.5 sm:px-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3 text-[#6e6e73] font-medium flex-wrap">
+                  <span>สรุปยอดรวมทั้งวัน:</span>
+                  <span className="text-rose-700">ชุดใหญ่: <strong>{kitchenSummary.mookataLarge}</strong> ชุด</span>
+                  <span className="text-orange-700">ชุดเล็ก: <strong>{kitchenSummary.mookataSmall}</strong> ชุด</span>
+                  <span className="text-[#1d1d1f]">รวมทั้งหมด: <strong>{kitchenSummary.mookataLarge + kitchenSummary.mookataSmall}</strong> ชุด</span>
                 </div>
 
                 {kitchenSummary.mookataLarge + kitchenSummary.mookataSmall > 0 && (
@@ -829,51 +834,51 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     type="button"
                     onClick={() => {
                       const totalMookata = kitchenSummary.mookataLarge + kitchenSummary.mookataSmall;
-                      const text = `สั่งหมูกระทะสำหรับ สวอนฮิลล์ รีสอร์ท (Swan HILL)\n📅 ประจำวันที่: ${formatThaiDate(selectedDate)}\n- หมูกระทะชุดใหญ่: ${kitchenSummary.mookataLarge} ชุด\n- หมูกระทะชุดเล็ก: ${kitchenSummary.mookataSmall} ชุด\nรวมทั้งหมด: ${totalMookata} ชุด\n📍 ส่งที่: สวอนฮิลล์ รีสอร์ท`;
+                      const text = `สั่งหมูกระทะสำหรับ สวอนฮิลล์ รีสอร์ท (Swan HILL)\nประจำวันที่: ${formatThaiDate(selectedDate)}\n- หมูกระทะชุดใหญ่: ${kitchenSummary.mookataLarge} ชุด\n- หมูกระทะชุดเล็ก: ${kitchenSummary.mookataSmall} ชุด\nรวมทั้งหมด: ${totalMookata} ชุด\nส่งที่: สวอนฮิลล์ รีสอร์ท`;
                       navigator.clipboard.writeText(text);
                       setCopyMookataSuccess(true);
                       setTimeout(() => setCopyMookataSuccess(false), 2500);
                     }}
-                    className="text-[11px] text-slate-400 hover:text-white underline text-left sm:text-right cursor-pointer"
+                    className="text-[11px] text-orange-700 hover:text-orange-900 underline text-left sm:text-right cursor-pointer"
                     title="คัดลอกข้อความสรุปยอดรวมทุกบ้านในครั้งเดียว (กรณีสั่งพร้อมกัน)"
                   >
-                    {copyMookataSuccess ? '✓ คัดลอกยอดรวมแล้ว' : 'คัดลอกยอดรวมทุกบ้าน (กรณีสั่งพร้อมกัน)'}
+                    {copyMookataSuccess ? 'คัดลอกยอดรวมแล้ว' : 'คัดลอกยอดรวมทุกบ้าน (กรณีสั่งพร้อมกัน)'}
                   </button>
                 )}
               </div>
             </div>
 
             {/* PART 2: อาหารเช้า & ที่นอนเสริม */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* Breakfast */}
-              <div className="bg-slate-800/60 border border-teal-500/30 p-2.5 rounded-xl flex items-center justify-between">
+              <div className="bg-[#f0fdfa] border border-teal-200/60 p-3 rounded-2xl flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-teal-500/20 text-teal-400 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-white text-teal-600 flex items-center justify-center shrink-0 shadow-2xs">
                     <BreakfastIcon size={18} />
                   </div>
                   <div>
-                    <span className="text-xs font-semibold text-slate-200 block">อาหารเช้า</span>
-                    <span className="text-[11px] text-slate-400 font-normal">ครัวจัดเตรียม</span>
+                    <span className="text-xs font-semibold text-[#1d1d1f] block">อาหารเช้า</span>
+                    <span className="text-[11px] text-[#6e6e73] font-normal">ครัวจัดเตรียม</span>
                   </div>
                 </div>
-                <span className="text-base font-bold text-teal-400">
-                  {kitchenSummary.breakfast} <span className="text-xs text-slate-400 font-normal">ท่าน</span>
+                <span className="text-base font-bold text-teal-700 tabular-nums">
+                  {kitchenSummary.breakfast} <span className="text-xs text-[#6e6e73] font-normal">ท่าน</span>
                 </span>
               </div>
 
               {/* Extra Beds */}
-              <div className="bg-slate-800/60 border border-amber-500/30 p-2.5 rounded-xl flex items-center justify-between">
+              <div className="bg-[#fffbeb] border border-amber-200/60 p-3 rounded-2xl flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-white text-amber-600 flex items-center justify-center shrink-0 shadow-2xs">
                     <ExtraBedIcon size={18} />
                   </div>
                   <div>
-                    <span className="text-xs font-semibold text-slate-200 block">ที่นอนเสริม</span>
-                    <span className="text-[11px] text-slate-400 font-normal">ปูเตียงเพิ่ม</span>
+                    <span className="text-xs font-semibold text-[#1d1d1f] block">ที่นอนเสริม</span>
+                    <span className="text-[11px] text-[#6e6e73] font-normal">ปูเตียงเพิ่ม</span>
                   </div>
                 </div>
-                <span className="text-base font-bold text-amber-400">
-                  {kitchenSummary.extraBeds} <span className="text-xs text-slate-400 font-normal">หลัง</span>
+                <span className="text-base font-bold text-amber-700 tabular-nums">
+                  {kitchenSummary.extraBeds} <span className="text-xs text-[#6e6e73] font-normal">หลัง</span>
                 </span>
               </div>
             </div>
@@ -1044,8 +1049,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             </div>
           </div>
 
-          {/* Filter Sub-Tabs (Apple Liquid Glass Sliding Capsule) */}
-          <div className="flex items-center justify-between gap-3 flex-wrap">
+          {/* Filter Sub-Tabs (Apple Sliding Capsule) */}
+          <div className="w-full overflow-x-auto no-scrollbar pb-0.5">
             <LiquidSegmentedControl
               options={[
                 { value: 'all', label: `ทั้งหมด (${countTotal})` },

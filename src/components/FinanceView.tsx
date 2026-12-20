@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DollarSign, TrendingUp, Calendar, Sun, Moon, BarChart3, CheckCircle2 } from 'lucide-react';
 import type { Booking, TimeRangeFilter } from '../types/pms';
 import { formatLocalDate, formatThaiDate } from '../utils/dateUtils';
+import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 
 interface FinanceViewProps {
   bookings: Booking[];
@@ -61,82 +62,62 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ bookings }) => {
   return (
     <div className="space-y-4 pb-28 md:pb-8 font-['Prompt']">
       {/* Time Range Filter Bar */}
-      <div className="bg-white p-3.5 md:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white p-3.5 md:p-4 rounded-[24px] border border-black/[0.06] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base md:text-lg font-bold text-slate-900 flex items-center gap-2">
+          <h2 className="text-base md:text-lg font-semibold text-[#1d1d1f] flex items-center gap-2">
             <DollarSign className="w-5 h-5 text-emerald-600" />
             <span>สรุปยอดรายรับของรีสอร์ท Swan HILL</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5 font-normal">เลือกดูยอดเงินแบบ รายวัน / รายเดือน / รายปี</p>
+          <p className="text-xs text-[#86868b] mt-0.5 font-normal">เลือกดูยอดเงินแบบ รายวัน / รายเดือน / รายปี</p>
         </div>
 
-        {/* Filter Tabs */}
-        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-          <button
-            onClick={() => setTimeRange('daily')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-              timeRange === 'daily'
-                ? 'bg-emerald-600 text-white shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
-            }`}
-          >
-            <Sun className="w-3.5 h-3.5" />
-            <span>รายวัน (วันนี้)</span>
-          </button>
-          <button
-            onClick={() => setTimeRange('monthly')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-              timeRange === 'monthly'
-                ? 'bg-emerald-600 text-white shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
-            }`}
-          >
-            <Moon className="w-3.5 h-3.5" />
-            <span>รายเดือน (เดือนนี้)</span>
-          </button>
-          <button
-            onClick={() => setTimeRange('yearly')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-              timeRange === 'yearly'
-                ? 'bg-emerald-600 text-white shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>รายปี ({thaiYear})</span>
-          </button>
+        {/* Sliding Capsule Filter Tabs */}
+        <div className="w-full sm:w-auto min-w-0">
+          <LiquidSegmentedControl<TimeRangeFilter>
+            options={[
+              { value: 'daily', label: 'รายวัน', icon: <Sun className="w-3.5 h-3.5" /> },
+              { value: 'monthly', label: 'รายเดือน', icon: <Moon className="w-3.5 h-3.5" /> },
+              { value: 'yearly', label: 'รายปี', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+            ]}
+            value={timeRange}
+            onChange={(val) => setTimeRange(val)}
+            variant="light"
+            size="md"
+            fullWidth
+            className="w-full sm:w-auto"
+          />
         </div>
       </div>
 
       {/* 2 Big Number Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <div className="bg-emerald-50/90 border border-emerald-200 p-4 sm:p-5 rounded-2xl shadow-xs">
-          <p className="text-xs font-medium text-emerald-800">
+        <div className="bg-[#edf8f0] p-4 sm:p-5 rounded-[24px] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-xs font-medium text-[#1d6f3a]">
             {timeRange === 'daily' ? 'ยอดเงินที่ได้รับวันนี้' : (timeRange === 'monthly' ? 'ยอดเงินที่ได้รับเดือนนี้' : `ยอดเงินสะสมทั้งปี ${thaiYear}`)}
           </p>
-          <h3 className="text-2xl md:text-3xl font-bold text-emerald-950 mt-1">
+          <h3 className="text-2xl md:text-3xl font-bold text-[#104724] mt-1 tabular-nums">
             ฿{totalReceived.toLocaleString()}
           </h3>
-          <p className="text-xs text-emerald-700 font-normal mt-2 flex items-center gap-1.5">
-            <TrendingUp className="w-4 h-4 text-emerald-600" /> ยอดเงินเข้าบัญชีตามการชำระจริง
+          <p className="text-xs text-[#1d6f3a]/80 font-normal mt-2 flex items-center gap-1.5">
+            <TrendingUp className="w-4 h-4 text-[#1d6f3a]" /> ยอดเงินเข้าบัญชีตามการชำระจริง
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 p-4 sm:p-5 rounded-2xl shadow-xs">
-          <p className="text-xs font-medium text-slate-500">
+        <div className="bg-white border border-black/[0.06] p-4 sm:p-5 rounded-[24px] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+          <p className="text-xs font-medium text-[#86868b]">
             {timeRange === 'daily' ? 'จำนวนห้องที่จองวันนี้' : (timeRange === 'monthly' ? 'จำนวนห้องที่จองเดือนนี้' : `จำนวนห้องที่จองทั้งปี ${thaiYear}`)}
           </p>
-          <h3 className="text-2xl md:text-3xl font-bold text-slate-900 mt-1">
-            {totalBookingsCount} <span className="text-base text-slate-400 font-normal">ห้อง</span>
+          <h3 className="text-2xl md:text-3xl font-bold text-[#1d1d1f] mt-1 tabular-nums">
+            {totalBookingsCount} <span className="text-base text-[#86868b] font-normal">ห้อง</span>
           </h3>
-          <p className="text-xs text-slate-500 font-normal mt-2">
+          <p className="text-xs text-[#86868b] font-normal mt-2">
             บันทึกการจองในระบบ Swan HILL
           </p>
         </div>
       </div>
 
       {/* Transaction List */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4">
+      <div className="bg-white rounded-[24px] border border-black/[0.06] shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] p-4">
         <h3 className="text-xs sm:text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
           <Calendar className="w-4 h-4 text-emerald-600" />
           <span>ประวัติรายการรับเงิน ({paidBookings.length} รายการ)</span>

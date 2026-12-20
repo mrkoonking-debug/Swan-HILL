@@ -18,12 +18,20 @@ import {
   User,
   Home,
   Users,
-  Moon
+  Moon,
+  ClipboardPaste,
+  Copy,
+  ChevronDown,
+  ChevronUp,
+  AlertCircle,
+  CheckCircle2,
+  Receipt
 } from 'lucide-react';
 import type { Room, Booking, PaymentStatus, AddOnItem } from '../types/pms';
 import { HouseLogo } from './HouseLogo';
 import { useLockBodyScroll } from '../hooks/useLockBodyScroll';
 import { formatLocalDate, shiftDateStr, formatThaiDate } from '../utils/dateUtils';
+import { parseThaiBookingText } from '../services/aiBookingService';
 
 interface NewBookingModalProps {
   isOpen: boolean;
@@ -31,6 +39,7 @@ interface NewBookingModalProps {
   rooms: Room[];
   bookings?: Booking[];
   onAddBooking: (booking: Booking | Booking[]) => void;
+  onOpenReceipt?: (booking: Booking) => void;
   prefillRoomId?: string;
   prefillDate?: string;
   prefillCheckOutDate?: string;
@@ -82,6 +91,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   rooms,
   bookings = [],
   onAddBooking,
+  onOpenReceipt,
   prefillRoomId,
   prefillDate,
   prefillCheckOutDate,
@@ -103,6 +113,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       rooms={rooms}
       bookings={bookings}
       onAddBooking={onAddBooking}
+      onOpenReceipt={onOpenReceipt}
       prefillRoomId={prefillRoomId}
       prefillDate={prefillDate}
       prefillCheckOutDate={prefillCheckOutDate}
@@ -119,6 +130,7 @@ interface NewBookingModalContentProps {
   rooms: Room[];
   bookings: Booking[];
   onAddBooking: NewBookingModalProps['onAddBooking'];
+  onOpenReceipt?: (booking: Booking) => void;
   prefillRoomId?: string;
   prefillDate?: string;
   prefillCheckOutDate?: string;
@@ -133,6 +145,7 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
   rooms,
   bookings,
   onAddBooking,
+  onOpenReceipt,
   prefillRoomId,
   prefillDate,
   prefillCheckOutDate,
@@ -171,6 +184,103 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
   const [mookataSmall, setMookataSmall] = useState(0);
   const [mookataLarge, setMookataLarge] = useState(0);
   const [breakfast, setBreakfast] = useState(0);
+
+  // LINE chat paste & template drawer state
+  const [isLinePanelOpen, setIsLinePanelOpen] = useState(false);
+  const [lineText, setLineText] = useState('');
+  const [lineFeedback, setLineFeedback] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
+
+  // Post-save success summary screen state
+  const [savedBookings, setSavedBookings] = useState<Booking[] | null>(null);
+
+  const handleCopyCustomerTemplate = () => {
+    const template = `🏡 แบบฟอร์มข้อมูลการจอง Swan HILL Resort\n• บ้านพักที่ต้องการ: \n• ชื่อผู้เข้าพัก: \n• เบอร์โทรศัพท์: \n• วันที่เข้าพัก: \n• จำนวนคืน: \n• จำนวนผู้เข้าพัก: \n• สั่งหมูกระทะ / เสริมที่นอน (ถ้ามี): `;
+    navigator.clipboard.writeText(template);
+    setCopiedTemplate(true);
+    setTimeout(() => setCopiedTemplate(false), 2500);
+  };
+
+  const handleInsertQuickTemplate = () => {
+    const thaiDateToday = formatThaiDate(defaultCheckIn);
+    const template = `• บ้านพัก: S1\n• ชื่อผู้เข้าพัก: \n• เบอร์โทรศัพท์: \n• วันที่เข้าพัก: ${thaiDateToday}\n• จำนวนคืน: 1 คืน\n• การชำระเงิน: มัดจำ 50%\n• บริการเสริม: `;
+    setLineText(template);
+    setLineFeedback(null);
+  };
+
+  const handleParseLineText = () => {
+    if (!lineText.trim()) {
+      setLineFeedback({ type: 'error', text: 'กรุณาวางข้อความจาก LINE หรือแม่แบบก่อนกดดึงข้อมูล' });
+      return;
+    }
+
+    const result = parseThaiBookingText(lineText, rooms, bookings);
+    if (result.type !== 'booking') {
+      setLineFeedback({ type: 'error', text: result.message });
+      return;
+    }
+
+    const matchedIds = rooms
+      .filter((r) => result.roomNumbers.includes(r.roomNumber))
+      .map((r) => r.id);
+    setSelectedRoomIds(matchedIds.length > 0 ? matchedIds : (rooms.length > 0 ? [rooms[0].id] : []));
+
+    if (result.guestName) setGuestName(result.guestName);
+    setGuestPhone(result.guestPhone && result.guestPhone !== '-' ? result.guestPhone : '');
+    if (result.checkInDate) setCheckInDate(result.checkInDate);
+    if (result.checkOutDate) setCheckOutDate(result.checkOutDate);
+
+    setMookataLarge(result.mookataLarge || 0);
+    setMookataSmall(result.mookataSmall || 0);
+    setExtraBeds(result.extraBeds || 0);
+    setBreakfast(result.breakfast || 0);
+    setCustomPrice('');
+
+    // Guard: bookings parsed from LINE chat always default to "จองล่วงหน้า" (confirmed)
+    setAutoCheckIn(false);
+
+    setPaymentStatus(result.paymentStatus);
+    if (result.paymentStatus === 'deposit' && result.depositAmount > 0) {
+      setDepositAmount(result.depositAmount);
+    } else {
+      setDepositAmount(null);
+    }
+
+    if (!result.isRoomAvailable) {
+      setLineFeedback({
+        type: 'warning',
+        text: `ดึงข้อมูลแล้ว (ตั้งเป็น "จองล่วงหน้า") แต่พบห้องซ้ำ: ${result.conflictDetails || 'กรุณาตรวจสอบวันที่อีกครั้ง'}`,
+      });
+    } else {
+      setLineFeedback({
+        type: 'success',
+        text: 'ดึงข้อมูลจาก LINE สำเร็จ — ตั้งสถานะเป็น "จองล่วงหน้า" แล้ว กรุณาตรวจสอบข้อมูลและยอดเงินก่อนบันทึก',
+      });
+    }
+    setIsLinePanelOpen(false);
+  };
+
+  const handleResetForNewBooking = () => {
+    setGuestName('');
+    setGuestPhone('');
+    setNotes('');
+    setCustomPrice('');
+    setExtraBeds(0);
+    setMookataSmall(0);
+    setMookataLarge(0);
+    setBreakfast(0);
+    setDepositAmount(null);
+    setPaymentStatus('paid');
+    setAutoCheckIn(true);
+    setCheckInDate(defaultCheckIn);
+    setCheckOutDate(shiftDateStr(defaultCheckIn, 1));
+    setSelectedRoomIds(rooms.length > 0 ? [rooms[0].id] : []);
+    setLineText('');
+    setLineFeedback(null);
+    setIsLinePanelOpen(false);
+    setCurrentStep(1);
+    setSavedBookings(null);
+  };
 
   // Resolved list of selected rooms
   const selectedRooms = rooms.filter(r => selectedRoomIds.includes(r.id));
@@ -272,6 +382,8 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
     const isToday = checkInDate === defaultCheckIn;
     const bookingStatus = (autoCheckIn && isToday) ? 'checked_in' : (autoCheckIn ? 'checked_in' : 'confirmed');
 
+    let createdBookings: Booking[];
+
     if (selectedRooms.length === 1) {
       // Single Room Booking
       const singleRoom = selectedRooms[0];
@@ -301,6 +413,7 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
         groupBookingCode: prefillGroupBookingCode,
       };
 
+      createdBookings = [newBooking];
       onAddBooking(newBooking);
     } else {
       // Multi-Room Group Booking!
@@ -343,51 +456,148 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
         };
       });
 
+      createdBookings = bookingsList;
       onAddBooking(bookingsList);
     }
 
-    onClose();
-
-    // Reset form
-    setGuestName('');
-    setGuestPhone('');
-    setNotes('');
-    setExtraBeds(0);
-    setMookataSmall(0);
-    setMookataLarge(0);
-    setBreakfast(0);
-    setDepositAmount(null);
-    setSelectedRoomIds([]);
-    setCurrentStep(1);
+    setSavedBookings(createdBookings);
   };
+
+  const savedSummary = savedBookings
+    ? {
+        primary: savedBookings[0],
+        roomLabel: savedBookings.map((b) => b.roomNumber).join(' + '),
+        totalAmount: savedBookings.reduce((s, b) => s + b.totalAmount, 0),
+        paidAmount: savedBookings.reduce((s, b) => s + b.paidAmount, 0),
+        remaining: Math.max(
+          0,
+          savedBookings.reduce((s, b) => s + (b.totalAmount - b.paidAmount), 0)
+        ),
+      }
+    : null;
 
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/70 backdrop-blur-sm overscroll-contain animate-in fade-in font-['Prompt']"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 backdrop-blur-sm overscroll-contain animate-in fade-in font-['Prompt']"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white w-full sm:max-w-xl md:max-w-3xl lg:max-w-4xl rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92dvh] flex flex-col overscroll-contain"
+        className="bg-white w-full sm:max-w-xl md:max-w-3xl lg:max-w-4xl rounded-t-3xl sm:rounded-3xl shadow-2xl border border-black/[0.06] overflow-hidden max-h-[92dvh] flex flex-col overscroll-contain"
       >
-        {/* Modal Header */}
-        <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        {/* Modal Header (Apple Light Theme) */}
+        <div className="p-4 bg-[#fbfbfd] border-b border-black/[0.06] text-[#1d1d1f] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0 border border-emerald-500/30">
+            <div className="w-9 h-9 rounded-2xl bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center shrink-0">
               <FileText className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-white">บันทึกการจองห้องพัก</h3>
-              <p className="text-slate-400 text-[11px] font-medium">Swan HILL Resort</p>
+              <h3 className="text-sm sm:text-base font-semibold text-[#1d1d1f]">บันทึกการจองห้องพัก</h3>
+              <p className="text-[#86868b] text-[11px] font-normal">Swan HILL Resort</p>
             </div>
           </div>
           <button 
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-white transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#1d1d1f] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Post-Save Success Summary Screen */}
+        {savedSummary ? (
+          <div className="p-5 sm:p-6 overflow-y-auto flex-1 flex flex-col items-center justify-center text-center space-y-5">
+            <div className="w-16 h-16 rounded-full bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="text-lg font-semibold text-[#1d1d1f]">บันทึกการจองเรียบร้อยแล้ว</h4>
+              <p className="text-xs text-[#86868b]">
+                ข้อมูลถูกบันทึกลงระบบเรียบร้อย พร้อมเปิดดูใบเสร็จรับเงินได้ทันที
+              </p>
+            </div>
+
+            <div className="w-full max-w-md bg-[#f5f5f7] rounded-2xl p-4 text-left space-y-2.5 text-xs sm:text-sm">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/[0.06]">
+                <span className="text-[#6e6e73]">ผู้เข้าพัก</span>
+                <span className="font-semibold text-[#1d1d1f]">{savedSummary.primary.guestName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6e6e73]">บ้านพัก</span>
+                <span className="font-semibold text-[#1d1d1f]">บ้าน {savedSummary.roomLabel}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6e6e73]">วันที่เข้าพัก</span>
+                <span className="font-medium text-[#1d1d1f] tabular-nums">
+                  {formatThaiDate(savedSummary.primary.checkInDate)} – {formatThaiDate(savedSummary.primary.checkOutDate)} ({savedSummary.primary.totalNights} คืน)
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6e6e73]">สถานะการเข้าพัก</span>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                  savedSummary.primary.status === 'checked_in'
+                    ? 'bg-[#edf8f0] text-[#1d6f3a]'
+                    : 'bg-blue-50 text-blue-700'
+                }`}>
+                  {savedSummary.primary.status === 'checked_in' ? 'เช็คอินเข้าพักแล้ว' : 'จองล่วงหน้า'}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-black/[0.06] space-y-1.5 tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6e6e73]">ยอดรวมทั้งหมด</span>
+                  <span className="font-semibold text-[#1d1d1f]">฿{savedSummary.totalAmount.toLocaleString()}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6e6e73]">ชำระแล้ว</span>
+                  <span className="font-semibold text-[#1d6f3a]">฿{savedSummary.paidAmount.toLocaleString()}</span>
+                </div>
+                {savedSummary.remaining > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6e6e73]">คงเหลือเก็บวันเข้าพัก</span>
+                    <span className="font-semibold text-amber-700">฿{savedSummary.remaining.toLocaleString()}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="w-full max-w-md space-y-2.5 pt-1">
+              {onOpenReceipt && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenReceipt(savedSummary.primary);
+                    onClose();
+                  }}
+                  className="w-full h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                >
+                  <Receipt className="w-4 h-4" />
+                  <span>ดูใบเสร็จรับเงิน</span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleResetForNewBooking}
+                  className="h-10 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>สร้างการจองใหม่</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-10 rounded-full border border-black/[0.1] hover:bg-[#f2f2f7] text-[#6e6e73] font-semibold text-xs sm:text-sm transition-all cursor-pointer"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
 
         {/* Step Navigation Pill Indicator (2 Steps) */}
         <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
@@ -437,6 +647,96 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
           <form onSubmit={handleNextStep} className="p-4 sm:p-5 overflow-y-auto no-scrollbar text-slate-800 flex-1 flex flex-col justify-between space-y-4">
             
             <div className="space-y-4">
+              {/* LINE Text Paste & Template Drawer */}
+              <div className="rounded-2xl border border-black/[0.08] bg-[#f5f5f7]/80 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsLinePanelOpen((prev) => !prev)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.03] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-xl bg-white text-[#1d6f3a] flex items-center justify-center shrink-0 shadow-2xs">
+                      <ClipboardPaste className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-[#1d1d1f] block truncate">
+                        วางข้อความจาก LINE / คัดลอกแม่แบบ
+                      </span>
+                      <span className="text-[11px] text-[#86868b] block truncate">
+                        ดึงชื่อ เบอร์โทร ห้อง วันที่ และมัดจำมาเติมลงฟอร์มอัตโนมัติ
+                      </span>
+                    </div>
+                  </div>
+                  {isLinePanelOpen ? (
+                    <ChevronUp className="w-4 h-4 text-[#6e6e73] shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#6e6e73] shrink-0" />
+                  )}
+                </button>
+
+                {isLinePanelOpen && (
+                  <div className="px-3.5 pb-3.5 pt-2 border-t border-black/[0.06] space-y-2.5 bg-white/80">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyCustomerTemplate}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        {copiedTemplate ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedTemplate ? 'คัดลอกแม่แบบแล้ว' : 'คัดลอกแม่แบบส่งลูกค้า'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleInsertQuickTemplate}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#6e6e73]" />
+                        <span>แทรกแม่แบบด่วน</span>
+                      </button>
+                    </div>
+
+                    <textarea
+                      rows={4}
+                      value={lineText}
+                      onChange={(e) => setLineText(e.target.value)}
+                      placeholder="วางข้อความแชทจาก LINE หรือแม่แบบข้อมูลการจองที่นี่..."
+                      className="w-full p-3 text-xs text-[#1d1d1f] bg-[#f5f5f7] border border-black/[0.08] rounded-xl focus:bg-white focus:border-emerald-500 outline-none resize-none transition-all"
+                    />
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleParseLineText}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5" />
+                        <span>ดึงข้อมูลเติมลงฟอร์ม</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {lineFeedback && (
+                <div
+                  className={`p-3 rounded-2xl text-xs font-medium flex items-start gap-2 border ${
+                    lineFeedback.type === 'success'
+                      ? 'bg-[#edf8f0] text-[#1d6f3a] border-emerald-200/70'
+                      : lineFeedback.type === 'warning'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {lineFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="whitespace-pre-line">{lineFeedback.text}</span>
+                </div>
+              )}
+
               {/* Group Clone Notification Banner */}
               {prefillGroupId && (
                 <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-2xl flex items-center justify-between gap-2 text-xs text-blue-900 font-bold">
@@ -484,7 +784,7 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
                         title="คลิกเพื่อล็อคห้องไว้ก่อน โดยยังไม่ต้องกรอกชื่อและเบอร์โทร"
                       >
                         <Sparkles className="w-3 h-3" />
-                        <span>{guestName === 'รอลูกค้าแจ้ง' ? '✓ รอลูกค้าแจ้ง (ล็อคห้อง)' : '⚡ ยังไม่ระบุ (ค่อยใส่ทีหลัง)'}</span>
+                        <span>{guestName === 'รอลูกค้าแจ้ง' ? 'รอลูกค้าแจ้ง (ล็อคห้อง)' : 'ยังไม่ระบุ (ค่อยใส่ทีหลัง)'}</span>
                       </button>
                     </div>
 
@@ -512,7 +812,7 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
 
                     {guestName === 'รอลูกค้าแจ้ง' && (
                       <p className="text-[10px] text-amber-800 font-medium bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                        ℹ️ ล็อคห้องไว้ก่อนเรียบร้อยแล้ว สามารถกดถัดไปได้ทันที และกลับมาใส่ชื่อจริงทีหลังได้
+                        ล็อคห้องไว้ก่อนเรียบร้อยแล้ว สามารถกดถัดไปได้ทันที และกลับมาใส่ชื่อจริงทีหลังได้
                       </p>
                     )}
                   </div>
@@ -701,8 +1001,9 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {/* Check-in Date */}
                       <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-                        <span className="text-[11px] font-bold text-slate-500 block mb-0.5">
-                          🟢 วันเช็คอิน (In)
+                        <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5 mb-0.5">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          <span>วันเช็คอิน (In)</span>
                         </span>
                         <input
                           type="date"
@@ -723,8 +1024,9 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
 
                       {/* Check-out Date */}
                       <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-                        <span className="text-[11px] font-bold text-slate-500 block mb-0.5">
-                          🔴 วันเช็คเอาท์ (Out)
+                        <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5 mb-0.5">
+                          <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                          <span>วันเช็คเอาท์ (Out)</span>
                         </span>
                         <input
                           type="date"
@@ -1349,6 +1651,8 @@ const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
               </button>
             </div>
           </form>
+        )}
+        </>
         )}
 
       </div>

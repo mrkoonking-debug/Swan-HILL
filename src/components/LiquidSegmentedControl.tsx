@@ -63,9 +63,19 @@ export function LiquidSegmentedControl<T extends string>({
     window.addEventListener('resize', handleResize);
     const timeout = setTimeout(updatePillPosition, 50);
 
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      observer = new ResizeObserver(() => updatePillPosition());
+      observer.observe(containerRef.current);
+      buttonRefs.current.forEach((btn) => {
+        if (btn) observer?.observe(btn);
+      });
+    }
+
     return () => {
       window.removeEventListener('resize', handleResize);
       clearTimeout(timeout);
+      observer?.disconnect();
     };
   }, [updatePillPosition]);
 
@@ -106,14 +116,15 @@ export function LiquidSegmentedControl<T extends string>({
       } ${sizeClasses} ${variantTrackClasses} ${className}`}
       style={{ WebkitTapHighlightColor: 'transparent' }}
     >
-      {/* Sliding Active Pill (Flat original styling with smooth horizontal slide) */}
+      {/* Sliding Active Pill (smooth horizontal slide + width resize) */}
       {pillStyle.ready && (
         <div
-          className={`absolute top-1 bottom-1 pointer-events-none transition-transform duration-250 ease-[cubic-bezier(0.25,1,0.5,1)] will-change-transform ${variantPillClasses}`}
+          className={`absolute top-1 bottom-1 left-0 pointer-events-none will-change-[transform,width] ${variantPillClasses}`}
           style={{
             transform: `translateX(${pillStyle.left}px)`,
             width: `${pillStyle.width}px`,
             opacity: pillStyle.width > 0 ? 1 : 0,
+            transition: 'transform 280ms cubic-bezier(0.25, 1, 0.5, 1), width 280ms cubic-bezier(0.25, 1, 0.5, 1)',
           }}
         />
       )}
@@ -122,15 +133,15 @@ export function LiquidSegmentedControl<T extends string>({
       {options.map((option, idx) => {
         const isActive = option.value === value;
 
-        let textColorClass = 'text-[#6e6e73] hover:text-[#1d1d1f] font-medium';
+        let textColorClass = 'text-[#6e6e73] hover:text-[#1d1d1f] font-semibold';
         if (isActive) {
           if (variant === 'emerald' || variant === 'dark') {
-            textColorClass = 'text-[#fbfbfd] font-medium';
+            textColorClass = 'text-[#fbfbfd] font-semibold';
           } else {
             textColorClass = 'text-[#1d1d1f] font-semibold';
           }
         } else if (variant === 'dark') {
-          textColorClass = 'text-neutral-400 hover:text-white font-medium';
+          textColorClass = 'text-neutral-400 hover:text-white font-semibold';
         }
 
         return (
@@ -141,8 +152,8 @@ export function LiquidSegmentedControl<T extends string>({
             }}
             type="button"
             onClick={() => onChange(option.value)}
-            className={`relative z-10 flex items-center justify-center transition-colors duration-150 cursor-pointer rounded-full active:scale-[0.98] ${buttonPadding} ${textColorClass} ${
-              fullWidth ? 'flex-1' : ''
+            className={`relative z-10 inline-flex items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer rounded-full active:scale-[0.98] ${buttonPadding} ${textColorClass} ${
+              fullWidth ? 'flex-1 min-w-0' : ''
             }`}
           >
             {option.icon && (
@@ -153,7 +164,7 @@ export function LiquidSegmentedControl<T extends string>({
             <span className="truncate">{option.label}</span>
             {option.badge !== undefined && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-medium ${
+                className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0 ${
                   isActive
                     ? variant === 'emerald'
                       ? 'bg-white/20 text-[#fbfbfd]'

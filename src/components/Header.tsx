@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Calendar, RotateCw, Menu, X, Sparkles, ClipboardCheck } from 'lucide-react';
+import { Search, Calendar, RotateCw, Menu, X, ClipboardCheck } from 'lucide-react';
 import { clearAppCacheAndReload } from '../utils/cacheUtils';
 import type { ActiveTab } from './Sidebar';
 
@@ -15,7 +15,6 @@ interface HeaderProps {
   onOpenInstallPWA?: () => void;
   isPWAInstalled?: boolean;
   onOpenQuickChecker?: () => void;
-  onOpenAIAssistant?: () => void;
   onOpenChecklistModal?: () => void;
 }
 
@@ -31,7 +30,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenInstallPWA: _onOpenInstallPWA,
   isPWAInstalled: _isPWAInstalled = false,
   onOpenQuickChecker,
-  onOpenAIAssistant,
   onOpenChecklistModal,
 }) => {
   const [currentDateTime, setCurrentDateTime] = useState('');
@@ -137,25 +135,13 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right Action Capsules (Mobile — compact & non-overlapping) */}
+        {/* Right Action Capsules (Mobile — airy, minimal, zero overlap) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenAIAssistant && (
-            <button
-              type="button"
-              onClick={onOpenAIAssistant}
-              className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] flex items-center justify-center transition-all cursor-pointer"
-              title="ผู้ช่วยแชท AI ลงข้อมูลอัตโนมัติ"
-              aria-label="ผู้ช่วย AI"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
-            </button>
-          )}
-
           {onOpenQuickChecker && (
             <button
               type="button"
               onClick={onOpenQuickChecker}
-              className="h-8 px-2.5 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-95 text-[#fbfbfd] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer"
+              className="h-8 px-3 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-95 text-[#fbfbfd] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer"
               title="เช็คห้องว่างด่วนตามช่วงวัน"
             >
               <Search className="w-3 h-3 shrink-0" />
@@ -174,18 +160,6 @@ export const Header: React.FC<HeaderProps> = ({
               <ClipboardCheck className="w-3.5 h-3.5" />
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleClearCacheAndReload}
-            disabled={isClearing}
-            className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer disabled:opacity-50"
-            title="ล้างแคชและโหลดข้อมูลใหม่ (รีแคช)"
-            aria-label="รีแคช"
-          >
-            <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearing ? 'animate-spin' : ''}`} />
-            <span>รีแคช</span>
-          </button>
         </div>
       </div>
 
@@ -202,29 +176,19 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Capsule Controls */}
-        <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
-          {/* Search Bar */}
-          <div className="relative flex-1 md:w-52">
-            <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="ค้นหาชื่อลูกค้า, เบอร์โทร..."
-              value={localSearchTerm}
-              onChange={(e) => setLocalSearchTerm(e.target.value)}
-              className="w-full h-9 pl-9 pr-3.5 text-xs bg-[#f2f2f7] focus:bg-[#fbfbfd] border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] rounded-full outline-none font-normal text-[#1d1d1f] placeholder-[#86868b] transition-all"
-            />
-          </div>
-
-          {onOpenAIAssistant && (
-            <button
-              type="button"
-              onClick={onOpenAIAssistant}
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-xs font-medium bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.98] text-[#1d1d1f] transition-all cursor-pointer"
-              title="ผู้ช่วยแชท AI สำหรับลงข้อมูลการจองอัตโนมัติ"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
-              <span>AI</span>
-            </button>
+        <div className={`${activeTab === 'bookings' ? 'flex' : 'hidden md:flex'} items-center gap-2 w-full md:w-auto flex-wrap`}>
+          {/* Search Bar (shown only on bookings tab) */}
+          {activeTab === 'bookings' && (
+            <div className="relative flex-1 md:w-52">
+              <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="ค้นหาชื่อลูกค้า, เบอร์โทร..."
+                value={localSearchTerm}
+                onChange={(e) => setLocalSearchTerm(e.target.value)}
+                className="w-full h-9 pl-9 pr-3.5 text-xs bg-[#f2f2f7] focus:bg-[#fbfbfd] border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] rounded-full outline-none font-normal text-[#1d1d1f] placeholder-[#86868b] transition-all"
+              />
+            </div>
           )}
 
           {onOpenQuickChecker && (

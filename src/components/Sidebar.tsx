@@ -9,7 +9,6 @@ import {
   History,
   Settings,
   Download,
-  Sparkles,
   Store,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -24,7 +23,6 @@ interface SidebarProps {
   userEmail: string | null;
   onOpenInstallPWA?: () => void;
   isPWAInstalled?: boolean;
-  onOpenAIAssistant?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -34,7 +32,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userEmail,
   onOpenInstallPWA,
   isPWAInstalled = false,
-  onOpenAIAssistant,
 }) => {
   const coreMenuItems = [
     { id: 'dashboard', label: 'ผังบ้านพัก', icon: Home },
@@ -84,17 +81,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Store className="w-3.5 h-3.5" />
           <span>มินิมาร์ท (POS)</span>
         </Link>
-
-        {onOpenAIAssistant && (
-          <button
-            type="button"
-            onClick={onOpenAIAssistant}
-            className="w-full h-9 flex items-center justify-center gap-1.5 bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.985] text-[#1d1d1f] font-medium text-xs px-4 rounded-full transition-all cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
-            <span>ผู้ช่วย AI</span>
-          </button>
-        )}
       </div>
 
       {/* Navigation Menu */}

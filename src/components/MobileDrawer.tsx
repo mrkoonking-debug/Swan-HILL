@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Home,
   CalendarDays,
@@ -9,11 +9,12 @@ import {
   User,
   History,
   Settings,
-  Sparkles,
+  RotateCw,
   Store,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { auth } from '../lib/firebase';
+import { clearAppCacheAndReload } from '../utils/cacheUtils';
 import type { ActiveTab } from './Sidebar';
 
 interface MobileDrawerProps {
@@ -23,7 +24,6 @@ interface MobileDrawerProps {
   setActiveTab: (tab: ActiveTab) => void;
   onOpenNewBooking: () => void;
   userEmail: string | null;
-  onOpenAIAssistant?: () => void;
 }
 
 export const MobileDrawer: React.FC<MobileDrawerProps> = ({
@@ -33,8 +33,13 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
   setActiveTab,
   onOpenNewBooking,
   userEmail,
-  onOpenAIAssistant,
 }) => {
+  const [isClearing, setIsClearing] = useState(false);
+
+  const handleClearCacheAndReload = async () => {
+    setIsClearing(true);
+    await clearAppCacheAndReload();
+  };
   const coreMenuItems = [
     { id: 'dashboard', label: 'ผังบ้านพัก', subtitle: 'ตรวจสอบสถานะห้องพักและเช็คอิน', icon: Home },
     { id: 'timeline', label: 'ปฏิทินห้องพัก', subtitle: 'ตารางปฏิทินรายเดือน 30-31 วัน', icon: CalendarDays },
@@ -97,20 +102,6 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
           <Store className="w-3.5 h-3.5" />
           <span>มินิมาร์ท (POS)</span>
         </Link>
-
-        {onOpenAIAssistant && (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenAIAssistant();
-            }}
-            className="w-full h-9 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] active:scale-[0.985] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
-            <span>ผู้ช่วย AI ลงข้อมูล</span>
-          </button>
-        )}
       </div>
 
       {/* Main Navigation Menu */}
@@ -212,6 +203,17 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
           <User className="w-3.5 h-3.5 text-[#86868b] shrink-0" />
           <span className="truncate">{userEmail || 'ผู้ดูแลระบบ Swan HILL'}</span>
         </div>
+
+        <button
+          type="button"
+          onClick={handleClearCacheAndReload}
+          disabled={isClearing}
+          className="w-full h-9 flex items-center justify-center gap-1.5 px-3 text-xs font-medium text-[#1d1d1f] bg-[#f2f2f7] hover:bg-black/[0.08] rounded-full transition-colors cursor-pointer disabled:opacity-50"
+          title="ล้างแคชและโหลดข้อมูลใหม่ (รีแคช)"
+        >
+          <RotateCw className={`w-3.5 h-3.5 ${isClearing ? 'animate-spin' : ''}`} />
+          <span>{isClearing ? 'กำลังรีแคช...' : 'รีแคช / โหลดข้อมูลใหม่'}</span>
+        </button>
 
         <button
           type="button"
