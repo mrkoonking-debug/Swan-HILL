@@ -22,11 +22,11 @@ export default defineConfig({
         'swan-hill-masterplan.jpg'
       ],
       manifest: {
-        name: 'Swan HILL - ระบบจัดการรีสอร์ท',
+        name: 'Swan HILL — บ้านพักชะอม สระบุรี',
         short_name: 'Swan HILL',
-        description: 'ระบบบริหารจัดการรีสอร์ทและห้องพัก Swan HILL PMS',
-        theme_color: '#020617',
-        background_color: '#020617',
+        description: 'บ้านพักส่วนตัว Swan HILL ต.ชะอม อ.แก่งคอย จ.สระบุรี ใกล้น้ำตกโกรกอีดก',
+        theme_color: '#f5f5f7',
+        background_color: '#f5f5f7',
         display: 'standalone',
         orientation: 'portrait-primary',
         scope: '/',

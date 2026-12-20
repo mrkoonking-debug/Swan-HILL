@@ -6,6 +6,7 @@ import {
   Calendar,
   Users,
   ArrowRight,
+  MapPin,
 } from 'lucide-react';
 import type { PublicAvailabilitySlot, PublicRoomInfo } from './types/pms';
 import { initialRooms } from './data/initialData';
@@ -19,7 +20,6 @@ import {
   shiftDateStr,
   THAI_MONTHS_FULL,
 } from './utils/dateUtils';
-import { HouseLogo } from './components/HouseLogo';
 
 interface PublicHomePageProps {
   isAuthenticated: boolean;
@@ -44,6 +44,15 @@ const ROOM_SHORT_LABEL: Record<string, string> = {
   S4: 'หลังใหญ่',
   S5: 'บ้านแฝดซ้าย',
   S6: 'บ้านแฝดขวา',
+};
+
+const ROOM_PHOTO_MAP: Record<string, string> = {
+  S1: '/rooms/cabin-medium.jpg',
+  S2: '/rooms/cabin-medium.jpg',
+  S3: '/rooms/cabin-large.jpg',
+  S4: '/rooms/cabin-large.jpg',
+  S5: '/rooms/cabin-twin.jpg',
+  S6: '/rooms/cabin-twin.jpg',
 };
 
 const DEFAULT_PUBLIC_ROOMS: PublicRoomInfo[] = initialRooms.map((r) => ({
@@ -193,10 +202,14 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6">
         {/* Hero Title & Zero-Shift Capsule Date Control */}
         <section className="text-center space-y-4">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1d1d1f]">
               บ้านพัก Swan HILL
             </h1>
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#fbfbfd] border border-black/[0.06] text-xs font-medium text-[#515154] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+              <MapPin className="w-3.5 h-3.5 text-[#1d6f3a] shrink-0" />
+              <span>ต.ชะอม อ.แก่งคอย จ.สระบุรี • ใกล้น้ำตกโกรกอีดก</span>
+            </div>
             <p className="text-[13px] sm:text-sm text-[#86868b]">
               เลือกวันที่หรือแตะที่บ้านบนภาพเพื่อเช็ควันว่างแบบเรียลไทม์
             </p>
@@ -374,7 +387,11 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             {selectedRoom && (
               <div className="flex items-center justify-between gap-3 pt-1 pb-3.5 border-b border-black/[0.06]">
                 <div className="flex items-center gap-3 min-w-0">
-                  <HouseLogo roomNumber={selectedRoom.roomNumber} size="md" />
+                  <img
+                    src={ROOM_PHOTO_MAP[selectedRoom.roomNumber] || '/rooms/cabin-medium.jpg'}
+                    alt={`บ้าน ${selectedRoom.roomNumber}`}
+                    className="w-14 h-12 rounded-[14px] object-cover border border-black/[0.06] shrink-0"
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h2 className="text-[15px] font-semibold text-[#1d1d1f] whitespace-nowrap">
@@ -520,58 +537,67 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {rooms.map((room) => {
               const status = getRoomStatusOnDate(room, selectedDate);
               const isSelected = selectedRoom?.roomNumber === room.roomNumber;
+              const photoSrc = ROOM_PHOTO_MAP[room.roomNumber] || '/rooms/cabin-medium.jpg';
 
               return (
                 <button
                   key={room.id}
                   type="button"
                   onClick={() => setSelectedRoomNumber(room.roomNumber)}
-                  className={`text-left w-full bg-[#fbfbfd] rounded-[24px] p-4 sm:p-5 border transition-all cursor-pointer flex items-center justify-between gap-3 active:scale-[0.99] ${
+                  className={`text-left w-full bg-[#fbfbfd] rounded-[24px] overflow-hidden border transition-all cursor-pointer flex flex-col active:scale-[0.99] ${
                     isSelected
-                      ? 'ring-2 ring-[#1d1d1f]/85 border-transparent shadow-[0_8px_28px_-12px_rgba(0,0,0,0.12)]'
-                      : 'border-black/[0.06] hover:border-black/15 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]'
+                      ? 'ring-2 ring-[#1d1d1f]/85 border-transparent shadow-[0_12px_32px_-14px_rgba(0,0,0,0.16)]'
+                      : 'border-black/[0.06] hover:border-black/15 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.08)]'
                   }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <HouseLogo roomNumber={room.roomNumber} size="md" />
+                  <div className="relative aspect-[16/10] w-full bg-[#e5e5ea] overflow-hidden">
+                    <img
+                      src={photoSrc}
+                      alt={`บ้าน ${room.roomNumber} Swan HILL`}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#fbfbfd]/88 backdrop-blur-md text-[#1d1d1f] text-xs font-semibold border border-white/70 shadow-xs">
+                      บ้าน {room.roomNumber}
+                    </span>
+                    <span
+                      className={`absolute top-3 right-3 px-3 py-1 rounded-full text-[11px] font-medium backdrop-blur-md border min-w-[64px] text-center shadow-xs ${
+                        status === 'available'
+                          ? 'bg-[#edf8f0]/92 text-[#1d6f3a] border-[#248a3d]/25'
+                          : status === 'occupied'
+                          ? 'bg-[#fdeff0]/92 text-[#b4232c] border-[#d70015]/20'
+                          : 'bg-[#f2f2f7]/92 text-[#6e6e73] border-black/[0.08]'
+                      }`}
+                    >
+                      {status === 'available'
+                        ? 'ว่าง'
+                        : status === 'occupied'
+                        ? 'ไม่ว่าง'
+                        : 'ปิดปรับปรุง'}
+                    </span>
+                  </div>
+
+                  <div className="p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-semibold text-[#1d1d1f] whitespace-nowrap">
-                          บ้าน {room.roomNumber}
-                        </p>
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73] truncate">
                           {ROOM_SHORT_LABEL[room.roomNumber] || room.type}
-                        </span>
+                        </p>
                       </div>
-                      <p className="text-xs text-[#86868b] truncate mt-1 tabular-nums">
-                        รองรับ {room.capacity} ท่าน
-                      </p>
-                      <p className="text-[13px] font-semibold text-[#1d1d1f] mt-0.5 tabular-nums">
-                        ฿{room.pricePerNight.toLocaleString()}
-                        <span className="text-xs text-[#86868b] font-normal"> / คืน</span>
+                      <p className="text-xs text-[#86868b] mt-0.5 tabular-nums flex items-center gap-1">
+                        <Users className="w-3 h-3 shrink-0" />
+                        <span>รองรับ {room.capacity} ท่าน</span>
                       </p>
                     </div>
+                    <p className="text-sm font-semibold text-[#1d1d1f] tabular-nums shrink-0">
+                      ฿{room.pricePerNight.toLocaleString()}
+                      <span className="text-xs text-[#86868b] font-normal"> / คืน</span>
+                    </p>
                   </div>
-
-                  <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium shrink-0 border min-w-[68px] text-center ${
-                      status === 'available'
-                        ? 'bg-[#edf8f0] text-[#1d6f3a] border-[#248a3d]/20'
-                        : status === 'occupied'
-                        ? 'bg-[#fdeff0] text-[#b4232c] border-[#d70015]/15'
-                        : 'bg-[#f2f2f7] text-[#6e6e73] border-black/[0.08]'
-                    }`}
-                  >
-                    {status === 'available'
-                      ? 'ว่าง'
-                      : status === 'occupied'
-                      ? 'ไม่ว่าง'
-                      : 'ปิดปรับปรุง'}
-                  </span>
                 </button>
               );
             })}
