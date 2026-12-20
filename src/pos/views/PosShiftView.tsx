@@ -224,33 +224,45 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
 
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
-      {/* Top Day Summary KPIs */}
+      {/* Top Day Summary KPIs — Clean White Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
-        <div className="bg-white rounded-[24px] border border-[#9CE0E6] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#006F78]">เงินสดที่ควรมีในลิ้นชัก</p>
-          <p className="text-2xl font-extrabold text-[#006F78] mt-0.5">
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#0D9488]" />
+            <span>เงินสดที่ควรมีในลิ้นชัก</span>
+          </p>
+          <p className="text-2xl font-extrabold text-[#0F766E] mt-1">
             ฿{formatMoney(calc.expectedCash)}
           </p>
         </div>
-        <div className="bg-white rounded-[24px] border border-[#B3D7FF] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#0055B8]">ยอดโอนวันนี้ (ขาย + รับหนี้)</p>
-          <p className="text-2xl font-extrabold text-[#0055B8] mt-0.5">
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#2563EB]" />
+            <span>ยอดโอนวันนี้ (ขาย + รับหนี้)</span>
+          </p>
+          <p className="text-2xl font-extrabold text-[#1D4ED8] mt-1">
             ฿{formatMoney(calc.totalTransferToday)}
           </p>
         </div>
-        <div className="bg-white rounded-[24px] border border-[#FFD699] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#B86000]">ยอดลงบิลใหม่วันนี้</p>
-          <p className="text-2xl font-extrabold text-[#B86000] mt-0.5">
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#D97706]" />
+            <span>ยอดลงบิลใหม่วันนี้</span>
+          </p>
+          <p className="text-2xl font-extrabold text-[#B45309] mt-1">
             ฿{formatMoney(calc.creditSales)}
           </p>
         </div>
-        <div className="bg-white rounded-[24px] border border-[#A5DFB3] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#1A7331]">รับชำระหนี้เก่าวันนี้</p>
-          <p className="text-2xl font-extrabold text-[#1A7331] mt-0.5">
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+            <span>รับชำระหนี้เก่าวันนี้</span>
+          </p>
+          <p className="text-2xl font-extrabold text-[#15803D] mt-1">
             ฿{formatMoney(calc.debtRepaidCash + calc.debtRepaidTransfer)}
           </p>
           {calc.debtRepaidWage > 0 && (
-            <p className="text-[10.5px] text-[#6b21a8] font-medium mt-0.5">
+            <p className="text-[10.5px] text-[#6D28D9] font-medium mt-0.5">
               + หักค่าแรง ฿{formatMoney(calc.debtRepaidWage)} (ไม่เข้าเก๊ะ)
             </p>
           )}
@@ -307,7 +319,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           <button
             type="submit"
             disabled={isOpening}
-            className="w-full h-13 rounded-2xl bg-[#00A9B5] hover:bg-[#008E99] text-white text-base font-bold cursor-pointer disabled:opacity-50 shadow-sm"
+            className="w-full h-13 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold cursor-pointer disabled:opacity-50 shadow-xs"
           >
             {isOpening ? 'กำลังเปิดกะ...' : 'เปิดกะการทำงาน'}
           </button>
@@ -459,7 +471,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
             type="button"
             disabled={Number.isNaN(countedNum) || countedNum < 0}
             onClick={() => setConfirmCloseOpen(true)}
-            className="w-full h-13 rounded-2xl bg-[#00A9B5] hover:bg-[#008E99] text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 shadow-sm"
+            className="w-full h-13 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 shadow-xs"
           >
             <Lock className="w-4.5 h-4.5" />
             <span>ปิดกะและบันทึกยอด</span>

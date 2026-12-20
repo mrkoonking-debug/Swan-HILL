@@ -15,7 +15,8 @@ import {
   AlertTriangle,
   Upload,
 } from 'lucide-react';
-import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import { PosSegmentedControl } from '../components/PosSegmentedControl';
+import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import {
   deleteOrArchivePosProduct,
@@ -394,14 +395,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Top Sub-Tab Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <LiquidSegmentedControl<'list' | 'stock_in'>
+        <PosSegmentedControl<'list' | 'stock_in'>
           options={[
-            { value: 'list', label: `รายการสินค้า (${activeProducts.length})`, icon: <Box className="w-3.5 h-3.5" /> },
-            { value: 'stock_in', label: 'รับของเข้า / คำนวณทุนเฉลี่ย', icon: <PackagePlus className="w-3.5 h-3.5" /> },
+            { value: 'list', label: `รายการสินค้า (${activeProducts.length})`, icon: <Box className="w-4 h-4" /> },
+            { value: 'stock_in', label: 'รับของเข้า / คำนวณทุนเฉลี่ย', icon: <PackagePlus className="w-4 h-4" /> },
           ]}
           value={subTab}
           onChange={setSubTab}
-          variant="emerald"
           size="md"
         />
 
@@ -410,15 +410,15 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCsvOpen(true)}
-              className="h-11 px-4 rounded-2xl bg-white hover:bg-[#E5F1FF] text-[#0055B8] border border-[#B3D7FF] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="h-11 px-4 rounded-xl bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-4 h-4" />
               <span>นำเข้า CSV</span>
             </button>
             <button
               type="button"
               onClick={() => openNewForm('')}
-              className="h-11 px-5 rounded-2xl bg-[#FF9500] hover:bg-[#E08600] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+              className="h-11 px-5 rounded-xl bg-[#D97706] hover:bg-[#B45309] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>เพิ่มสินค้าใหม่</span>
@@ -431,16 +431,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {subTab === 'list' && (
         <div className="space-y-4">
           {/* Search / Barcode Scan Bar */}
-          <div className="bg-white rounded-[24px] border border-[#D5D9E0] p-3.5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="bg-white rounded-2xl border border-black/[0.04] p-3.5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#667085] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
-                className="w-full h-11 pl-10 pr-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] text-sm text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
+                className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
               />
             </div>
 
@@ -552,28 +552,20 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-medium text-[#6e6e73] mb-1">หมวดหมู่</label>
-                  <select
+                  <PosSelect
                     value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
-                  >
-                    {POS_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
+                    onChange={setCategory}
+                    options={POS_CATEGORIES.map((c) => ({ value: c, label: c }))}
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-[#6e6e73] mb-1">หน่วยนับ</label>
-                  <select
+                  <PosSelect
                     value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
-                  >
-                    {POS_UNITS.map((u) => (
-                      <option key={u} value={u}>{u}</option>
-                    ))}
-                  </select>
+                    onChange={setUnit}
+                    options={POS_UNITS.map((u) => ({ value: u, label: u }))}
+                  />
                 </div>
               </div>
 
@@ -790,31 +782,27 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                 หรือเลือกสินค้าจากรายการ *
               </label>
-              <select
-                required
+              <PosSelect
                 value={selectedProductId}
-                onChange={(e) => setSelectedProductId(e.target.value)}
-                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
-              >
-                <option value="">-- เลือกสินค้า --</option>
-                {activeProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (คงเหลือ {p.stockQty} {p.unit})
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedProductId}
+                placeholder="-- เลือกสินค้า --"
+                options={activeProducts.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  sublabel: `คงเหลือ ${p.stockQty} ${p.unit} • ทุน ฿${p.costAvg.toFixed(2)}`,
+                }))}
+              />
             </div>
           </div>
 
           {/* Mode Toggle: Pack vs Unit */}
-          <LiquidSegmentedControl<'pack' | 'unit'>
+          <PosSegmentedControl<'pack' | 'unit'>
             options={[
               { value: 'pack', label: 'แตกแพ็ก / ยกลัง' },
               { value: 'unit', label: 'รับเป็นชิ้น' },
             ]}
             value={stockMode}
             onChange={setStockMode}
-            variant="emerald"
             size="md"
             fullWidth
           />
@@ -902,7 +890,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <label className="block text-xs font-medium text-[#6e6e73]">
               แหล่งเงินที่จ่ายค่าสินค้า
             </label>
-            <LiquidSegmentedControl<'cash' | 'transfer' | 'unpaid_capital'>
+            <PosSegmentedControl<'cash' | 'transfer' | 'unpaid_capital'>
               options={[
                 { value: 'cash', label: 'เงินสดในเก๊ะ' },
                 { value: 'transfer', label: 'บัญชีร้าน' },
@@ -910,7 +898,6 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               ]}
               value={stockPaymentSource}
               onChange={setStockPaymentSource}
-              variant="emerald"
               size="sm"
               fullWidth
             />

@@ -92,7 +92,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         <div className="p-3.5 border-b border-[#E5E8EE]">
           <Link
             to="/dashboard"
-            className="w-full h-11 px-4 rounded-2xl bg-[#F2F4F7] hover:bg-[#E4E7EC] border border-[#D5D9E0] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-11 px-4 rounded-xl bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <Home className="w-4 h-4 text-[#007AFF]" />
             <span>สลับไประบบบ้านพัก</span>
@@ -109,10 +109,10 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-[14px] font-semibold border transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-[14px] font-semibold transition-colors cursor-pointer ${
                   isActive
-                    ? `${theme.activeBg} ${theme.activeText} ${theme.activeBorder} shadow-[0_2px_8px_-4px_rgba(15,23,42,0.12)]`
-                    : 'bg-transparent border-transparent text-[#3A3A3C] hover:bg-[#F2F4F7]'
+                    ? `${theme.activeBg} ${theme.activeText}`
+                    : 'bg-transparent text-[#3A3A3C] hover:bg-[#F2F4F7]'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
@@ -205,10 +205,10 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`h-10 pl-2 pr-3.5 rounded-2xl text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-2 transition-all ${
+                  className={`h-10 pl-2 pr-3.5 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-2 transition-colors ${
                     isActive
-                      ? `${theme.activeBg} ${theme.activeText} ${theme.activeBorder} shadow-xs`
-                      : 'bg-white border-[#D5D9E0] text-[#3A3A3C]'
+                      ? `${theme.activeBg} ${theme.activeText}`
+                      : 'bg-[#F2F4F7] text-[#3A3A3C]'
                   }`}
                 >
                   <span

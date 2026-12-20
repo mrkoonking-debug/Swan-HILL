@@ -14,7 +14,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import { PosSegmentedControl } from '../components/PosSegmentedControl';
+import { PosSelect } from '../components/PosSelect';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
   createQuickPosDebtor,
@@ -450,27 +451,29 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
 
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
-      {/* KPI Row */}
+      {/* KPI Row — Clean White Borderless Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-        <div className="bg-white rounded-[24px] border border-[#D5D9E0] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
           <p className="text-xs font-medium text-[#667085]">ยอดลูกหนี้ค้างรับรวม</p>
-          <p className="text-2xl font-extrabold text-[#1d1d1f] mt-0.5">
+          <p className="text-2xl font-extrabold text-[#1d1d1f] mt-1">
             ฿{formatMoney(kpi.total)}
           </p>
         </div>
-        <div className="bg-white rounded-[24px] border border-[#FFD699] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#B86000]">
-            แขกบ้านพัก ({kpi.guestCount} คนมียอดค้าง)
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#D97706]" />
+            <span>แขกบ้านพัก ({kpi.guestCount} คนมียอดค้าง)</span>
           </p>
-          <p className="text-2xl font-extrabold text-[#B86000] mt-0.5">
+          <p className="text-2xl font-extrabold text-[#B45309] mt-1">
             ฿{formatMoney(kpi.guestTotal)}
           </p>
         </div>
-        <div className="bg-white rounded-[24px] border border-[#B3D7FF] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
-          <p className="text-xs font-medium text-[#0055B8]">
-            ลูกค้าทั่วไป/คนสนิท ({kpi.generalCount} คนมียอดค้าง)
+        <div className="bg-white rounded-2xl border border-black/[0.04] p-4 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#2563EB]" />
+            <span>ลูกค้าทั่วไป/คนสนิท ({kpi.generalCount} คนมียอดค้าง)</span>
           </p>
-          <p className="text-2xl font-extrabold text-[#0055B8] mt-0.5">
+          <p className="text-2xl font-extrabold text-[#1D4ED8] mt-1">
             ฿{formatMoney(kpi.generalTotal)}
           </p>
         </div>
@@ -478,7 +481,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
 
       {/* Filter & Add Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <LiquidSegmentedControl<'all' | 'resort_guest' | 'general'>
+        <PosSegmentedControl<'all' | 'resort_guest' | 'general'>
           options={[
             { value: 'all', label: 'ทั้งหมด' },
             { value: 'resort_guest', label: 'แขกบ้านพัก' },
@@ -486,14 +489,13 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
           ]}
           value={groupFilter}
           onChange={setGroupFilter}
-          variant="emerald"
           size="md"
         />
 
         <button
           type="button"
           onClick={openAddForm}
-          className="h-11 px-5 rounded-2xl bg-[#FF2D55] hover:bg-[#E02448] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-sm"
+          className="h-11 px-5 rounded-xl bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
         >
           <Plus className="w-4 h-4" />
           <span>เพิ่มลูกหนี้</span>
@@ -520,14 +522,13 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
             </button>
           </div>
 
-          <LiquidSegmentedControl<'resort_guest' | 'general'>
+          <PosSegmentedControl<'resort_guest' | 'general'>
             options={[
-              { value: 'resort_guest', label: 'แขกบ้านพัก', icon: <Home className="w-3.5 h-3.5" /> },
-              { value: 'general', label: 'ลูกค้าทั่วไป / คนสนิท', icon: <Users className="w-3.5 h-3.5" /> },
+              { value: 'resort_guest', label: 'แขกบ้านพัก', icon: <Home className="w-4 h-4" /> },
+              { value: 'general', label: 'ลูกค้าทั่วไป / คนสนิท', icon: <Users className="w-4 h-4" /> },
             ]}
             value={addGroup}
             onChange={setAddGroup}
-            variant="emerald"
             size="md"
             fullWidth
           />
@@ -548,21 +549,19 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                   <span>รีเฟรชรายการจอง</span>
                 </button>
               </div>
-              <select
+              <PosSelect
                 value={selectedBookingId}
-                onChange={(e) => handleSelectBooking(e.target.value)}
-                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs text-[#1d1d1f] outline-none"
-              >
-                <option value="">
-                  -- ไม่ผูก (กรอกชื่อเอง) หรือเลือกรายการจองที่เข้าพักอยู่ --
-                </option>
-                {bookingOptions.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    ห้อง {b.roomNumber} • {b.guestName} ({formatThaiDate(b.checkInDate)} -{' '}
-                    {formatThaiDate(b.checkOutDate)})
-                  </option>
-                ))}
-              </select>
+                onChange={handleSelectBooking}
+                placeholder="-- ไม่ผูก (กรอกชื่อเอง) หรือเลือกรายการจอง --"
+                options={[
+                  { value: '', label: 'ไม่ผูก (กรอกชื่อเอง)' },
+                  ...bookingOptions.map((b) => ({
+                    value: b.id,
+                    label: `ห้อง ${b.roomNumber} • ${b.guestName}`,
+                    sublabel: `${formatThaiDate(b.checkInDate)} - ${formatThaiDate(b.checkOutDate)}`,
+                  })),
+                ]}
+              />
             </div>
           )}
 
@@ -1035,7 +1034,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               </p>
             </div>
 
-            <LiquidSegmentedControl<'cash' | 'transfer' | 'wage_deduction'>
+            <PosSegmentedControl<'cash' | 'transfer' | 'wage_deduction'>
               options={[
                 { value: 'cash', label: 'เงินสด' },
                 { value: 'transfer', label: 'โอนเงิน' },
@@ -1043,7 +1042,6 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               ]}
               value={payMethod}
               onChange={setPayMethod}
-              variant="emerald"
               size="md"
               fullWidth
             />
@@ -1222,14 +1220,13 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               แก้ไขข้อมูล & วงเงินเครดิต
             </h3>
 
-            <LiquidSegmentedControl<'resort_guest' | 'general'>
+            <PosSegmentedControl<'resort_guest' | 'general'>
               options={[
                 { value: 'resort_guest', label: 'แขกบ้านพัก' },
                 { value: 'general', label: 'ลูกค้าทั่วไป' },
               ]}
               value={editGroup}
               onChange={setEditGroup}
-              variant="emerald"
               size="sm"
               fullWidth
             />
@@ -1332,14 +1329,13 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               </p>
             </div>
 
-            <LiquidSegmentedControl<'transfer' | 'cash'>
+            <PosSegmentedControl<'transfer' | 'cash'>
               options={[
                 { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
                 { value: 'cash', label: 'เงินสดในเก๊ะ' },
               ]}
               value={reimburseMethod}
               onChange={setReimburseMethod}
-              variant="emerald"
               size="md"
               fullWidth
             />

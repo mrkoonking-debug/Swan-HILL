@@ -7,7 +7,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import { PosSegmentedControl } from '../components/PosSegmentedControl';
+import { PosSelect } from '../components/PosSelect';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
   recordStockAdjustment,
@@ -194,22 +195,21 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <LiquidSegmentedControl<'writeoff' | 'history'>
+        <PosSegmentedControl<'writeoff' | 'history'>
           options={[
             {
               value: 'writeoff',
               label: 'ตัดสต็อก / ปรับยอด',
-              icon: <PackageMinus className="w-3.5 h-3.5" />,
+              icon: <PackageMinus className="w-4 h-4" />,
             },
             {
               value: 'history',
               label: `ประวัติเคลื่อนไหว (${movements.length})`,
-              icon: <History className="w-3.5 h-3.5" />,
+              icon: <History className="w-4 h-4" />,
             },
           ]}
           value={subTab}
           onChange={setSubTab}
-          variant="emerald"
           size="md"
         />
       </div>
@@ -248,20 +248,16 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                 เลือกสินค้า *
               </label>
-              <select
-                required
+              <PosSelect
                 value={selectedProductId}
-                onChange={(e) => setSelectedProductId(e.target.value)}
-                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-sm text-[#1d1d1f] outline-none"
-              >
-                <option value="">-- เลือกสินค้า --</option>
-                {activeProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (คงเหลือ {p.stockQty} {p.unit} • ทุน ฿
-                    {p.costAvg.toFixed(2)})
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedProductId}
+                placeholder="-- เลือกสินค้า --"
+                options={activeProducts.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  sublabel: `คงเหลือ ${p.stockQty} ${p.unit} • ทุน ฿${p.costAvg.toFixed(2)}`,
+                }))}
+              />
             </div>
           </div>
 
@@ -288,14 +284,13 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
           </div>
 
           {writeOffType === 'adjust' && (
-            <LiquidSegmentedControl<'sub' | 'add'>
+            <PosSegmentedControl<'sub' | 'add'>
               options={[
                 { value: 'sub', label: 'ลดสต็อก (-)' },
                 { value: 'add', label: 'เพิ่มสต็อก (+)' },
               ]}
               value={adjustDirection}
               onChange={setAdjustDirection}
-              variant="emerald"
               size="md"
               fullWidth
             />
@@ -372,7 +367,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
           <button
             type="submit"
             disabled={isSaving || !selectedProduct || qtyNum <= 0}
-            className="w-full h-13 rounded-2xl bg-[#AF52DE] hover:bg-[#9333EA] text-white text-base font-bold cursor-pointer disabled:opacity-45 shadow-sm transition-colors"
+            className="w-full h-13 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-base font-bold cursor-pointer disabled:opacity-45 shadow-xs transition-colors"
           >
             {isSaving ? 'กำลังบันทึก...' : 'ยืนยันบันทึกรายการ'}
           </button>

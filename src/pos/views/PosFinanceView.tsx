@@ -15,7 +15,8 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import { PosSegmentedControl } from '../components/PosSegmentedControl';
+import { PosSelect } from '../components/PosSelect';
 import {
   formatLocalDate,
   formatThaiDate,
@@ -475,27 +476,26 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Sub Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <LiquidSegmentedControl<'dashboard' | 'capital' | 'expenses'>
+        <PosSegmentedControl<'dashboard' | 'capital' | 'expenses'>
           options={[
             {
               value: 'dashboard',
               label: 'ภาพรวม & สุขภาพร้าน',
-              icon: <Activity className="w-3.5 h-3.5" />,
+              icon: <Activity className="w-4 h-4" />,
             },
             {
               value: 'capital',
               label: `เงินยืมลงทุน (${loans.length})`,
-              icon: <Users className="w-3.5 h-3.5" />,
+              icon: <Users className="w-4 h-4" />,
             },
             {
               value: 'expenses',
               label: 'ค่าใช้จ่ายร้าน',
-              icon: <Receipt className="w-3.5 h-3.5" />,
+              icon: <Receipt className="w-4 h-4" />,
             },
           ]}
           value={subTab}
           onChange={setSubTab}
-          variant="emerald"
           size="md"
         />
 
@@ -689,14 +689,13 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                   รับเงินเข้าช่องทาง
                 </label>
-                <LiquidSegmentedControl<'cash' | 'transfer'>
+                <PosSegmentedControl<'cash' | 'transfer'>
                   options={[
                     { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
                     { value: 'cash', label: 'เงินสดในเก๊ะ' },
                   ]}
                   value={borrowMethod}
                   onChange={setBorrowMethod}
-                  variant="emerald"
                   size="sm"
                   fullWidth
                 />
@@ -853,17 +852,11 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                   หมวดหมู่
                 </label>
-                <select
+                <PosSelect
                   value={expCategory}
-                  onChange={(e) => setExpCategory(e.target.value)}
-                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-sm outline-none"
-                >
-                  {POS_EXPENSE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setExpCategory}
+                  options={POS_EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }))}
+                />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-[#6e6e73] mb-1">
@@ -900,14 +893,13 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                   จ่ายจาก
                 </label>
-                <LiquidSegmentedControl<'cash' | 'transfer'>
+                <PosSegmentedControl<'cash' | 'transfer'>
                   options={[
                     { value: 'cash', label: 'เงินสด' },
                     { value: 'transfer', label: 'บัญชีร้าน' },
                   ]}
                   value={expMethod}
                   onChange={setExpMethod}
-                  variant="emerald"
                   size="sm"
                   fullWidth
                 />
@@ -1057,14 +1049,13 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               </p>
             </div>
 
-            <LiquidSegmentedControl<'transfer' | 'cash'>
+            <PosSegmentedControl<'transfer' | 'cash'>
               options={[
                 { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
                 { value: 'cash', label: 'เงินสดในเก๊ะ' },
               ]}
               value={repayMethod}
               onChange={setRepayMethod}
-              variant="emerald"
               size="md"
               fullWidth
             />
