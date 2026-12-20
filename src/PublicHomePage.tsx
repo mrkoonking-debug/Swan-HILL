@@ -7,6 +7,8 @@ import {
   Users,
   ArrowRight,
   MapPin,
+  Phone,
+  ExternalLink,
 } from 'lucide-react';
 import type { PublicAvailabilitySlot, PublicRoomInfo } from './types/pms';
 import { initialRooms } from './data/initialData';
@@ -208,7 +210,7 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
             </h1>
             <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#fbfbfd] border border-black/[0.06] text-xs font-medium text-[#515154] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
               <MapPin className="w-3.5 h-3.5 text-[#1d6f3a] shrink-0" />
-              <span>ต.ชะอม อ.แก่งคอย จ.สระบุรี • ใกล้น้ำตกโกรกอีดก</span>
+              <span>บ้านบึงไม้ ต.ชะอม สระบุรี • เดินไปจุดลงทะเบียนน้ำตกโกรกอีดกได้เลย</span>
             </div>
             <p className="text-[13px] sm:text-sm text-[#86868b]">
               เลือกวันที่หรือแตะที่บ้านบนภาพเพื่อเช็ควันว่างแบบเรียลไทม์
@@ -601,6 +603,74 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
                 </button>
               );
             })}
+          </div>
+        </section>
+
+        {/* Location USP, Contact & FAQ Section (Apple-minimal + SEO/GEO facts) */}
+        <section className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] shadow-[0_12px_40px_-16px_rgba(0,0,0,0.06)] p-5 sm:p-7 space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-[11px] font-medium border border-[#248a3d]/20">
+                <MapPin className="w-3 h-3" />
+                ทำเลดีที่สุดสำหรับสายเดินป่า
+              </span>
+              <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-[#1d1d1f]">
+                เดินจากบ้านพักถึงจุดลงทะเบียนน้ำตกโกรกอีดกได้เลย
+              </h2>
+              <p className="text-[13px] text-[#6e6e73] leading-relaxed">
+                ตั้งอยู่ในหมู่บ้านบึงไม้ ต.ชะอม อ.แก่งคอย จ.สระบุรี ใกล้จุดลงทะเบียนและจุดรถรับส่งขึ้นน้ำตกโกรกอีดกแบบเดินเท้าถึง
+                ตื่นเช้ามารอรถได้สบายไม่ต้องวนหาที่จอด ลงเขาเสร็จเดินกลับอาบน้ำพักผ่อนและสั่งหมูกระทะส่งถึงหน้าบ้านได้ทันที
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href="tel:0813330474"
+                className="h-10 px-5 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs font-medium inline-flex items-center gap-2 transition-all shadow-xs"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span className="tabular-nums">โทรสอบถาม 081-333-0474</span>
+              </a>
+              <a
+                href="https://www.google.com/maps/search/?api=1&query=%E0%B8%88%E0%B8%B8%E0%B8%94%E0%B8%A5%E0%B8%87%E0%B8%97%E0%B8%B0%E0%B9%80%E0%B8%9A%E0%B8%B5%E0%B8%A2%E0%B8%99%E0%B8%99%E0%B9%89%E0%B8%B3%E0%B8%95%E0%B8%81%E0%B9%82%E0%B8%81%E0%B8%A3%E0%B8%81%E0%B8%AD%E0%B8%B5%E0%B8%94%E0%B8%81+%E0%B8%9A%E0%B9%89%E0%B8%B2%E0%B8%99%E0%B8%9A%E0%B8%B6%E0%B8%87%E0%B9%84%E0%B8%A1%E0%B9%89+%E0%B8%8A%E0%B8%B0%E0%B8%AD%E0%B8%A1+%E0%B8%AA%E0%B8%A3%E0%B8%B0%E0%B8%9A%E0%B8%B8%E0%B8%A3%E0%B8%B5"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-[0.98] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 transition-all"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#6e6e73]" />
+                <span>เปิดแผนที่ Google Maps</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="pt-5 border-t border-black/[0.06] space-y-3">
+            <h3 className="text-sm font-semibold text-[#1d1d1f]">คำถามที่พบบ่อย</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="rounded-[20px] bg-[#f5f5f7] p-4 space-y-1">
+                <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                  อยู่ใกล้น้ำตกโกรกอีดกแค่ไหน?
+                </p>
+                <p className="text-xs text-[#6e6e73] leading-relaxed">
+                  อยู่ในบ้านบึงไม้ ต.ชะอม ใกล้จุดลงทะเบียนและจุดขึ้นรถไปน้ำตกโกรกอีดก สามารถเดินจากบ้านพักไปขึ้นรถได้เลย
+                </p>
+              </div>
+              <div className="rounded-[20px] bg-[#f5f5f7] p-4 space-y-1">
+                <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                  บ้านพักมีกี่แบบ ราคาเท่าไหร่?
+                </p>
+                <p className="text-xs text-[#6e6e73] leading-relaxed tabular-nums">
+                  มี 6 หลัง 3 แบบ: บ้านแฝด S5–S6 (1,000.-/2 ท่าน), หลังกลาง S1–S2 (1,200.-/2 ท่าน), หลังใหญ่ S3–S4 (1,500.-/4 ท่าน)
+                </p>
+              </div>
+              <div className="rounded-[20px] bg-[#f5f5f7] p-4 space-y-1">
+                <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                  มีบริการอาหารหรือหมูกระทะไหม?
+                </p>
+                <p className="text-xs text-[#6e6e73] leading-relaxed tabular-nums">
+                  มีบริการสั่งหมูกระทะส่งถึงหน้าบ้านพัก (ชุดเล็ก 350.- / ชุดใหญ่ 500.-) พร้อมเต็นท์และโต๊ะนั่งชิลทุกหลัง
+                </p>
+              </div>
+            </div>
           </div>
         </section>
       </main>

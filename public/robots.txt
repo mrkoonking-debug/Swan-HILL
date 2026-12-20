@@ -1,0 +1,47 @@
+User-agent: *
+Allow: /
+Allow: /llms.txt
+Allow: /sitemap.xml
+Disallow: /login
+Disallow: /dashboard
+Disallow: /timeline
+Disallow: /bookings
+Disallow: /finance
+Disallow: /logs
+Disallow: /settings
+
+User-agent: Googlebot
+Allow: /
+Disallow: /login
+Disallow: /dashboard
+Disallow: /timeline
+Disallow: /bookings
+Disallow: /finance
+Disallow: /logs
+Disallow: /settings
+
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /llms.txt
+
+User-agent: GPTBot
+Allow: /
+Allow: /llms.txt
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /llms.txt
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /llms.txt
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /llms.txt
+
+User-agent: Google-Extended
+Allow: /
+Allow: /llms.txt
+
+Sitemap: https://swanhill.web.app/sitemap.xml
