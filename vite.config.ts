@@ -52,6 +52,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,jpeg,woff2,ttf}'],
+        // Never intercept Firebase OAuth redirect/popup handlers with SPA fallback
+        navigateFallbackDenylist: [/^\/__\/auth/, /^\/__\/firebase/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

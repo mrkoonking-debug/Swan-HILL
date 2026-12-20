@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -15,21 +17,152 @@ import {
   normalizePhone,
   readCachedResortSettings,
 } from './utils/authUtils';
-import { Phone, Lock, Eye, EyeOff } from 'lucide-react';
+import { Phone, Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
 
 interface AuthPageProps {
   onLoginSuccess?: () => void;
 }
 
+const REDIRECT_PENDING_KEY = 'swanhill_google_redirect_pending';
+const POPUP_TIMEOUT_MS = 15000;
+
+const detectEnvironment = () => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return { isInAppWebView: false, isStandalonePwa: false, isMobileBrowser: false };
+  }
+  const ua = navigator.userAgent || '';
+  const isInAppWebView = /\b(Line|FBAN|FBAV|Instagram|MicroMessenger|KAKAOTALK)\b/i.test(ua);
+  const isStandalonePwa =
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  const isMobileBrowser = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  return { isInAppWebView, isStandalonePwa, isMobileBrowser };
+};
+
+const getAuthErrorCode = (err: unknown): string => {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as { code?: unknown }).code || '');
+  }
+  return '';
+};
+
+const formatGoogleError = (err: unknown): string => {
+  const code = getAuthErrorCode(err);
+  const codeSuffix = code ? ` (${code})` : '';
+  switch (code) {
+    case 'auth/popup-blocked':
+      return `เบราว์เซอร์บล็อกหน้าต่าง Google${codeSuffix} กรุณากดแบบเปลี่ยนหน้า (Redirect) หรือใช้อีเมล/เบอร์โทร + รหัสผ่าน`;
+    case 'auth/unauthorized-domain':
+      return `โดเมนนี้ยังไม่ได้เพิ่มใน Firebase Authorized domains${codeSuffix}`;
+    case 'auth/network-request-failed':
+      return `เชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ${codeSuffix} กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่`;
+    case 'auth/operation-not-supported-in-this-environment':
+      return `เบราว์เซอร์นี้ไม่รองรับป๊อปอัป Google${codeSuffix} กรุณาใช้แบบเปลี่ยนหน้าหรืออีเมล/เบอร์โทร + รหัสผ่าน`;
+    case 'auth/web-storage-unsupported':
+      return `เบราว์เซอร์ปิดการเก็บข้อมูลคุกกี้/Storage${codeSuffix} กรุณาเปิดใช้คุกกี้หรือใช้เบราว์เซอร์หลัก`;
+    default:
+      return `ไม่สามารถเข้าสู่ระบบด้วย Google ได้${codeSuffix} กรุณาลองใหม่หรือใช้อีเมล/เบอร์โทร + รหัสผ่าน`;
+  }
+};
+
 export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
+  const [loginMode, setLoginMode] = useState<'phone' | 'email'>('phone');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isFormLoading, setIsFormLoading] = useState(false);
+  const [showRedirectFallback, setShowRedirectFallback] = useState(false);
 
-  // Allow digits, hyphens, and spaces freely up to 10 digits (normalized on submit)
+  const popupTimeoutRef = useRef<number | null>(null);
+  const onLoginSuccessRef = useRef(onLoginSuccess);
+
+  useEffect(() => {
+    onLoginSuccessRef.current = onLoginSuccess;
+  }, [onLoginSuccess]);
+
+  const clearPopupTimeout = () => {
+    if (popupTimeoutRef.current !== null) {
+      window.clearTimeout(popupTimeoutRef.current);
+      popupTimeoutRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearPopupTimeout();
+  }, []);
+
+  // Keep Firebase persistence synced outside the click handler so mobile browsers preserve user gesture for signInWithPopup
+  useEffect(() => {
+    setPersistence(
+      auth,
+      rememberMe ? browserLocalPersistence : browserSessionPersistence
+    ).catch((err) => {
+      console.warn('[AuthPage] setPersistence warning:', err);
+    });
+  }, [rememberMe]);
+
+  const finishLogin = () => {
+    clearPopupTimeout();
+    localStorage.removeItem('swanhill_staff_session');
+    sessionStorage.removeItem('swanhill_staff_session');
+    sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    window.dispatchEvent(new Event('swanhill_auth_changed'));
+    if (onLoginSuccessRef.current) {
+      onLoginSuccessRef.current();
+    }
+  };
+
+  // Handle Google Redirect result when returning from signInWithRedirect (Standalone PWA / mobile fallback)
+  useEffect(() => {
+    let active = true;
+    const hadPendingRedirect =
+      sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+
+    getRedirectResult(auth)
+      .then(async (res) => {
+        if (!active) return;
+        if (res?.user) {
+          const userEmail = normalizeEmail(res.user.email);
+          if (!isEmailStrictlyAuthorized(userEmail)) {
+            await auth.signOut();
+            if (!active) return;
+            sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+            setIsGoogleLoading(false);
+            setError(
+              `บัญชี Google (${userEmail || 'ไม่ระบุอีเมล'}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ กรุณาใช้อีเมลที่ลงทะเบียนไว้เท่านั้น`
+            );
+            return;
+          }
+          finishLogin();
+          return;
+        }
+        if (hadPendingRedirect) {
+          sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+          setIsGoogleLoading(false);
+          setShowRedirectFallback(true);
+          setError(
+            'ไม่ได้รับผลลัพธ์จาก Google Redirect กรุณาลองใหม่ หรือใช้อีเมล/เบอร์โทร + รหัสผ่านด้านล่าง'
+          );
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('[AuthPage] Google redirect result error:', err);
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+        setIsGoogleLoading(false);
+        setShowRedirectFallback(true);
+        setError(formatGoogleError(err));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value.replace(/[^0-9-\s]/g, '');
     const digits = raw.replace(/[^0-9]/g, '');
@@ -39,108 +172,206 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   };
 
   const applyPersistence = async () => {
-    await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+    await setPersistence(
+      auth,
+      rememberMe ? browserLocalPersistence : browserSessionPersistence
+    );
   };
 
-  const finishLogin = () => {
-    localStorage.removeItem('swanhill_staff_session');
-    sessionStorage.removeItem('swanhill_staff_session');
-    window.dispatchEvent(new Event('swanhill_auth_changed'));
-    if (onLoginSuccess) {
-      onLoginSuccess();
-    }
-  };
-
-  // Phone + Password Login (verified strictly on Firebase Auth backend)
-  const handlePhonePinLogin = async (e: React.FormEvent) => {
+  // Phone + Password OR Email + Password Login (verified strictly on Firebase Auth backend)
+  const handleFormLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setIsLoading(true);
+    setIsFormLoading(true);
 
-    const cleanInputPhone = normalizePhone(phone);
     const cleanInputPassword = pin.trim();
-
-    if (!cleanInputPhone || cleanInputPhone.length < 9) {
-      setError('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (9-10 หลัก)');
-      setIsLoading(false);
-      return;
-    }
-
     if (!cleanInputPassword) {
       setError('กรุณากรอกรหัสผ่าน');
-      setIsLoading(false);
+      setIsFormLoading(false);
       return;
     }
 
-    const linkedAccount = findAccountPairByPhone(cleanInputPhone);
-    if (!linkedAccount) {
-      setError('เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบหรือติดต่อผู้ดูแลระบบ Swan HILL');
-      setIsLoading(false);
-      return;
+    let targetEmail = '';
+    if (loginMode === 'email') {
+      targetEmail = normalizeEmail(email);
+      if (!targetEmail || !targetEmail.includes('@')) {
+        setError('กรุณากรอกอีเมลให้ถูกต้อง');
+        setIsFormLoading(false);
+        return;
+      }
+      if (!isEmailStrictlyAuthorized(targetEmail)) {
+        setError('อีเมลนี้ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ Swan HILL');
+        setIsFormLoading(false);
+        return;
+      }
+    } else {
+      const cleanInputPhone = normalizePhone(phone);
+      if (!cleanInputPhone || cleanInputPhone.length < 9) {
+        setError('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (9-10 หลัก)');
+        setIsFormLoading(false);
+        return;
+      }
+      const linkedAccount = findAccountPairByPhone(cleanInputPhone);
+      if (!linkedAccount) {
+        setError(
+          'เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบหรือติดต่อผู้ดูแลระบบ Swan HILL'
+        );
+        setIsFormLoading(false);
+        return;
+      }
+      targetEmail = linkedAccount.email;
     }
 
     try {
       await applyPersistence();
-      const res = await signInWithEmailAndPassword(auth, linkedAccount.email, cleanInputPassword);
-      const signedEmail = normalizeEmail(res.user.email || linkedAccount.email);
+      const res = await signInWithEmailAndPassword(
+        auth,
+        targetEmail,
+        cleanInputPassword
+      );
+      const signedEmail = normalizeEmail(res.user.email || targetEmail);
 
       if (!isEmailStrictlyAuthorized(signedEmail)) {
         await auth.signOut();
         setError('บัญชีนี้ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ');
-        setIsLoading(false);
+        setIsFormLoading(false);
         return;
       }
 
       finishLogin();
-    } catch (err: any) {
-      console.error('[AuthPage] Phone auth error:', err?.code || err);
-      if (err?.code === 'auth/too-many-requests') {
-        setError('กรอกรหัสผ่านผิดหลายครั้ง ระบบระงับชั่วคราว กรุณารอสักครู่แล้วลองใหม่');
+    } catch (err: unknown) {
+      const code = getAuthErrorCode(err);
+      console.error('[AuthPage] Form auth error:', code || err);
+      if (code === 'auth/too-many-requests') {
+        setError(
+          'กรอกรหัสผ่านผิดหลายครั้ง ระบบระงับชั่วคราว กรุณารอสักครู่แล้วลองใหม่'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setError('เชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่');
+      } else if (loginMode === 'email') {
+        setError(
+          `อีเมลหรือรหัสผ่านไม่ถูกต้อง${code ? ` (${code})` : ''}`
+        );
       } else {
         setError('เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง');
       }
     } finally {
-      setIsLoading(false);
+      setIsFormLoading(false);
     }
   };
 
-  // Google Sign-In (strictly limited to whitelisted Firebase emails)
-  const handleGoogleLogin = async () => {
+  const startGoogleRedirect = async () => {
+    clearPopupTimeout();
     setError('');
-    setIsLoading(true);
+    setIsGoogleLoading(true);
+    try {
+      sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      console.error('[AuthPage] Google redirect error:', err);
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      setIsGoogleLoading(false);
+      setShowRedirectFallback(true);
+      setError(formatGoogleError(err));
+    }
+  };
+
+  // Google Sign-In: preserve synchronous user gesture (no await before signInWithPopup) + PWA redirect + hang timeout
+  const handleGoogleLogin = () => {
+    clearPopupTimeout();
+    setError('');
 
     const cached = readCachedResortSettings();
     if (cached?.allowGoogleLogin === false) {
-      setError('เจ้าของรีสอร์ทได้ปิดการเข้าสู่ระบบด้วย Google ชั่วคราว กรุณาใช้เบอร์โทร + รหัสผ่าน');
-      setIsLoading(false);
+      setError(
+        'เจ้าของรีสอร์ทได้ปิดการเข้าสู่ระบบด้วย Google ชั่วคราว กรุณาใช้อีเมลหรือเบอร์โทร + รหัสผ่าน'
+      );
       return;
     }
 
-    try {
-      await applyPersistence();
-      const res = await signInWithPopup(auth, googleProvider);
-      const userEmail = normalizeEmail(res.user.email);
+    const { isInAppWebView, isStandalonePwa, isMobileBrowser } =
+      detectEnvironment();
 
-      if (!isEmailStrictlyAuthorized(userEmail)) {
-        await auth.signOut();
-        setError(`บัญชี Google (${userEmail || 'ไม่ระบุอีเมล'}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ กรุณาใช้อีเมลที่ลงทะเบียนไว้เท่านั้น`);
-        setIsLoading(false);
-        return;
-      }
-
-      finishLogin();
-    } catch (err: any) {
-      console.error('[AuthPage] Google auth error:', err?.code || err);
-      if (!err?.message?.includes('popup-closed-by-user') && err?.code !== 'auth/popup-closed-by-user') {
-        setError('เกิดข้อผิดพลาดในการเข้าสู่ระบบด้วย Google');
-      }
-    } finally {
-      setIsLoading(false);
+    if (isInAppWebView) {
+      setShowRedirectFallback(true);
+      setError(
+        'ไม่สามารถล็อกอิน Google ผ่านเบราว์เซอร์ในแอป (LINE/Facebook/IG) ได้ กรุณาเปิดด้วย Safari/Chrome หรือใช้อีเมล/เบอร์โทร + รหัสผ่านด้านล่าง'
+      );
+      return;
     }
+
+    if (isStandalonePwa) {
+      void startGoogleRedirect();
+      return;
+    }
+
+    setIsGoogleLoading(true);
+    let settled = false;
+
+    popupTimeoutRef.current = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setIsGoogleLoading(false);
+      setShowRedirectFallback(true);
+      setError(
+        'หน้าต่าง Google ไม่เด้งขึ้นมาหรือถูกบล็อก (timeout) กรุณากด "เข้าสู่ระบบ Google แบบเปลี่ยนหน้า" หรือใช้อีเมล/เบอร์โทร + รหัสผ่านด้านล่าง'
+      );
+    }, POPUP_TIMEOUT_MS);
+
+    signInWithPopup(auth, googleProvider)
+      .then(async (res) => {
+        clearPopupTimeout();
+        settled = true;
+        const userEmail = normalizeEmail(res.user.email);
+
+        if (!isEmailStrictlyAuthorized(userEmail)) {
+          await auth.signOut();
+          setIsGoogleLoading(false);
+          setError(
+            `บัญชี Google (${userEmail || 'ไม่ระบุอีเมล'}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ กรุณาใช้อีเมลที่ลงทะเบียนไว้เท่านั้น`
+          );
+          return;
+        }
+
+        finishLogin();
+      })
+      .catch(async (err: unknown) => {
+        clearPopupTimeout();
+        if (settled) return;
+        settled = true;
+
+        const code = getAuthErrorCode(err);
+        console.error('[AuthPage] Google popup error:', code || err);
+
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          (isMobileBrowser && code === 'auth/internal-error')
+        ) {
+          await startGoogleRedirect();
+          return;
+        }
+
+        setIsGoogleLoading(false);
+        if (
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request'
+        ) {
+          if (isMobileBrowser) {
+            setShowRedirectFallback(true);
+          }
+          return;
+        }
+
+        setShowRedirectFallback(true);
+        setError(formatGoogleError(err));
+      });
   };
 
+  const anyLoading = isGoogleLoading || isFormLoading;
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7] text-[#1d1d1f] p-4 sm:p-6 font-['Prompt'] select-none">
+    <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7] text-[#1d1d1f] p-4 sm:p-6 font-['Prompt']">
       <div className="w-full max-w-[390px] bg-[#fbfbfd] rounded-[32px] border border-black/[0.06] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.08)] px-6 py-8 sm:px-8 sm:py-9 animate-view-transition">
         {/* Minimal Brand Header */}
         <div className="flex flex-col items-center text-center mb-7">
@@ -156,7 +387,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
 
         {/* Error Pill */}
         {error && (
-          <div className="rounded-2xl bg-[#fff2f2] border border-[#ff3b30]/20 text-[#d70015] px-4 py-2.5 text-xs mb-5 text-center leading-relaxed">
+          <div className="rounded-2xl bg-[#fff2f2] border border-[#ff3b30]/20 text-[#d70015] px-4 py-2.5 text-xs mb-5 text-center leading-relaxed break-words">
             {error}
           </div>
         )}
@@ -165,7 +396,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
         <button
           type="button"
           onClick={handleGoogleLogin}
-          disabled={isLoading}
+          disabled={anyLoading}
           className="w-full h-12 rounded-full bg-[#fbfbfd] hover:bg-[#f2f2f7] active:scale-[0.985] border border-black/[0.12] shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-[#1d1d1f] text-[14px] font-medium flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-50"
         >
           <svg className="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -174,31 +405,87 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
             <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05" />
             <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335" />
           </svg>
-          <span>ดำเนินการต่อด้วย Google</span>
+          <span>
+            {isGoogleLoading ? 'กำลังเชื่อมต่อ Google...' : 'ดำเนินการต่อด้วย Google'}
+          </span>
+        </button>
+
+        {/* Optional Redirect fallback when popup hangs/blocked */}
+        {showRedirectFallback && (
+          <button
+            type="button"
+            disabled={anyLoading}
+            onClick={() => void startGoogleRedirect()}
+            className="w-full h-10 mt-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <span>เข้าสู่ระบบ Google แบบเปลี่ยนหน้า (Redirect)</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Fallback toggle right under Google button for Standalone PWA / Mobile */}
+        <button
+          type="button"
+          disabled={anyLoading}
+          onClick={() => {
+            setError('');
+            setLoginMode((prev) => (prev === 'phone' ? 'email' : 'phone'));
+          }}
+          className="w-full h-10 mt-2.5 rounded-full bg-transparent hover:bg-[#f2f2f7] border border-black/[0.08] text-[#6e6e73] hover:text-[#1d1d1f] text-[12.5px] font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+        >
+          {loginMode === 'phone' ? (
+            <>
+              <Mail className="w-3.5 h-3.5" />
+              <span>เข้าสู่ระบบด้วยอีเมลและรหัสผ่าน</span>
+            </>
+          ) : (
+            <>
+              <Phone className="w-3.5 h-3.5" />
+              <span>สลับไปใช้เบอร์โทรศัพท์และรหัสผ่าน</span>
+            </>
+          )}
         </button>
 
         {/* Minimal Hairline Divider */}
         <div className="flex items-center my-5">
           <div className="h-px flex-1 bg-black/[0.08]" />
-          <span className="text-[12px] text-[#86868b] px-3">หรือใช้เบอร์โทร</span>
+          <span className="text-[12px] text-[#86868b] px-3">
+            {loginMode === 'email' ? 'หรือใช้อีเมลและรหัสผ่าน' : 'หรือใช้เบอร์โทร'}
+          </span>
           <div className="h-px flex-1 bg-black/[0.08]" />
         </div>
 
-        {/* 2. Phone + Password Capsule Form */}
-        <form onSubmit={handlePhonePinLogin} className="space-y-3">
-          <div className="relative">
-            <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b] pointer-events-none" />
-            <input
-              type="tel"
-              inputMode="tel"
-              value={phone}
-              onChange={handlePhoneChange}
-              placeholder="เบอร์โทรศัพท์"
-              autoComplete="tel"
-              required
-              className="w-full h-12 pl-11 pr-4 rounded-full bg-[#f5f5f7] focus:bg-white border border-transparent focus:border-black/20 focus:ring-4 focus:ring-black/[0.04] text-[15px] text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all tracking-wide"
-            />
-          </div>
+        {/* 2. Phone / Email + Password Capsule Form */}
+        <form onSubmit={handleFormLogin} className="space-y-3">
+          {loginMode === 'email' ? (
+            <div className="relative">
+              <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b] pointer-events-none" />
+              <input
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="อีเมลผู้ดูแล"
+                autoComplete="email"
+                required
+                className="w-full h-12 pl-11 pr-4 rounded-full bg-[#f5f5f7] focus:bg-white border border-transparent focus:border-black/20 focus:ring-4 focus:ring-black/[0.04] text-[15px] text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
+              />
+            </div>
+          ) : (
+            <div className="relative">
+              <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b] pointer-events-none" />
+              <input
+                type="tel"
+                inputMode="tel"
+                value={phone}
+                onChange={handlePhoneChange}
+                placeholder="เบอร์โทรศัพท์"
+                autoComplete="tel"
+                required
+                className="w-full h-12 pl-11 pr-4 rounded-full bg-[#f5f5f7] focus:bg-white border border-transparent focus:border-black/20 focus:ring-4 focus:ring-black/[0.04] text-[15px] text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all tracking-wide"
+              />
+            </div>
+          )}
 
           <div className="relative">
             <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868b] pointer-events-none" />
@@ -245,10 +532,10 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
 
           <button
             type="submit"
-            disabled={isLoading}
+            disabled={anyLoading}
             className="w-full h-12 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-white text-[14px] font-medium shadow-xs transition-all cursor-pointer disabled:opacity-50"
           >
-            {isLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'}
+            {isFormLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'}
           </button>
         </form>
 
