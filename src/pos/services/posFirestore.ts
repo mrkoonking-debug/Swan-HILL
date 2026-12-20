@@ -1,11 +1,17 @@
 import {
   collection,
+  deleteDoc,
   doc,
+  getDoc,
+  getDocs,
   increment,
+  limit,
   onSnapshot,
+  query,
   runTransaction,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { formatLocalDate } from '../../utils/dateUtils';
@@ -258,4 +264,56 @@ export const receiveStockIn = async (
   });
 
   return result;
+};
+
+export interface DeleteOrArchiveResult {
+  mode: 'deleted' | 'archived';
+  reason: string;
+}
+
+export const deleteOrArchivePosProduct = async (
+  productId: string
+): Promise<DeleteOrArchiveResult> => {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error(
+      'กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนลบสินค้า เพื่อตรวจสอบประวัติการขายให้ครบถ้วน'
+    );
+  }
+
+  const productRef = doc(db, POS_COL.products, productId);
+  const prodSnap = await getDoc(productRef);
+  if (!prodSnap.exists()) {
+    throw new Error('ไม่พบสินค้านี้ในระบบ');
+  }
+
+  const prod = prodSnap.data() as PosProduct;
+  const moveSnap = await getDocs(
+    query(
+      collection(db, POS_COL.stockMovements),
+      where('productId', '==', productId),
+      limit(1)
+    )
+  );
+
+  if (!prod.hasSold && (prod.stockQty || 0) === 0 && moveSnap.empty) {
+    await deleteDoc(productRef);
+    return {
+      mode: 'deleted',
+      reason: 'ยังไม่เคยมีการขายและสต็อกเป็น 0',
+    };
+  }
+
+  await updateDoc(productRef, {
+    isActive: false,
+    isQuickItem: false,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return {
+    mode: 'archived',
+    reason:
+      (prod.stockQty || 0) !== 0
+        ? 'ยังมีสต็อกคงเหลือ'
+        : 'มีประวัติการขาย/ความเคลื่อนไหวในระบบ',
+  };
 };

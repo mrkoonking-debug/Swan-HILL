@@ -22,6 +22,7 @@ export interface PosProduct {
   unit: string;
   isQuickItem: boolean;
   isActive: boolean;
+  hasSold?: boolean;
   createdAt: string;
   updatedAt: string;
 }

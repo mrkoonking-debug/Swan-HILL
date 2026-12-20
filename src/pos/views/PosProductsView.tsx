@@ -10,9 +10,13 @@ import {
   X,
   Star,
   Box,
+  Trash2,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
 import {
+  deleteOrArchivePosProduct,
   lookupOpenFoodFacts,
   receiveStockIn,
   round2,
@@ -52,6 +56,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isQuickItem, setIsQuickItem] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -81,16 +88,32 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }, 3200);
   };
 
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.isActive !== false),
+    [products]
+  );
+
+  const archivedProducts = useMemo(
+    () => products.filter((p) => p.isActive === false),
+    [products]
+  );
+
+  const editingProduct = useMemo(
+    () => (editingId ? products.find((p) => p.id === editingId) || null : null),
+    [editingId, products]
+  );
+
   const filteredProducts = useMemo(() => {
+    const source = showArchived ? products : activeProducts;
     const term = search.trim().toLowerCase();
-    if (!term) return products;
-    return products.filter(
+    if (!term) return source;
+    return source.filter(
       (p) =>
         p.name.toLowerCase().includes(term) ||
         (p.barcode || '').toLowerCase().includes(term) ||
         p.category.toLowerCase().includes(term)
     );
-  }, [products, search]);
+  }, [products, activeProducts, showArchived, search]);
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === selectedProductId) || null,
@@ -187,8 +210,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
     if (!editingId && rawBarcode) {
       const sanitized = sanitizeDocId(rawBarcode);
-      if (products.some((p) => p.barcode === rawBarcode || p.id === sanitized)) {
-        showToast('err', 'บาร์โค้ดนี้มีในระบบแล้ว กรุณาแก้ไขรายการเดิม');
+      const duplicate = products.find(
+        (p) => p.barcode === rawBarcode || p.id === sanitized
+      );
+      if (duplicate) {
+        showToast(
+          'err',
+          duplicate.isActive === false
+            ? 'บาร์โค้ดนี้ถูกปิดการขายอยู่ สามารถกด "แสดงสินค้าที่ปิดขาย" เพื่อเปิดขายอีกครั้ง'
+            : 'บาร์โค้ดนี้มีในระบบแล้ว กรุณาแก้ไขรายการเดิม'
+        );
         return;
       }
     }
@@ -210,6 +241,27 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       showToast('err', 'บันทึกสินค้าไม่สำเร็จ');
     } finally {
       setIsSavingProduct(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    try {
+      const res = await deleteOrArchivePosProduct(deleteTarget.id);
+      setDeleteTarget(null);
+      setIsFormOpen(false);
+      setEditingId(undefined);
+      if (res.mode === 'deleted') {
+        showToast('ok', 'ลบสินค้าออกจากฐานข้อมูลเรียบร้อย');
+      } else {
+        showToast('ok', 'ซ่อน/ปิดการขายสินค้าเรียบร้อย (เก็บประวัติเดิมไว้ครบ)');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ลบสินค้าไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -316,7 +368,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <LiquidSegmentedControl<'list' | 'stock_in'>
           options={[
-            { value: 'list', label: `รายการสินค้า (${products.length})`, icon: <Box className="w-3.5 h-3.5" /> },
+            { value: 'list', label: `รายการสินค้า (${activeProducts.length})`, icon: <Box className="w-3.5 h-3.5" /> },
             { value: 'stock_in', label: 'รับของเข้า / คำนวณทุนเฉลี่ย', icon: <PackagePlus className="w-3.5 h-3.5" /> },
           ]}
           value={subTab}
@@ -341,8 +393,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {subTab === 'list' && (
         <div className="space-y-4">
           {/* Search / Barcode Scan Bar */}
-          <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-            <div className="relative">
+          <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -353,6 +405,22 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 className="w-full h-11 pl-10 pr-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] text-sm text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
               />
             </div>
+
+            {archivedProducts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((prev) => !prev)}
+                className={`h-11 px-4 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                  showArchived
+                    ? 'bg-[#1d1d1f] text-[#fbfbfd]'
+                    : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                }`}
+              >
+                {showArchived
+                  ? `ซ่อนสินค้าที่ปิดขาย (${archivedProducts.length})`
+                  : `แสดงสินค้าที่ปิดขาย (${archivedProducts.length})`}
+              </button>
+            )}
           </div>
 
           {/* Add / Edit Product Card */}
@@ -471,7 +539,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <button
                   type="button"
                   role="switch"
@@ -489,7 +557,17 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   <span>แสดงเป็นปุ่มลัดหน้าขาย (ของไม่มีบาร์โค้ด)</span>
                 </button>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {editingId && editingProduct && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(editingProduct)}
+                      className="h-9 px-4 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] border border-[#d70015]/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>ลบสินค้า</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setIsFormOpen(false)}
@@ -523,20 +601,28 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <div className="divide-y divide-black/[0.05]">
                 {filteredProducts.map((p) => {
                   const profit = round2(p.price - p.costAvg);
+                  const isArchived = p.isActive === false;
                   return (
                     <div
                       key={p.id}
-                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f5f5f7]/60 transition-colors"
+                      className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                        isArchived ? 'bg-[#f5f5f7]/50 opacity-80' : 'hover:bg-[#f5f5f7]/60'
+                      }`}
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-semibold text-[#1d1d1f] truncate">
+                          <span className={`text-sm font-semibold truncate ${isArchived ? 'text-[#6e6e73]' : 'text-[#1d1d1f]'}`}>
                             {p.name}
                           </span>
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73]">
                             {p.category}
                           </span>
-                          {p.isQuickItem && (
+                          {isArchived && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-black/[0.08] text-[#6e6e73]">
+                              ปิดการขาย
+                            </span>
+                          )}
+                          {!isArchived && p.isQuickItem && (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
                               ปุ่มลัด
                             </span>
@@ -568,30 +654,50 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           ฿{p.price.toLocaleString()}
                         </span>
 
-                        <button
-                          type="button"
-                          onClick={() => void updatePosProductFlags(p.id, { isQuickItem: !p.isQuickItem })}
-                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                            p.isQuickItem
-                              ? 'bg-[#fff6e5] text-[#9a5b00]'
-                              : 'bg-[#f2f2f7] text-[#86868b] hover:text-[#1d1d1f]'
-                          }`}
-                          title="สลับปุ่มลัดหน้าขาย"
-                        >
-                          <Star className={`w-3.5 h-3.5 ${p.isQuickItem ? 'fill-current' : ''}`} />
-                        </button>
+                        {isArchived ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updatePosProductFlags(p.id, { isActive: true });
+                                showToast('ok', 'เปิดการขายสินค้าอีกครั้งแล้ว');
+                              } catch {
+                                showToast('err', 'เปิดการขายไม่สำเร็จ');
+                              }
+                            }}
+                            className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>เปิดขายอีกครั้ง</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void updatePosProductFlags(p.id, { isQuickItem: !p.isQuickItem })}
+                              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                                p.isQuickItem
+                                  ? 'bg-[#fff6e5] text-[#9a5b00]'
+                                  : 'bg-[#f2f2f7] text-[#86868b] hover:text-[#1d1d1f]'
+                              }`}
+                              title="สลับปุ่มลัดหน้าขาย"
+                            >
+                              <Star className={`w-3.5 h-3.5 ${p.isQuickItem ? 'fill-current' : ''}`} />
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedProductId(p.id);
-                            setSubTab('stock_in');
-                          }}
-                          className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <PackagePlus className="w-3.5 h-3.5" />
-                          <span>รับเข้า</span>
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedProductId(p.id);
+                                setSubTab('stock_in');
+                              }}
+                              className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <PackagePlus className="w-3.5 h-3.5" />
+                              <span>รับเข้า</span>
+                            </button>
+                          </>
+                        )}
 
                         <button
                           type="button"
@@ -653,7 +759,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
               >
                 <option value="">-- เลือกสินค้า --</option>
-                {products.map((p) => (
+                {activeProducts.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} (คงเหลือ {p.stockQty} {p.unit})
                   </option>
@@ -806,6 +912,78 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           </button>
         </form>
       )}
+
+      {/* Delete / Archive Confirmation Modal */}
+      {deleteTarget && (() => {
+        const willArchiveHint =
+          (deleteTarget.stockQty || 0) !== 0 || Boolean(deleteTarget.hasSold);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              if (!isDeleting) setDeleteTarget(null);
+            }}
+          >
+            <div
+              className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#fdeff0] text-[#b4232c] flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-base font-semibold text-[#1d1d1f]">
+                    {willArchiveHint ? 'ซ่อน / ปิดการขายสินค้า?' : 'ยืนยันการลบสินค้า?'}
+                  </h3>
+                  <p className="text-sm font-medium text-[#1d1d1f] break-words">
+                    {deleteTarget.name}
+                  </p>
+                  <p className="text-xs text-[#6e6e73] tabular-nums">
+                    {deleteTarget.barcode ? `บาร์โค้ด ${deleteTarget.barcode} • ` : ''}
+                    คงเหลือ {deleteTarget.stockQty} {deleteTarget.unit}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                  willArchiveHint
+                    ? 'bg-[#fff6e5] text-[#9a5b00]'
+                    : 'bg-[#f2f2f7] text-[#6e6e73]'
+                }`}
+              >
+                {willArchiveHint
+                  ? 'สินค้ารายการนี้ยังมีสต็อกคงเหลือหรือเคยมีการขายแล้ว ระบบจะซ่อน/ปิดการขายแทนการลบจริง เพื่อไม่ให้ประวัติบิลเก่าเสียหาย (สามารถกดเปิดขายอีกครั้งได้ภายหลัง)'
+                  : 'ถ้ายังไม่เคยมีการขาย/ความเคลื่อนไหวสต็อก ระบบจะลบออกจากฐานข้อมูลจริง (หากพบประวัติย้อนหลัง ระบบจะซ่อน/ปิดการขายให้อัตโนมัติ)'}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {isDeleting
+                    ? 'กำลังดำเนินการ...'
+                    : willArchiveHint
+                    ? 'ยืนยันปิดการขาย'
+                    : 'ยืนยันลบสินค้า'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Toast */}
       {toast && (
