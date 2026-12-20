@@ -1,0 +1,371 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Printer, Download, Copy, Check, X } from 'lucide-react';
+import { formatThaiDate } from '../../utils/dateUtils';
+import type { PosSale } from '../types';
+
+interface PosReceiptModalProps {
+  sale: PosSale | null;
+  onClose: () => void;
+  autoPrint?: boolean;
+}
+
+const formatThaiDateTime = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const datePart = formatThaiDate(d);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${datePart} ${hh}:${mm}`;
+};
+
+const formatMoney = (val: number): string =>
+  val.toLocaleString('th-TH', {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+const buildReceiptText = (sale: PosSale): string => {
+  const lines: string[] = [
+    'SWAN HILL MINIMART',
+    'บ้านพัก Swan HILL • สระบุรี',
+    '--------------------------------',
+    `เลขที่บิล: ${sale.receiptNo}`,
+    `วันที่: ${formatThaiDateTime(sale.createdAt)}`,
+    `พนักงาน: ${sale.cashierName}`,
+  ];
+
+  if (sale.status === 'voided') {
+    lines.push('*** ยกเลิกบิลแล้ว (VOIDED) ***');
+  }
+
+  lines.push('--------------------------------');
+  sale.items.forEach((item) => {
+    lines.push(`${item.name}`);
+    lines.push(
+      `  ${item.qty} x ฿${formatMoney(item.price)} = ฿${formatMoney(item.subtotal)}`
+    );
+  });
+  lines.push('--------------------------------');
+  lines.push(`จำนวนชิ้นรวม: ${sale.totalItems} ชิ้น`);
+  lines.push(`ยอดสุทธิ: ฿${formatMoney(sale.totalAmount)}`);
+
+  if (sale.paymentMethod === 'cash') {
+    lines.push('ชำระ: เงินสด');
+    lines.push(`รับเงิน: ฿${formatMoney(sale.cashReceived ?? sale.totalAmount)}`);
+    lines.push(`เงินทอน: ฿${formatMoney(sale.cashChange ?? 0)}`);
+  } else if (sale.paymentMethod === 'transfer') {
+    lines.push('ชำระ: โอนเงิน');
+  } else {
+    lines.push('ชำระ: ลงบิล / ค้างชำระ');
+    lines.push(`ลูกหนี้: ${sale.debtorName || '-'}`);
+    if (sale.debtorBalanceAfter !== undefined) {
+      lines.push(`ยอดค้างสะสม: ฿${formatMoney(sale.debtorBalanceAfter)}`);
+    }
+  }
+
+  lines.push('--------------------------------');
+  lines.push('ขอบคุณที่ใช้บริการครับ');
+  return lines.join('\n');
+};
+
+export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
+  sale,
+  onClose,
+  autoPrint = false,
+}) => {
+  const receiptRef = useRef<HTMLDivElement>(null);
+  const autoPrintedSaleIdRef = useRef<string | null>(null);
+  const [copiedSaleId, setCopiedSaleId] = useState<string | null>(null);
+  const [isSavingImg, setIsSavingImg] = useState(false);
+
+  const copied = sale ? copiedSaleId === sale.id : false;
+
+  const triggerThermalPrint = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    document.body.classList.add('pos-printing-receipt');
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.body.classList.remove('pos-printing-receipt');
+      window.removeEventListener('afterprint', cleanup);
+    };
+
+    window.addEventListener('afterprint', cleanup);
+    window.setTimeout(() => {
+      window.print();
+      window.setTimeout(cleanup, 1500);
+    }, 60);
+  }, []);
+
+  useEffect(() => {
+    if (!sale || !autoPrint) return;
+    if (autoPrintedSaleIdRef.current === sale.id) return;
+    autoPrintedSaleIdRef.current = sale.id;
+    const t = window.setTimeout(() => {
+      triggerThermalPrint();
+    }, 260);
+    return () => window.clearTimeout(t);
+  }, [sale, autoPrint, triggerThermalPrint]);
+
+  if (!sale) return null;
+
+  const handleSaveImage = async () => {
+    if (!receiptRef.current) return;
+    setIsSavingImg(true);
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      const canvas = await html2canvas(receiptRef.current, {
+        scale: 2.5,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+      });
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.download = `receipt-${sale.receiptNo}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err) {
+      console.error('[POS] save receipt image error:', err);
+    } finally {
+      setIsSavingImg(false);
+    }
+  };
+
+  const handleCopyText = async () => {
+    const text = buildReceiptText(sale);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedSaleId(sale.id);
+    window.setTimeout(() => {
+      setCopiedSaleId((prev) => (prev === sale.id ? null : prev));
+    }, 2000);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm bg-[#f5f5f7] rounded-[28px] border border-black/[0.08] p-4 shadow-2xl space-y-3 my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-1">
+          <span className="text-sm font-semibold text-[#1d1d1f]">
+            ใบเสร็จ {sale.receiptNo}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white hover:bg-black/[0.06] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+            aria-label="ปิด"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Printable 58mm Thermal Receipt Card */}
+        <div className="flex justify-center">
+          <div
+            id="pos-thermal-receipt"
+            ref={receiptRef}
+            className="w-full max-w-[280px] bg-white text-black px-4 py-5 rounded-xl border border-black/[0.08] shadow-xs text-[12px] leading-snug tabular-nums"
+          >
+            {/* Header */}
+            <div className="text-center space-y-0.5 pb-2.5">
+              <p className="text-[14px] font-bold tracking-wide">
+                SWAN HILL MINIMART
+              </p>
+              <p className="text-[10.5px] text-black/70">
+                บ้านพัก Swan HILL • สระบุรี
+              </p>
+              <p className="text-[10.5px] text-black/70 pt-1">
+                ใบเสร็จรับเงิน / อย่างย่อ
+              </p>
+            </div>
+
+            <div className="border-t border-dashed border-black/60 my-2" />
+
+            <div className="space-y-0.5 text-[10.5px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-black/70">เลขที่บิล</span>
+                <span className="font-mono font-medium">{sale.receiptNo}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-black/70">วัน/เวลา</span>
+                <span>{formatThaiDateTime(sale.createdAt)}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-black/70">พนักงาน</span>
+                <span className="truncate">{sale.cashierName}</span>
+              </div>
+            </div>
+
+            {sale.status === 'voided' && (
+              <div className="my-2 py-1 px-2 border border-black text-center font-bold text-[11px]">
+                *** ยกเลิกบิลแล้ว (VOIDED) ***
+                {sale.voidReason && (
+                  <p className="font-normal text-[10px] mt-0.5">
+                    เหตุผล: {sale.voidReason}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="border-t border-dashed border-black/60 my-2" />
+
+            {/* Items */}
+            <div className="space-y-1.5">
+              {sale.items.map((item, idx) => (
+                <div key={`${item.productId}-${idx}`} className="space-y-0.5">
+                  <div className="font-medium leading-tight break-words">
+                    {item.name}
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-black/75">
+                      {item.qty} x ฿{formatMoney(item.price)}
+                    </span>
+                    <span className="font-medium">
+                      ฿{formatMoney(item.subtotal)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-dashed border-black/60 my-2.5" />
+
+            {/* Totals */}
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span>จำนวนชิ้นรวม</span>
+                <span className="font-medium">{sale.totalItems} ชิ้น</span>
+              </div>
+              <div className="flex justify-between items-baseline pt-0.5">
+                <span className="text-[13px] font-bold">ยอดสุทธิ</span>
+                <span className="text-[18px] font-bold">
+                  ฿{formatMoney(sale.totalAmount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="border-t border-dashed border-black/60 my-2" />
+
+            {/* Payment details */}
+            <div className="space-y-0.5 text-[11px]">
+              {sale.paymentMethod === 'cash' && (
+                <>
+                  <div className="flex justify-between">
+                    <span>วิธีชำระเงิน</span>
+                    <span className="font-medium">เงินสด</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>รับเงิน</span>
+                    <span>฿{formatMoney(sale.cashReceived ?? sale.totalAmount)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[12px]">
+                    <span>เงินทอน</span>
+                    <span>฿{formatMoney(sale.cashChange ?? 0)}</span>
+                  </div>
+                </>
+              )}
+
+              {sale.paymentMethod === 'transfer' && (
+                <div className="flex justify-between">
+                  <span>วิธีชำระเงิน</span>
+                  <span className="font-medium">โอนเงิน</span>
+                </div>
+              )}
+
+              {sale.paymentMethod === 'credit' && (
+                <>
+                  <div className="flex justify-between">
+                    <span>วิธีชำระเงิน</span>
+                    <span className="font-bold">ลงบิล / ค้างชำระ</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>ลูกหนี้</span>
+                    <span className="font-medium text-right break-words">
+                      {sale.debtorName || '-'}
+                    </span>
+                  </div>
+                  {sale.debtorBalanceAfter !== undefined && (
+                    <div className="flex justify-between font-bold">
+                      <span>ยอดค้างสะสม</span>
+                      <span>฿{formatMoney(sale.debtorBalanceAfter)}</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="border-t border-dashed border-black/60 my-2.5" />
+
+            <div className="text-center text-[10.5px] space-y-0.5 text-black/80">
+              <p className="font-medium">ขอบคุณที่ใช้บริการครับ</p>
+              <p className="text-[10px] text-black/60">
+                โปรดเก็บใบเสร็จไว้เป็นหลักฐาน
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <button
+            type="button"
+            onClick={triggerThermalPrint}
+            className="h-10 px-3 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>พิมพ์ใบเสร็จ (58mm)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isSavingImg}
+            onClick={() => void handleSaveImage()}
+            className="h-10 px-3 rounded-full bg-white hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isSavingImg ? 'กำลังสร้าง...' : 'บันทึกรูปภาพ'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyText()}
+            className="h-10 px-3 rounded-full bg-white hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-[#1d6f3a]" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>{copied ? 'คัดลอกแล้ว' : 'คัดลอกข้อความ'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-3 rounded-full bg-[#e8e8ed] hover:bg-[#dcdce2] text-[#1d1d1f] text-xs font-medium cursor-pointer"
+          >
+            ปิดหน้าต่าง
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

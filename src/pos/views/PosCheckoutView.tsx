@@ -1,0 +1,1004 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Minus,
+  Plus,
+  Printer,
+  Receipt,
+  Search,
+  ShoppingCart,
+  Trash2,
+  UserPlus,
+  X,
+  Ban,
+  AlertTriangle,
+  Star,
+} from 'lucide-react';
+import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import {
+  completePosSale,
+  createQuickPosDebtor,
+  round2,
+  voidPosSale,
+} from '../services/posFirestore';
+import type {
+  PosDebtor,
+  PosPaymentMethod,
+  PosProduct,
+  PosSale,
+} from '../types';
+import { PosCameraScanner } from '../components/PosCameraScanner';
+import { PosReceiptModal } from '../components/PosReceiptModal';
+
+interface PosCheckoutViewProps {
+  products: PosProduct[];
+  debtors: PosDebtor[];
+  todaySales: PosSale[];
+  isOnline: boolean;
+  userName: string;
+}
+
+interface CartEntry {
+  product: PosProduct;
+  qty: number;
+}
+
+const AUTOPRINT_KEY = 'swanhill_pos_autoprint';
+
+const formatTimeShort = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+const formatMoney = (val: number): string =>
+  val.toLocaleString('th-TH', {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
+  products,
+  debtors,
+  todaySales,
+  isOnline,
+  userName,
+}) => {
+  const [subTab, setSubTab] = useState<'sell' | 'today'>('sell');
+  const [scanInput, setScanInput] = useState('');
+  const [cart, setCart] = useState<CartEntry[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('cash');
+  const [cashReceivedInput, setCashReceivedInput] = useState('');
+  const [selectedDebtorId, setSelectedDebtorId] = useState('');
+  const [isQuickDebtorOpen, setIsQuickDebtorOpen] = useState(false);
+  const [newDebtorGroup, setNewDebtorGroup] = useState<'resort_guest' | 'general'>('resort_guest');
+  const [isCreatingDebtor, setIsCreatingDebtor] = useState(false);
+  const newDebtorNameRef = useRef<HTMLInputElement>(null);
+  const newDebtorRoomRef = useRef<HTMLInputElement>(null);
+  const newDebtorPhoneRef = useRef<HTMLInputElement>(null);
+  const scanInputRef = useRef<HTMLInputElement>(null);
+
+  const [autoPrint, setAutoPrint] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(AUTOPRINT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+
+  // Receipt modal state
+  const [receiptSale, setReceiptSale] = useState<PosSale | null>(null);
+  const [receiptAutoPrint, setReceiptAutoPrint] = useState(false);
+
+  // Void modal state
+  const [voidTarget, setVoidTarget] = useState<PosSale | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [isVoiding, setIsVoiding] = useState(false);
+
+  // Toast
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, text });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  };
+
+  const toggleAutoPrint = () => {
+    setAutoPrint((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(AUTOPRINT_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.isActive !== false),
+    [products]
+  );
+
+  const quickProducts = useMemo(
+    () => activeProducts.filter((p) => p.isQuickItem),
+    [activeProducts]
+  );
+
+  const searchMatches = useMemo(() => {
+    const term = scanInput.trim().toLowerCase();
+    if (!term) return [];
+    return activeProducts
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(term) ||
+          (p.barcode || '').toLowerCase().includes(term)
+      )
+      .slice(0, 8);
+  }, [activeProducts, scanInput]);
+
+  // Keep cart product snapshots fresh with latest stock/price from Firestore listener
+  const liveCart = useMemo(() => {
+    const map = new Map(products.map((p) => [p.id, p]));
+    return cart.map((entry) => ({
+      product: map.get(entry.product.id) || entry.product,
+      qty: entry.qty,
+    }));
+  }, [cart, products]);
+
+  const totalItems = useMemo(
+    () => round2(liveCart.reduce((sum, e) => sum + e.qty, 0)),
+    [liveCart]
+  );
+  const totalAmount = useMemo(
+    () => round2(liveCart.reduce((sum, e) => sum + e.product.price * e.qty, 0)),
+    [liveCart]
+  );
+
+  const cashReceivedNum =
+    cashReceivedInput.trim() === '' ? totalAmount : Number(cashReceivedInput);
+  const cashChange =
+    paymentMethod === 'cash' && !Number.isNaN(cashReceivedNum)
+      ? round2(cashReceivedNum - totalAmount)
+      : 0;
+
+  const selectedDebtor = useMemo(
+    () => debtors.find((d) => d.id === selectedDebtorId) || null,
+    [debtors, selectedDebtorId]
+  );
+
+  const addProductToCart = (product: PosProduct, qtyToAdd = 1) => {
+    setCart((prev) => {
+      const idx = prev.findIndex((e) => e.product.id === product.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], product, qty: round2(next[idx].qty + qtyToAdd) };
+        return next;
+      }
+      return [...prev, { product, qty: round2(qtyToAdd) }];
+    });
+  };
+
+  const updateCartQty = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((e) =>
+          e.product.id === productId ? { ...e, qty: round2(e.qty + delta) } : e
+        )
+        .filter((e) => e.qty > 0)
+    );
+  };
+
+  const removeFromCart = (productId: string) => {
+    setCart((prev) => prev.filter((e) => e.product.id !== productId));
+  };
+
+  const handleBarcodeLookupAndAdd = (
+    rawCode: string
+  ): { found: boolean; label: string } => {
+    const code = rawCode.trim();
+    if (!code) return { found: false, label: '-' };
+    const matched = activeProducts.find(
+      (p) => p.barcode === code || p.id === code
+    );
+    if (!matched) {
+      return { found: false, label: code };
+    }
+    addProductToCart(matched, 1);
+    return { found: true, label: matched.name };
+  };
+
+  const handleScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const raw = scanInput.trim();
+    if (!raw) return;
+
+    const res = handleBarcodeLookupAndAdd(raw);
+    if (res.found) {
+      setScanInput('');
+      showToast('ok', `เพิ่มแล้ว: ${res.label}`);
+      return;
+    }
+
+    if (searchMatches.length === 1) {
+      addProductToCart(searchMatches[0], 1);
+      setScanInput('');
+      showToast('ok', `เพิ่มแล้ว: ${searchMatches[0].name}`);
+      return;
+    }
+
+    showToast('err', `ไม่พบสินค้า: ${raw}`);
+  };
+
+  const handleCreateQuickDebtor = async () => {
+    const rawName = newDebtorNameRef.current?.value.trim() || '';
+    const rawRoom = newDebtorRoomRef.current?.value.trim() || '';
+    const rawPhone = newDebtorPhoneRef.current?.value.trim() || '';
+
+    if (!rawName) {
+      showToast('err', 'กรุณากรอกชื่อลูกหนี้');
+      newDebtorNameRef.current?.focus();
+      return;
+    }
+    setIsCreatingDebtor(true);
+    try {
+      const created = await createQuickPosDebtor({
+        name: rawName,
+        group: newDebtorGroup,
+        linkedRoomNumber: rawRoom || undefined,
+        phone: rawPhone || undefined,
+      });
+      setSelectedDebtorId(created.id);
+      setIsQuickDebtorOpen(false);
+      if (newDebtorNameRef.current) newDebtorNameRef.current.value = '';
+      if (newDebtorRoomRef.current) newDebtorRoomRef.current.value = '';
+      if (newDebtorPhoneRef.current) newDebtorPhoneRef.current.value = '';
+      showToast('ok', `เพิ่มลูกหนี้ "${created.name}" แล้ว`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'เพิ่มลูกหนี้ไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsCreatingDebtor(false);
+    }
+  };
+
+  const handleCompleteSale = async () => {
+    if (liveCart.length === 0) {
+      showToast('err', 'ยังไม่มีสินค้าในตะกร้า');
+      return;
+    }
+    if (paymentMethod === 'cash') {
+      if (Number.isNaN(cashReceivedNum) || cashReceivedNum < totalAmount) {
+        showToast('err', 'ยอดรับเงินสดน้อยกว่ายอดสุทธิ');
+        return;
+      }
+    }
+    if (paymentMethod === 'credit' && !selectedDebtor) {
+      showToast('err', 'กรุณาเลือกลูกหนี้ก่อนลงบิล');
+      return;
+    }
+
+    setIsSubmittingSale(true);
+    try {
+      const sale = await completePosSale({
+        items: liveCart,
+        paymentMethod,
+        cashReceived: paymentMethod === 'cash' ? cashReceivedNum : undefined,
+        debtor: paymentMethod === 'credit' ? selectedDebtor || undefined : undefined,
+        cashierName: userName,
+      });
+
+      setCart([]);
+      setCashReceivedInput('');
+      setScanInput('');
+      setReceiptAutoPrint(autoPrint);
+      setReceiptSale(sale);
+      showToast(
+        'ok',
+        isOnline
+          ? `บันทึกบิล ${sale.receiptNo} เรียบร้อย`
+          : `บันทึกบิล ${sale.receiptNo} (Offline - รอซิงก์)`
+      );
+      window.setTimeout(() => scanInputRef.current?.focus(), 100);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'บันทึกการขายไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsSubmittingSale(false);
+    }
+  };
+
+  const handleConfirmVoid = async () => {
+    if (!voidTarget) return;
+    setIsVoiding(true);
+    try {
+      await voidPosSale(voidTarget, userName, voidReason);
+      setVoidTarget(null);
+      setVoidReason('');
+      showToast('ok', `ยกเลิกบิล ${voidTarget.receiptNo} และคืนสต็อกเรียบร้อย`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ยกเลิกบิลไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsVoiding(false);
+    }
+  };
+
+  // Today's summary (completed only)
+  const todaySummary = useMemo(() => {
+    let count = 0;
+    let total = 0;
+    let cash = 0;
+    let transfer = 0;
+    let credit = 0;
+    todaySales.forEach((s) => {
+      if (s.status !== 'completed') return;
+      count += 1;
+      total += s.totalAmount;
+      if (s.paymentMethod === 'cash') cash += s.totalAmount;
+      else if (s.paymentMethod === 'transfer') transfer += s.totalAmount;
+      else credit += s.totalAmount;
+    });
+    return {
+      count,
+      total: round2(total),
+      cash: round2(cash),
+      transfer: round2(transfer),
+      credit: round2(credit),
+    };
+  }, [todaySales]);
+
+  const paymentBadge = (method: PosPaymentMethod) => {
+    if (method === 'cash') {
+      return (
+        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+          เงินสด
+        </span>
+      );
+    }
+    if (method === 'transfer') {
+      return (
+        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#e8f2ff] text-[#0057b8]">
+          โอน
+        </span>
+      );
+    }
+    return (
+      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+        ลงบิล
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <LiquidSegmentedControl<'sell' | 'today'>
+          options={[
+            {
+              value: 'sell',
+              label: 'ขายหน้าร้าน',
+              icon: <ShoppingCart className="w-3.5 h-3.5" />,
+            },
+            {
+              value: 'today',
+              label: `บิลวันนี้ (${todaySales.length})`,
+              icon: <Receipt className="w-3.5 h-3.5" />,
+            },
+          ]}
+          value={subTab}
+          onChange={setSubTab}
+          variant="emerald"
+          size="md"
+        />
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleAutoPrint}
+            className={`h-9 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+              autoPrint
+                ? 'bg-[#1d1d1f] text-white border-[#1d1d1f]'
+                : 'bg-[#fbfbfd] text-[#6e6e73] border-black/[0.08] hover:text-[#1d1d1f]'
+            }`}
+            title="พิมพ์ใบเสร็จอัตโนมัติหลังขาย (สำหรับ PC)"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Auto-Print: {autoPrint ? 'เปิด' : 'ปิด'}</span>
+          </button>
+
+          {subTab === 'sell' && (
+            <button
+              type="button"
+              onClick={() => setIsScannerOpen(true)}
+              className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>สแกนกล้อง</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* SELL TAB */}
+      {subTab === 'sell' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left: Scanner + Quick Items */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* USB Barcode / Search Box */}
+            <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] relative">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={scanInputRef}
+                  type="text"
+                  value={scanInput}
+                  onChange={(e) => setScanInput(e.target.value)}
+                  onKeyDown={handleScanKeyDown}
+                  placeholder="ยิงบาร์โค้ด USB แล้วกด Enter หรือพิมพ์ชื่อสินค้า..."
+                  className="w-full h-11 pl-10 pr-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] text-sm text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
+                />
+              </div>
+
+              {searchMatches.length > 0 && (
+                <div className="mt-2 rounded-2xl bg-white border border-black/[0.08] divide-y divide-black/[0.05] overflow-hidden shadow-sm">
+                  {searchMatches.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        addProductToCart(p, 1);
+                        setScanInput('');
+                        showToast('ok', `เพิ่มแล้ว: ${p.name}`);
+                      }}
+                      className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#f5f5f7] cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#1d1d1f] truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-[#86868b] font-mono tabular-nums">
+                          {p.barcode || 'ไม่มีบาร์โค้ด'} • คงเหลือ {p.stockQty} {p.unit}
+                        </p>
+                      </div>
+                      <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums shrink-0">
+                        ฿{formatMoney(p.price)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Quick Items Grid */}
+            <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-4 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5 text-[#9a5b00] fill-[#9a5b00]" />
+                  <span>ปุ่มลัดสินค้าขายดี / ไม่มีบาร์โค้ด</span>
+                </span>
+                <span className="text-[11px] text-[#86868b] tabular-nums">
+                  {quickProducts.length} รายการ
+                </span>
+              </div>
+
+              {quickProducts.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#86868b]">
+                  ยังไม่มีปุ่มลัด • ไปที่เมนู "สินค้า & รับเข้า" แล้วกดรูปดาวเพื่อปักหมุด
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {quickProducts.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => addProductToCart(p, 1)}
+                      className="p-3 rounded-[20px] bg-[#f5f5f7] hover:bg-[#ebebf0] active:scale-[0.97] text-left transition-all cursor-pointer space-y-1 border border-black/[0.04]"
+                    >
+                      <p className="text-xs font-semibold text-[#1d1d1f] line-clamp-2 leading-snug min-h-[2rem]">
+                        {p.name}
+                      </p>
+                      <div className="flex items-center justify-between gap-1 tabular-nums">
+                        <span className="text-sm font-bold text-[#1d1d1f]">
+                          ฿{formatMoney(p.price)}
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                            p.stockQty <= 0
+                              ? 'bg-[#fdeff0] text-[#b4232c]'
+                              : 'bg-white text-[#6e6e73]'
+                          }`}
+                        >
+                          {p.stockQty}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Cart & Payment */}
+          <div className="lg:col-span-5 bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-4 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 lg:sticky lg:top-20">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums">
+                ตะกร้าสินค้า ({totalItems} ชิ้น)
+              </span>
+              {liveCart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCart([])}
+                  className="text-xs text-[#b4232c] hover:underline cursor-pointer"
+                >
+                  ล้างตะกร้า
+                </button>
+              )}
+            </div>
+
+            {liveCart.length === 0 ? (
+              <div className="py-10 text-center space-y-1.5">
+                <ShoppingCart className="w-8 h-8 text-[#86868b]/70 mx-auto" />
+                <p className="text-xs text-[#86868b]">
+                  ยิงบาร์โค้ด หรือแตะปุ่มลัดเพื่อเริ่มขาย
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                {liveCart.map(({ product, qty }) => (
+                  <div
+                    key={product.id}
+                    className="rounded-2xl bg-[#f5f5f7] px-3 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#1d1d1f] truncate">
+                        {product.name}
+                      </p>
+                      <p className="text-[11px] text-[#6e6e73] tabular-nums">
+                        ฿{formatMoney(product.price)} x {qty} ={' '}
+                        <strong className="text-[#1d1d1f]">
+                          ฿{formatMoney(product.price * qty)}
+                        </strong>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(product.id, -1)}
+                        className="w-7 h-7 rounded-full bg-white border border-black/[0.08] flex items-center justify-center cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="w-7 text-center text-xs font-semibold">
+                        {qty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(product.id, 1)}
+                        className="w-7 h-7 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(product.id)}
+                        className="w-7 h-7 rounded-full text-[#86868b] hover:text-[#b4232c] flex items-center justify-center cursor-pointer ml-0.5"
+                        aria-label="ลบรายการ"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Total */}
+            <div className="border-t border-black/[0.06] pt-3 flex items-baseline justify-between tabular-nums">
+              <span className="text-sm font-medium text-[#6e6e73]">ยอดสุทธิ</span>
+              <span className="text-2xl font-bold text-[#1d1d1f]">
+                ฿{formatMoney(totalAmount)}
+              </span>
+            </div>
+
+            {/* Payment Method */}
+            <LiquidSegmentedControl<PosPaymentMethod>
+              options={[
+                { value: 'cash', label: 'เงินสด' },
+                { value: 'transfer', label: 'โอน' },
+                { value: 'credit', label: 'ลงบิล' },
+              ]}
+              value={paymentMethod}
+              onChange={setPaymentMethod}
+              variant="emerald"
+              size="md"
+              fullWidth
+            />
+
+            {/* Cash Options */}
+            {paymentMethod === 'cash' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-[#6e6e73] shrink-0">รับเงิน</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={cashReceivedInput}
+                    onChange={(e) => setCashReceivedInput(e.target.value)}
+                    placeholder={String(totalAmount)}
+                    className="flex-1 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-semibold text-right tabular-nums outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCashReceivedInput(String(totalAmount))}
+                    className="h-7 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[11px] font-medium cursor-pointer"
+                  >
+                    พอดี
+                  </button>
+                  {[20, 50, 100, 500, 1000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setCashReceivedInput(String(amt))}
+                      className="h-7 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[11px] font-medium tabular-nums cursor-pointer"
+                    >
+                      ฿{amt}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between rounded-2xl bg-[#f5f5f7] px-3.5 py-2.5 tabular-nums">
+                  <span className="text-xs text-[#6e6e73]">เงินทอน</span>
+                  <span
+                    className={`text-base font-bold ${
+                      cashChange < 0 ? 'text-[#b4232c]' : 'text-[#1d6f3a]'
+                    }`}
+                  >
+                    ฿{formatMoney(Math.max(0, cashChange))}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Transfer Info */}
+            {paymentMethod === 'transfer' && (
+              <div className="rounded-2xl bg-[#e8f2ff]/70 text-[#0057b8] px-3.5 py-2.5 text-xs">
+                ยอดโอนเข้าบัญชีร้าน <strong>฿{formatMoney(totalAmount)}</strong>{' '}
+                (ไม่บวกเงินสดในเก๊ะ)
+              </div>
+            )}
+
+            {/* Credit / Debtor Selector */}
+            {paymentMethod === 'credit' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedDebtorId}
+                    onChange={(e) => setSelectedDebtorId(e.target.value)}
+                    className="flex-1 h-10 px-3.5 rounded-full bg-[#f2f2f7] text-xs font-medium text-[#1d1d1f] outline-none"
+                  >
+                    <option value="">-- เลือกลูกหนี้ --</option>
+                    {debtors.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.group === 'resort_guest' ? 'แขกบ้านพัก' : 'ทั่วไป'})
+                        {d.balance > 0 ? ` • ค้าง ฿${formatMoney(d.balance)}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickDebtorOpen((v) => !v)}
+                    className="h-10 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>เพิ่มด่วน</span>
+                  </button>
+                </div>
+
+                {isQuickDebtorOpen && (
+                  <div className="rounded-2xl bg-[#f5f5f7] border border-black/[0.06] p-3 space-y-2">
+                    <input
+                      ref={newDebtorNameRef}
+                      type="text"
+                      placeholder="ชื่อลูกหนี้ / ชื่อแขก *"
+                      className="w-full h-9 px-3.5 rounded-full bg-white text-xs outline-none border border-black/[0.06]"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={newDebtorGroup}
+                        onChange={(e) =>
+                          setNewDebtorGroup(e.target.value as 'resort_guest' | 'general')
+                        }
+                        className="h-9 px-3 rounded-full bg-white text-xs outline-none border border-black/[0.06]"
+                      >
+                        <option value="resort_guest">แขกบ้านพัก</option>
+                        <option value="general">ลูกค้าทั่วไป</option>
+                      </select>
+                      <input
+                        ref={newDebtorRoomRef}
+                        type="text"
+                        placeholder="เลขห้อง (ถ้ามี)"
+                        className="h-9 px-3 rounded-full bg-white text-xs outline-none border border-black/[0.06]"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        ref={newDebtorPhoneRef}
+                        type="text"
+                        placeholder="เบอร์โทร (ถ้ามี)"
+                        className="flex-1 h-9 px-3 rounded-full bg-white text-xs outline-none border border-black/[0.06]"
+                      />
+                      <button
+                        type="button"
+                        disabled={isCreatingDebtor}
+                        onClick={() => void handleCreateQuickDebtor()}
+                        className="h-9 px-4 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {isCreatingDebtor ? '...' : 'บันทึก'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-2xl bg-[#fff6e5]/80 text-[#9a5b00] px-3.5 py-2 text-[11px]">
+                  ลงบิลจะตัดสต็อกและบวกยอดหนี้ <strong>เงินสดในลิ้นชัก = +0 บาท</strong>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isSubmittingSale || liveCart.length === 0}
+              onClick={() => void handleCompleteSale()}
+              className="w-full h-12 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-white text-sm font-semibold cursor-pointer disabled:opacity-40 transition-all tabular-nums"
+            >
+              {isSubmittingSale
+                ? 'กำลังบันทึกบิล...'
+                : `ยืนยันชำระเงิน • ฿${formatMoney(totalAmount)}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TODAY'S SALES & VOID TAB */}
+      {subTab === 'today' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 tabular-nums">
+            <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
+              <p className="text-[11px] text-[#86868b]">บิลสำเร็จวันนี้</p>
+              <p className="text-lg font-bold text-[#1d1d1f]">
+                {todaySummary.count}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
+              <p className="text-[11px] text-[#86868b]">ยอดขายรวม</p>
+              <p className="text-lg font-bold text-[#1d1d1f]">
+                ฿{formatMoney(todaySummary.total)}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
+              <p className="text-[11px] text-[#86868b]">เงินสด</p>
+              <p className="text-lg font-bold text-[#1d6f3a]">
+                ฿{formatMoney(todaySummary.cash)}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
+              <p className="text-[11px] text-[#86868b]">โอน</p>
+              <p className="text-lg font-bold text-[#0057b8]">
+                ฿{formatMoney(todaySummary.transfer)}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5 col-span-2 sm:col-span-1">
+              <p className="text-[11px] text-[#86868b]">ลงบิล</p>
+              <p className="text-lg font-bold text-[#9a5b00]">
+                ฿{formatMoney(todaySummary.credit)}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+            {todaySales.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Receipt className="w-8 h-8 text-[#86868b] mx-auto" />
+                <p className="text-sm font-medium text-[#1d1d1f]">
+                  ยังไม่มีรายการขายวันนี้
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-black/[0.05]">
+                {todaySales.map((s) => {
+                  const isVoided = s.status === 'voided';
+                  return (
+                    <div
+                      key={s.id}
+                      className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isVoided ? 'bg-[#f5f5f7]/60 opacity-75' : ''
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-xs font-mono font-semibold ${
+                              isVoided ? 'line-through text-[#86868b]' : 'text-[#1d1d1f]'
+                            }`}
+                          >
+                            {s.receiptNo}
+                          </span>
+                          <span className="text-[11px] text-[#86868b] tabular-nums">
+                            {formatTimeShort(s.createdAt)} น.
+                          </span>
+                          {paymentBadge(s.paymentMethod)}
+                          {isVoided && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
+                              ยกเลิกแล้ว
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#6e6e73] truncate">
+                          {s.totalItems} ชิ้น
+                          {s.debtorName ? ` • ลูกหนี้: ${s.debtorName}` : ''}
+                          {s.voidReason ? ` • เหตุผล: ${s.voidReason}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <span
+                          className={`text-sm font-bold mr-1 ${
+                            isVoided ? 'line-through text-[#86868b]' : 'text-[#1d1d1f]'
+                          }`}
+                        >
+                          ฿{formatMoney(s.totalAmount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptAutoPrint(false);
+                            setReceiptSale(s);
+                          }}
+                          className="h-8 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>ใบเสร็จ</span>
+                        </button>
+                        {!isVoided && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVoidTarget(s);
+                              setVoidReason('');
+                            }}
+                            className="h-8 px-3 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>ยกเลิกบิล</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Continuous Camera Scanner */}
+      <PosCameraScanner
+        isOpen={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onScanBarcode={handleBarcodeLookupAndAdd}
+        cart={liveCart}
+        onUpdateQty={updateCartQty}
+        onProceedToPay={() => {
+          setIsScannerOpen(false);
+          setSubTab('sell');
+        }}
+      />
+
+      {/* 7-Eleven Thermal + Digital Receipt Modal */}
+      <PosReceiptModal
+        sale={receiptSale}
+        autoPrint={receiptAutoPrint}
+        onClose={() => setReceiptSale(null)}
+      />
+
+      {/* Void Sale Confirmation Modal */}
+      {voidTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isVoiding) setVoidTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#fdeff0] text-[#b4232c] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-base font-semibold text-[#1d1d1f]">
+                  ยืนยันยกเลิกบิล?
+                </h3>
+                <p className="text-xs font-mono text-[#6e6e73]">
+                  {voidTarget.receiptNo} • ฿{formatMoney(voidTarget.totalAmount)}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#fff6e5] text-[#9a5b00] px-4 py-3 text-xs leading-relaxed">
+              ระบบจะเปลี่ยนสถานะบิลเป็น "ยกเลิก" (ไม่ลบข้อมูลทิ้ง) และคืนสต็อก + หักลบยอดขาย/เงินในเก๊ะ/หนี้/กระเป๋าเงินร้านกลับคืนให้อัตโนมัติ
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                เหตุผลที่ยกเลิก (ไม่บังคับ)
+              </label>
+              <input
+                type="text"
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder="เช่น กดผิด / ลูกค้าเปลี่ยนใจ"
+                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs text-[#1d1d1f] outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isVoiding}
+                onClick={() => setVoidTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                ปิด
+              </button>
+              <button
+                type="button"
+                disabled={isVoiding}
+                onClick={() => void handleConfirmVoid()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isVoiding ? 'กำลังยกเลิก...' : 'ยืนยันยกเลิกบิล'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
+            toast.type === 'ok'
+              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
+              : 'bg-[#b4232c] text-white'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
+          ) : (
+            <X className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+};

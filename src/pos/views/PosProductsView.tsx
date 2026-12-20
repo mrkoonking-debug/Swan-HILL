@@ -13,8 +13,10 @@ import {
   Trash2,
   RotateCcw,
   AlertTriangle,
+  Upload,
 } from 'lucide-react';
 import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import {
   deleteOrArchivePosProduct,
   lookupOpenFoodFacts,
@@ -59,6 +61,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCsvOpen, setIsCsvOpen] = useState(false);
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -378,14 +381,24 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         />
 
         {subTab === 'list' && (
-          <button
-            type="button"
-            onClick={() => openNewForm('')}
-            className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>เพิ่มสินค้าใหม่</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCsvOpen(true)}
+              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>นำเข้า CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openNewForm('')}
+              className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มสินค้าใหม่</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -984,6 +997,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           </div>
         );
       })()}
+
+      {/* CSV Import Modal */}
+      <PosCsvImportModal
+        isOpen={isCsvOpen}
+        onClose={() => setIsCsvOpen(false)}
+        existingProducts={products}
+        isOnline={isOnline}
+        userName={userName}
+        onImported={(summaryText) => showToast('ok', summaryText)}
+      />
 
       {/* Toast */}
       {toast && (

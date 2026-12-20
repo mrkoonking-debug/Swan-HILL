@@ -15,33 +15,48 @@ import {
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import type { AuthUser } from '../App';
+import { formatLocalDate } from '../utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { subscribeToPosProducts } from './services/posFirestore';
-import type { PosProduct, PosTab } from './types';
+import {
+  subscribeToPosDebtors,
+  subscribeToPosProducts,
+  subscribeToTodayPosSales,
+} from './services/posFirestore';
+import type { PosDebtor, PosProduct, PosSale, PosTab } from './types';
 import { PosProductsView } from './views/PosProductsView';
+import { PosCheckoutView } from './views/PosCheckoutView';
 
 interface PosAppProps {
   user: AuthUser;
 }
 
 const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: string }>; ready: boolean; phase?: string }[] = [
+  { id: 'checkout', label: 'ขายหน้าร้าน', icon: ShoppingCart, ready: true },
   { id: 'products', label: 'สินค้า & รับเข้า', icon: Package, ready: true },
-  { id: 'checkout', label: 'ขายหน้าร้าน', icon: ShoppingCart, ready: false, phase: 'Phase 2' },
   { id: 'stock', label: 'สต็อก & ตัดจ่าย', icon: ArrowLeftRight, ready: false, phase: 'Phase 3' },
   { id: 'debtors', label: 'ลงบิล / ลูกหนี้', icon: Users, ready: false, phase: 'Phase 3' },
   { id: 'shift', label: 'ปิดกะนับเงินสด', icon: Clock, ready: false, phase: 'Phase 3' },
-  { id: 'finance', label: 'เงินทุน & สุขภาพร้าน', icon: Wallet, ready: false, phase: 'Phase 4' },
+  { id: 'finance', label: 'เงินทุน & กำไร', icon: Wallet, ready: false, phase: 'Phase 4' },
 ];
 
 export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const isOnline = useOnlineStatus();
-  const [activeTab, setActiveTab] = useState<PosTab>('products');
+  const [activeTab, setActiveTab] = useState<PosTab>('checkout');
   const [products, setProducts] = useState<PosProduct[]>([]);
+  const [debtors, setDebtors] = useState<PosDebtor[]>([]);
+  const [todaySales, setTodaySales] = useState<PosSale[]>([]);
+  const todayKey = formatLocalDate(new Date());
 
   useEffect(() => {
-    const unsub = subscribeToPosProducts(setProducts);
-    return () => unsub();
-  }, []);
+    const unsubProducts = subscribeToPosProducts(setProducts);
+    const unsubDebtors = subscribeToPosDebtors(setDebtors);
+    const unsubSales = subscribeToTodayPosSales(todayKey, setTodaySales);
+    return () => {
+      unsubProducts();
+      unsubDebtors();
+      unsubSales();
+    };
+  }, [todayKey]);
 
   const currentNav = NAV_ITEMS.find((i) => i.id === activeTab) || NAV_ITEMS[0];
 
@@ -189,7 +204,15 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         </header>
 
         <main className="flex-1 p-3 sm:p-5 md:p-6 overflow-y-auto max-w-6xl w-full mx-auto">
-          {activeTab === 'products' ? (
+          {activeTab === 'checkout' ? (
+            <PosCheckoutView
+              products={products}
+              debtors={debtors}
+              todaySales={todaySales}
+              isOnline={isOnline}
+              userName={user.displayName || user.email || 'พนักงาน'}
+            />
+          ) : activeTab === 'products' ? (
             <PosProductsView
               products={products}
               isOnline={isOnline}

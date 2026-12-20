@@ -12,10 +12,19 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { formatLocalDate } from '../../utils/dateUtils';
-import type { PosProduct, PosStockMovement } from '../types';
+import type {
+  PosDebtor,
+  PosPaymentMethod,
+  PosProduct,
+  PosSale,
+  PosSaleItem,
+  PosStockMovement,
+} from '../types';
 
 export const POS_COL = {
   products: 'pos_products',
@@ -315,5 +324,545 @@ export const deleteOrArchivePosProduct = async (
       (prod.stockQty || 0) !== 0
         ? 'ยังมีสต็อกคงเหลือ'
         : 'มีประวัติการขาย/ความเคลื่อนไหวในระบบ',
+  };
+};
+
+// ===== Phase 2: Checkout, Receipts, Void Sale, Debtors & CSV Import =====
+
+const isOnlineNow = (): boolean =>
+  typeof navigator === 'undefined' ? true : navigator.onLine;
+
+const commitBatchOfflineSafe = async (batch: WriteBatch): Promise<void> => {
+  if (!isOnlineNow()) {
+    // Do not await server ACK when offline; Firestore local cache updates immediately
+    batch.commit().catch((err) => {
+      console.warn('[POS] deferred offline batch warning:', err);
+    });
+    return;
+  }
+  await batch.commit();
+};
+
+const generateReceiptNo = (nowDate: Date): string => {
+  const yy = String(nowDate.getFullYear()).slice(-2);
+  const mm = String(nowDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(nowDate.getDate()).padStart(2, '0');
+  const hh = String(nowDate.getHours()).padStart(2, '0');
+  const mi = String(nowDate.getMinutes()).padStart(2, '0');
+  const ss = String(nowDate.getSeconds()).padStart(2, '0');
+  const rnd = String(Math.floor(Math.random() * 90) + 10);
+  return `SH-${yy}${mm}${dd}-${hh}${mi}${ss}${rnd}`;
+};
+
+export const subscribeToTodayPosSales = (
+  dateKey: string,
+  onUpdate: (sales: PosSale[]) => void
+) => {
+  const q = query(
+    collection(db, POS_COL.sales),
+    where('dateKey', '==', dateKey)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosSale[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosSale);
+      });
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] today sales listener warning:', err);
+    }
+  );
+};
+
+export const subscribeToPosDebtors = (
+  onUpdate: (debtors: PosDebtor[]) => void
+) => {
+  return onSnapshot(
+    collection(db, POS_COL.debtors),
+    (snapshot) => {
+      const list: PosDebtor[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosDebtor);
+      });
+      list.sort((a, b) => {
+        const diff = (b.balance || 0) - (a.balance || 0);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name, 'th');
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] debtors listener warning:', err);
+    }
+  );
+};
+
+export interface CreateQuickDebtorInput {
+  name: string;
+  phone?: string;
+  group: 'resort_guest' | 'general';
+  linkedRoomNumber?: string;
+}
+
+export const createQuickPosDebtor = async (
+  input: CreateQuickDebtorInput
+): Promise<PosDebtor> => {
+  const cleanName = input.name.trim();
+  if (!cleanName) {
+    throw new Error('กรุณากรอกชื่อลูกหนี้');
+  }
+  const now = new Date().toISOString();
+  const id = `debt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanPhone = input.phone?.trim();
+  const cleanRoom = input.linkedRoomNumber?.trim();
+
+  const debtor: PosDebtor = {
+    id,
+    name: cleanName,
+    group: input.group,
+    balance: 0,
+    totalCharged: 0,
+    totalPaid: 0,
+    updatedAt: now,
+    ...(cleanPhone ? { phone: cleanPhone } : {}),
+    ...(cleanRoom ? { linkedRoomNumber: cleanRoom } : {}),
+  };
+
+  const ref = doc(db, POS_COL.debtors, id);
+  if (!isOnlineNow()) {
+    setDoc(ref, debtor).catch((err) => {
+      console.warn('[POS] deferred offline debtor warning:', err);
+    });
+    return debtor;
+  }
+  await setDoc(ref, debtor);
+  return debtor;
+};
+
+export interface CompletePosSaleInput {
+  items: { product: PosProduct; qty: number }[];
+  paymentMethod: PosPaymentMethod;
+  cashReceived?: number;
+  debtor?: PosDebtor;
+  cashierName: string;
+}
+
+export const completePosSale = async (
+  input: CompletePosSaleInput
+): Promise<PosSale> => {
+  if (!input.items.length) {
+    throw new Error('ยังไม่มีสินค้าในตะกร้า');
+  }
+  if (input.paymentMethod === 'credit' && !input.debtor) {
+    throw new Error('กรุณาเลือกลูกหนี้ก่อนกดลงบิล');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const saleId = `sale-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const receiptNo = generateReceiptNo(nowDate);
+
+  const saleItems: PosSaleItem[] = input.items.map(({ product, qty }) => {
+    const cleanQty = round2(Math.max(0, qty));
+    const unitPrice = round2(Math.max(0, product.price));
+    const costAvgAtSale = round2(Math.max(0, product.costAvg || 0));
+    return {
+      productId: product.id,
+      ...(product.barcode ? { barcode: product.barcode } : {}),
+      name: product.name,
+      qty: cleanQty,
+      price: unitPrice,
+      costAvgAtSale,
+      subtotal: round2(unitPrice * cleanQty),
+    };
+  });
+
+  const totalItems = round2(saleItems.reduce((sum, i) => sum + i.qty, 0));
+  const totalAmount = round2(saleItems.reduce((sum, i) => sum + i.subtotal, 0));
+  const totalCost = round2(
+    saleItems.reduce((sum, i) => sum + i.qty * i.costAvgAtSale, 0)
+  );
+
+  const isCash = input.paymentMethod === 'cash';
+  const isTransfer = input.paymentMethod === 'transfer';
+  const isCredit = input.paymentMethod === 'credit';
+
+  const cashReceived = isCash
+    ? round2(Math.max(0, input.cashReceived ?? totalAmount))
+    : undefined;
+  if (isCash && cashReceived! < totalAmount) {
+    throw new Error('ยอดรับเงินสดน้อยกว่ายอดสุทธิ');
+  }
+  const cashChange = isCash ? round2(cashReceived! - totalAmount) : undefined;
+  const debtorBalanceAfter =
+    isCredit && input.debtor
+      ? round2((input.debtor.balance || 0) + totalAmount)
+      : undefined;
+
+  const saleDoc: PosSale = {
+    id: saleId,
+    receiptNo,
+    dateKey,
+    createdAt: now,
+    cashierName: input.cashierName,
+    items: saleItems,
+    totalItems,
+    totalAmount,
+    totalCost,
+    paymentMethod: input.paymentMethod,
+    status: 'completed',
+    ...(isCash ? { cashReceived, cashChange } : {}),
+    ...(isCredit && input.debtor
+      ? {
+          debtorId: input.debtor.id,
+          debtorName: input.debtor.name,
+          debtorBalanceAfter,
+        }
+      : {}),
+  };
+
+  // Offline-first strictly uses writeBatch + increment() only (never runTransaction)
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.sales, saleId), saleDoc);
+
+  saleItems.forEach((item, idx) => {
+    batch.set(
+      doc(db, POS_COL.products, item.productId),
+      {
+        stockQty: increment(-item.qty),
+        hasSold: true,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    const moveId = `mv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+    const moveDoc: PosStockMovement = {
+      id: moveId,
+      dateKey,
+      productId: item.productId,
+      productName: item.name,
+      type: 'sale',
+      qtyDelta: -item.qty,
+      unitCost: item.costAvgAtSale,
+      note: `ขาย ${receiptNo}`,
+      createdBy: input.cashierName,
+      createdAt: now,
+    };
+    batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+  });
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, dateKey),
+    {
+      dateKey,
+      salesCount: increment(1),
+      totalSales: increment(totalAmount),
+      totalCogs: increment(totalCost),
+      cashSales: increment(isCash ? totalAmount : 0),
+      transferSales: increment(isTransfer ? totalAmount : 0),
+      creditSales: increment(isCredit ? totalAmount : 0),
+    },
+    { merge: true }
+  );
+
+  if (isCredit && input.debtor) {
+    batch.set(
+      doc(db, POS_COL.debtors, input.debtor.id),
+      {
+        balance: increment(totalAmount),
+        totalCharged: increment(totalAmount),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      totalInventoryCostValue: increment(-totalCost),
+      ...(isCash ? { cashBalance: increment(totalAmount) } : {}),
+      ...(isTransfer ? { bankBalance: increment(totalAmount) } : {}),
+      ...(isCredit ? { totalReceivables: increment(totalAmount) } : {}),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+  return saleDoc;
+};
+
+export const voidPosSale = async (
+  sale: PosSale,
+  voidedBy: string,
+  voidReason?: string
+): Promise<void> => {
+  if (sale.status === 'voided') {
+    throw new Error('บิลนี้ถูกยกเลิกไปแล้ว');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const todayKey = formatLocalDate(nowDate);
+  const cleanReason = voidReason?.trim();
+
+  const isCash = sale.paymentMethod === 'cash';
+  const isTransfer = sale.paymentMethod === 'transfer';
+  const isCredit = sale.paymentMethod === 'credit';
+
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, POS_COL.sales, sale.id), {
+    status: 'voided',
+    voidedAt: now,
+    voidedBy,
+    ...(cleanReason ? { voidReason: cleanReason } : {}),
+  });
+
+  sale.items.forEach((item, idx) => {
+    batch.set(
+      doc(db, POS_COL.products, item.productId),
+      {
+        stockQty: increment(item.qty),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    const moveId = `mv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+    const moveDoc: PosStockMovement = {
+      id: moveId,
+      dateKey: todayKey,
+      productId: item.productId,
+      productName: item.name,
+      type: 'void_return',
+      qtyDelta: item.qty,
+      unitCost: item.costAvgAtSale,
+      note: `ยกเลิกบิล ${sale.receiptNo}${cleanReason ? ` (${cleanReason})` : ''}`,
+      createdBy: voidedBy,
+      createdAt: now,
+    };
+    batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+  });
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, sale.dateKey),
+    {
+      dateKey: sale.dateKey,
+      salesCount: increment(-1),
+      totalSales: increment(-sale.totalAmount),
+      totalCogs: increment(-sale.totalCost),
+      cashSales: increment(isCash ? -sale.totalAmount : 0),
+      transferSales: increment(isTransfer ? -sale.totalAmount : 0),
+      creditSales: increment(isCredit ? -sale.totalAmount : 0),
+    },
+    { merge: true }
+  );
+
+  if (isCredit && sale.debtorId) {
+    batch.set(
+      doc(db, POS_COL.debtors, sale.debtorId),
+      {
+        balance: increment(-sale.totalAmount),
+        totalCharged: increment(-sale.totalAmount),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      totalInventoryCostValue: increment(sale.totalCost),
+      ...(isCash ? { cashBalance: increment(-sale.totalAmount) } : {}),
+      ...(isTransfer ? { bankBalance: increment(-sale.totalAmount) } : {}),
+      ...(isCredit ? { totalReceivables: increment(-sale.totalAmount) } : {}),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export interface CsvImportProductRow {
+  barcode?: string;
+  name: string;
+  category: string;
+  unit: string;
+  price: number;
+  costAvg: number;
+  stockQty: number;
+}
+
+export interface CsvImportResult {
+  importedCount: number;
+  overwrittenCount: number;
+  skippedCount: number;
+  inventoryValueDelta: number;
+}
+
+export const importPosProductsBatch = async (
+  rows: CsvImportProductRow[],
+  existingProducts: PosProduct[],
+  duplicateMode: 'skip' | 'overwrite',
+  userName: string
+): Promise<CsvImportResult> => {
+  if (!isOnlineNow()) {
+    throw new Error(
+      'ขณะนี้กำลัง Offline ไม่สามารถนำเข้าไฟล์ CSV ได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน'
+    );
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+
+  const byBarcode = new Map<string, PosProduct>();
+  const byId = new Map<string, PosProduct>();
+  existingProducts.forEach((p) => {
+    byId.set(p.id, p);
+    if (p.barcode) {
+      byBarcode.set(p.barcode.trim(), p);
+    }
+  });
+
+  let batch = writeBatch(db);
+  let opCount = 0;
+
+  const flushIfNeeded = async (force = false) => {
+    if (opCount === 0) return;
+    if (!force && opCount < 380) return;
+    await batch.commit();
+    batch = writeBatch(db);
+    opCount = 0;
+  };
+
+  let importedCount = 0;
+  let overwrittenCount = 0;
+  let skippedCount = 0;
+  let inventoryValueDelta = 0;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const cleanBarcode = row.barcode?.trim() || undefined;
+    const docId = cleanBarcode
+      ? sanitizeDocId(cleanBarcode)
+      : `prod-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const existing = cleanBarcode
+      ? byBarcode.get(cleanBarcode) || byId.get(docId)
+      : undefined;
+
+    if (existing) {
+      if (duplicateMode === 'skip') {
+        skippedCount += 1;
+        continue;
+      }
+
+      const oldVal = round2(
+        Math.max(0, existing.stockQty || 0) * Math.max(0, existing.costAvg || 0)
+      );
+      const newVal = round2(
+        Math.max(0, row.stockQty) * Math.max(0, row.costAvg)
+      );
+      inventoryValueDelta = round2(inventoryValueDelta + (newVal - oldVal));
+
+      batch.set(
+        doc(db, POS_COL.products, existing.id),
+        {
+          name: row.name.trim(),
+          category: row.category,
+          unit: row.unit,
+          price: round2(Math.max(0, row.price)),
+          costAvg: round2(Math.max(0, row.costAvg)),
+          stockQty: round2(Math.max(0, row.stockQty)),
+          isActive: true,
+          updatedAt: now,
+          ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
+        },
+        { merge: true }
+      );
+      opCount += 1;
+      overwrittenCount += 1;
+      await flushIfNeeded(false);
+      continue;
+    }
+
+    const cleanStock = round2(Math.max(0, row.stockQty));
+    const cleanCost = round2(Math.max(0, row.costAvg));
+    const newProduct: PosProduct = {
+      id: docId,
+      ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
+      name: row.name.trim(),
+      category: row.category,
+      price: round2(Math.max(0, row.price)),
+      costAvg: cleanCost,
+      stockQty: cleanStock,
+      unit: row.unit,
+      isQuickItem: !cleanBarcode,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    batch.set(doc(db, POS_COL.products, docId), newProduct);
+    opCount += 1;
+    importedCount += 1;
+
+    byId.set(docId, newProduct);
+    if (cleanBarcode) byBarcode.set(cleanBarcode, newProduct);
+
+    if (cleanStock > 0) {
+      inventoryValueDelta = round2(
+        inventoryValueDelta + cleanStock * cleanCost
+      );
+      const moveId = `mv-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+      const moveDoc: PosStockMovement = {
+        id: moveId,
+        dateKey,
+        productId: docId,
+        productName: newProduct.name,
+        type: 'stock_in',
+        qtyDelta: cleanStock,
+        unitCost: cleanCost,
+        note: 'นำเข้า CSV ตั้งต้น',
+        createdBy: userName,
+        createdAt: now,
+      };
+      batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+      opCount += 1;
+    }
+
+    await flushIfNeeded(false);
+  }
+
+  if (inventoryValueDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        totalInventoryCostValue: increment(inventoryValueDelta),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    opCount += 1;
+  }
+
+  await flushIfNeeded(true);
+
+  return {
+    importedCount,
+    overwrittenCount,
+    skippedCount,
+    inventoryValueDelta,
   };
 };
