@@ -417,7 +417,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     subtitle: string,
     data: typeof todayPnl
   ) => (
-    <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3 tabular-nums">
+    <div className="bg-white rounded-[26px] border border-[#D5D9E0] p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-3 tabular-nums">
       <div>
         <h3 className="text-sm font-semibold text-[#1d1d1f]">{title}</h3>
         <p className="text-[11px] text-[#86868b]">
@@ -530,7 +530,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
           )}
 
           {/* Store Health (Net Worth Check) */}
-          <div className="bg-[#1d1d1f] text-[#fbfbfd] rounded-[30px] p-5 sm:p-6 shadow-xl space-y-5 tabular-nums">
+          <div className="bg-gradient-to-br from-[#0E2235] via-[#122D46] to-[#0E3333] text-[#fbfbfd] rounded-[28px] p-5 sm:p-6 shadow-xl border border-white/10 space-y-5 tabular-nums">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <span className="inline-flex items-center gap-1.5 text-xs text-white/70">
@@ -718,7 +718,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             <button
               type="submit"
               disabled={isSavingBorrow}
-              className="w-full sm:w-auto h-10 px-6 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto h-11 px-6 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {isSavingBorrow ? 'กำลังบันทึก...' : 'บันทึกเงินยืมลงทุน'}
             </button>
@@ -929,7 +929,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             <button
               type="submit"
               disabled={isSavingExpense}
-              className="w-full sm:w-auto h-10 px-6 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto h-11 px-6 rounded-2xl bg-[#007AFF] hover:bg-[#0066D6] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {isSavingExpense
                 ? 'กำลังบันทึก...'

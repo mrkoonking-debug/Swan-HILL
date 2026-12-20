@@ -30,6 +30,35 @@ import type {
 } from '../types';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import { PosReceiptModal } from '../components/PosReceiptModal';
+import { getCategoryStyle } from '../utils/posTheme';
+
+const THAI_BANKNOTES: { amount: number; className: string }[] = [
+  {
+    amount: 20,
+    className:
+      'bg-[#E3F5E8] hover:bg-[#CDEFD7] text-[#17692C] border-[#7FD197]',
+  },
+  {
+    amount: 50,
+    className:
+      'bg-[#E0F2FE] hover:bg-[#CBE8FD] text-[#035388] border-[#7CC4FA]',
+  },
+  {
+    amount: 100,
+    className:
+      'bg-[#FDE8E8] hover:bg-[#FBD1D1] text-[#A81C1C] border-[#F59E9E]',
+  },
+  {
+    amount: 500,
+    className:
+      'bg-[#F3E8FF] hover:bg-[#E7D4FF] text-[#6B21A8] border-[#C9A0F5]',
+  },
+  {
+    amount: 1000,
+    className:
+      'bg-[#F7EFE1] hover:bg-[#EFE0C6] text-[#6E4914] border-[#D8B87E]',
+  },
+];
 
 interface PosCheckoutViewProps {
   products: PosProduct[];
@@ -446,14 +475,14 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           <button
             type="button"
             onClick={toggleAutoPrint}
-            className={`h-9 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+            className={`h-11 px-4 rounded-2xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
               autoPrint
-                ? 'bg-[#1d1d1f] text-white border-[#1d1d1f]'
-                : 'bg-[#fbfbfd] text-[#6e6e73] border-black/[0.08] hover:text-[#1d1d1f]'
+                ? 'bg-[#007AFF]/10 text-[#0055B8] border-[#80BCFF]'
+                : 'bg-white text-[#475467] border-[#D5D9E0] hover:text-[#1d1d1f]'
             }`}
             title="พิมพ์ใบเสร็จอัตโนมัติหลังขาย (สำหรับ PC)"
           >
-            <Printer className="w-3.5 h-3.5" />
+            <Printer className="w-4 h-4" />
             <span>Auto-Print: {autoPrint ? 'เปิด' : 'ปิด'}</span>
           </button>
 
@@ -461,9 +490,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             <button
               type="button"
               onClick={() => setIsScannerOpen(true)}
-              className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="h-11 px-5 rounded-2xl bg-[#007AFF] hover:bg-[#0066D6] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-sm transition-all"
             >
-              <Camera className="w-3.5 h-3.5" />
+              <Camera className="w-4.5 h-4.5" />
               <span>สแกนกล้อง</span>
             </button>
           )}
@@ -476,9 +505,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           {/* Left: Scanner + Quick Items */}
           <div className="lg:col-span-7 space-y-4">
             {/* USB Barcode / Search Box */}
-            <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] relative">
+            <div className="bg-white rounded-[24px] border border-[#D5D9E0] p-3.5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] relative">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
+                <Search className="w-5 h-5 text-[#007AFF] absolute left-4 top-1/2 -translate-y-1/2" />
                 <input
                   ref={scanInputRef}
                   type="text"
@@ -486,7 +515,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   onChange={(e) => setScanInput(e.target.value)}
                   onKeyDown={handleScanKeyDown}
                   placeholder="ยิงบาร์โค้ด USB แล้วกด Enter หรือพิมพ์ชื่อสินค้า..."
-                  className="w-full h-11 pl-10 pr-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] text-sm text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
+                  className="w-full h-12 pl-12 pr-4 rounded-2xl bg-[#F2F4F7] focus:bg-white border border-[#D5D9E0] focus:border-[#007AFF] focus:ring-4 focus:ring-[#007AFF]/15 text-base text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
                 />
               </div>
 
@@ -521,56 +550,67 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             </div>
 
             {/* Quick Items Grid */}
-            <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-4 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-xs font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
-                  <Star className="w-3.5 h-3.5 text-[#9a5b00] fill-[#9a5b00]" />
+            <div className="bg-white rounded-[26px] border border-[#D5D9E0] p-4 sm:p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-3.5">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-[15px] font-bold text-[#1d1d1f] inline-flex items-center gap-2">
+                  <Star className="w-4 h-4 text-[#FF9500] fill-[#FF9500]" />
                   <span>ปุ่มลัดสินค้าขายดี / ไม่มีบาร์โค้ด</span>
                 </span>
-                <span className="text-[11px] text-[#86868b] tabular-nums">
+                <span className="text-xs font-semibold text-[#667085] tabular-nums">
                   {quickProducts.length} รายการ
                 </span>
               </div>
 
               {quickProducts.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#86868b]">
+                <div className="py-8 text-center text-sm text-[#667085]">
                   ยังไม่มีปุ่มลัด • ไปที่เมนู "สินค้า & รับเข้า" แล้วกดรูปดาวเพื่อปักหมุด
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {quickProducts.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => addProductToCart(p, 1)}
-                      className="p-3 rounded-[20px] bg-[#f5f5f7] hover:bg-[#ebebf0] active:scale-[0.97] text-left transition-all cursor-pointer space-y-1 border border-black/[0.04]"
-                    >
-                      <p className="text-xs font-semibold text-[#1d1d1f] line-clamp-2 leading-snug min-h-[2rem]">
-                        {p.name}
-                      </p>
-                      <div className="flex items-center justify-between gap-1 tabular-nums">
-                        <span className="text-sm font-bold text-[#1d1d1f]">
-                          ฿{formatMoney(p.price)}
-                        </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {quickProducts.map((p) => {
+                    const cat = getCategoryStyle(p.category);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => addProductToCart(p, 1)}
+                        className={`relative overflow-hidden p-3.5 rounded-[20px] active:scale-[0.97] text-left transition-all cursor-pointer space-y-2 border-2 shadow-[0_2px_8px_-4px_rgba(15,23,42,0.08)] ${cat.cardBg} ${cat.cardBorder}`}
+                      >
+                        <span className={`absolute top-0 left-0 right-0 h-1.5 ${cat.bar}`} />
                         <span
-                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                            p.stockQty <= 0
-                              ? 'bg-[#fdeff0] text-[#b4232c]'
-                              : 'bg-white text-[#6e6e73]'
-                          }`}
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-0.5 ${cat.badgeBg} ${cat.badgeText}`}
                         >
-                          {p.stockQty}
+                          {p.category}
                         </span>
-                      </div>
-                    </button>
-                  ))}
+                        <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug min-h-[2.4rem]">
+                          {p.name}
+                        </p>
+                        <div className="flex items-center justify-between gap-1 tabular-nums pt-0.5">
+                          <span className="text-lg font-extrabold text-[#1d1d1f]">
+                            ฿{formatMoney(p.price)}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                              p.stockQty <= 0
+                                ? 'bg-[#FFEBE9] text-[#C92A2A] border border-[#FFB8B2]'
+                                : p.stockQty <= 5
+                                ? 'bg-[#FFF3E0] text-[#B86000] border border-[#FFD699]'
+                                : 'bg-white text-[#475467] border border-[#D5D9E0]'
+                            }`}
+                          >
+                            {p.stockQty} {p.unit}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
 
           {/* Right: Cart & Payment */}
-          <div className="lg:col-span-5 bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-4 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 lg:sticky lg:top-20">
+          <div className="lg:col-span-5 bg-white rounded-[26px] border border-[#D5D9E0] p-4 sm:p-5 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.12)] space-y-4 lg:sticky lg:top-20">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums">
                 ตะกร้าสินค้า ({totalItems} ชิ้น)
@@ -644,32 +684,57 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             )}
 
             {/* Total */}
-            <div className="border-t border-black/[0.06] pt-3 flex items-baseline justify-between tabular-nums">
-              <span className="text-sm font-medium text-[#6e6e73]">ยอดสุทธิ</span>
-              <span className="text-2xl font-bold text-[#1d1d1f]">
+            <div className="border-t border-[#E5E8EE] pt-3.5 flex items-baseline justify-between tabular-nums">
+              <span className="text-base font-bold text-[#344054]">ยอดสุทธิ</span>
+              <span className="text-3xl font-extrabold text-[#1d1d1f]">
                 ฿{formatMoney(totalAmount)}
               </span>
             </div>
 
-            {/* Payment Method */}
-            <LiquidSegmentedControl<PosPaymentMethod>
-              options={[
-                { value: 'cash', label: 'เงินสด' },
-                { value: 'transfer', label: 'โอน' },
-                { value: 'credit', label: 'ลงบิล' },
-              ]}
-              value={paymentMethod}
-              onChange={setPaymentMethod}
-              variant="emerald"
-              size="md"
-              fullWidth
-            />
+            {/* Payment Method — Color-Coded to prevent mis-taps */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('cash')}
+                className={`h-12 rounded-2xl text-sm font-bold border-2 cursor-pointer transition-all ${
+                  paymentMethod === 'cash'
+                    ? 'bg-[#28A745] text-white border-[#218838] shadow-sm'
+                    : 'bg-[#F2F4F7] text-[#344054] border-[#D5D9E0] hover:bg-[#E6F6EA]'
+                }`}
+              >
+                เงินสด
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('transfer')}
+                className={`h-12 rounded-2xl text-sm font-bold border-2 cursor-pointer transition-all ${
+                  paymentMethod === 'transfer'
+                    ? 'bg-[#007AFF] text-white border-[#0066D6] shadow-sm'
+                    : 'bg-[#F2F4F7] text-[#344054] border-[#D5D9E0] hover:bg-[#E5F1FF]'
+                }`}
+              >
+                โอน
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('credit')}
+                className={`h-12 rounded-2xl text-sm font-bold border-2 cursor-pointer transition-all ${
+                  paymentMethod === 'credit'
+                    ? 'bg-[#E8590C] text-white border-[#C94A08] shadow-sm'
+                    : 'bg-[#F2F4F7] text-[#344054] border-[#D5D9E0] hover:bg-[#FFF3E0]'
+                }`}
+              >
+                ลงบิล
+              </button>
+            </div>
 
-            {/* Cash Options */}
+            {/* Cash Options — Thai Banknote Colors */}
             {paymentMethod === 'cash' && (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs text-[#6e6e73] shrink-0">รับเงิน</label>
+              <div className="space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <label className="text-sm font-bold text-[#344054] shrink-0">
+                    รับเงิน
+                  </label>
                   <input
                     type="number"
                     min="0"
@@ -677,33 +742,33 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                     value={cashReceivedInput}
                     onChange={(e) => setCashReceivedInput(e.target.value)}
                     placeholder={String(totalAmount)}
-                    className="flex-1 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-semibold text-right tabular-nums outline-none"
+                    className="flex-1 h-12 px-4 rounded-2xl bg-[#F2F4F7] focus:bg-white border-2 border-[#D5D9E0] focus:border-[#28A745] text-xl font-extrabold text-right tabular-nums outline-none"
                   />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setCashReceivedInput(String(totalAmount))}
-                    className="h-7 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[11px] font-medium cursor-pointer"
+                    className="h-11 rounded-2xl bg-[#0040A8] hover:bg-[#003185] text-white text-sm font-bold border-2 border-[#002D78] shadow-xs active:scale-[0.97] transition-all cursor-pointer"
                   >
                     พอดี
                   </button>
-                  {[20, 50, 100, 500, 1000].map((amt) => (
+                  {THAI_BANKNOTES.map((note) => (
                     <button
-                      key={amt}
+                      key={note.amount}
                       type="button"
-                      onClick={() => setCashReceivedInput(String(amt))}
-                      className="h-7 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[11px] font-medium tabular-nums cursor-pointer"
+                      onClick={() => setCashReceivedInput(String(note.amount))}
+                      className={`h-11 rounded-2xl text-sm font-extrabold border-2 tabular-nums shadow-xs active:scale-[0.97] transition-all cursor-pointer ${note.className}`}
                     >
-                      ฿{amt}
+                      ฿{note.amount}
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center justify-between rounded-2xl bg-[#f5f5f7] px-3.5 py-2.5 tabular-nums">
-                  <span className="text-xs text-[#6e6e73]">เงินทอน</span>
+                <div className="flex items-center justify-between rounded-2xl bg-[#E6F6EA] border-2 border-[#A5DFB3] px-4 py-3 tabular-nums">
+                  <span className="text-sm font-bold text-[#1A7331]">เงินทอน</span>
                   <span
-                    className={`text-base font-bold ${
-                      cashChange < 0 ? 'text-[#b4232c]' : 'text-[#1d6f3a]'
+                    className={`text-2xl font-extrabold ${
+                      cashChange < 0 ? 'text-[#C92A2A]' : 'text-[#1A7331]'
                     }`}
                   >
                     ฿{formatMoney(Math.max(0, cashChange))}
@@ -869,7 +934,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   !isOverLimitApproved)
               }
               onClick={() => void handleCompleteSale()}
-              className="w-full h-12 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-white text-sm font-semibold cursor-pointer disabled:opacity-40 transition-all tabular-nums"
+              className="w-full h-14 rounded-2xl bg-[#28A745] hover:bg-[#218838] active:scale-[0.985] text-white text-base font-extrabold cursor-pointer disabled:bg-[#98A2B3] disabled:opacity-70 disabled:cursor-not-allowed transition-all shadow-md tabular-nums"
             >
               {isSubmittingSale
                 ? 'กำลังบันทึกบิล...'

@@ -452,25 +452,25 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">ยอดลูกหนี้ค้างรับรวม</p>
-          <p className="text-2xl font-bold text-[#1d1d1f] mt-0.5">
+        <div className="bg-white rounded-[24px] border border-[#D5D9E0] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#667085]">ยอดลูกหนี้ค้างรับรวม</p>
+          <p className="text-2xl font-extrabold text-[#1d1d1f] mt-0.5">
             ฿{formatMoney(kpi.total)}
           </p>
         </div>
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">
+        <div className="bg-white rounded-[24px] border border-[#FFD699] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#B86000]">
             แขกบ้านพัก ({kpi.guestCount} คนมียอดค้าง)
           </p>
-          <p className="text-xl font-bold text-[#9a5b00] mt-0.5">
+          <p className="text-2xl font-extrabold text-[#B86000] mt-0.5">
             ฿{formatMoney(kpi.guestTotal)}
           </p>
         </div>
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">
+        <div className="bg-white rounded-[24px] border border-[#B3D7FF] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#0055B8]">
             ลูกค้าทั่วไป/คนสนิท ({kpi.generalCount} คนมียอดค้าง)
           </p>
-          <p className="text-xl font-bold text-[#0057b8] mt-0.5">
+          <p className="text-2xl font-extrabold text-[#0055B8] mt-0.5">
             ฿{formatMoney(kpi.generalTotal)}
           </p>
         </div>
@@ -493,7 +493,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
         <button
           type="button"
           onClick={openAddForm}
-          className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          className="h-11 px-5 rounded-2xl bg-[#FF2D55] hover:bg-[#E02448] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-sm"
         >
           <Plus className="w-4 h-4" />
           <span>เพิ่มลูกหนี้</span>
@@ -666,7 +666,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       </div>
 
       {/* Debtors List */}
-      <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+      <div className="bg-white rounded-[26px] border border-[#D5D9E0] overflow-hidden shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)]">
         {filteredDebtors.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Users className="w-8 h-8 text-[#86868b] mx-auto" />
@@ -797,7 +797,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                           setPayAmount(String(round2(d.balance)));
                           setPayNote('');
                         }}
-                        className="h-8 px-3 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="h-9 px-3.5 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
                       >
                         <Banknote className="w-3.5 h-3.5" />
                         <span>รับชำระหนี้</span>

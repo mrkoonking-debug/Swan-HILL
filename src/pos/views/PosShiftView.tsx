@@ -226,27 +226,27 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Top Day Summary KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">เงินสดที่ควรมีในลิ้นชัก</p>
-          <p className="text-xl font-bold text-[#1d1d1f] mt-0.5">
+        <div className="bg-white rounded-[24px] border border-[#9CE0E6] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#006F78]">เงินสดที่ควรมีในลิ้นชัก</p>
+          <p className="text-2xl font-extrabold text-[#006F78] mt-0.5">
             ฿{formatMoney(calc.expectedCash)}
           </p>
         </div>
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">ยอดโอนวันนี้ (ขาย + รับหนี้)</p>
-          <p className="text-xl font-bold text-[#0057b8] mt-0.5">
+        <div className="bg-white rounded-[24px] border border-[#B3D7FF] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#0055B8]">ยอดโอนวันนี้ (ขาย + รับหนี้)</p>
+          <p className="text-2xl font-extrabold text-[#0055B8] mt-0.5">
             ฿{formatMoney(calc.totalTransferToday)}
           </p>
         </div>
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">ยอดลงบิลใหม่วันนี้</p>
-          <p className="text-xl font-bold text-[#9a5b00] mt-0.5">
+        <div className="bg-white rounded-[24px] border border-[#FFD699] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#B86000]">ยอดลงบิลใหม่วันนี้</p>
+          <p className="text-2xl font-extrabold text-[#B86000] mt-0.5">
             ฿{formatMoney(calc.creditSales)}
           </p>
         </div>
-        <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
-          <p className="text-[11px] text-[#86868b]">รับชำระหนี้เก่าวันนี้</p>
-          <p className="text-xl font-bold text-[#1d6f3a] mt-0.5">
+        <div className="bg-white rounded-[24px] border border-[#A5DFB3] p-4 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.08)]">
+          <p className="text-xs font-medium text-[#1A7331]">รับชำระหนี้เก่าวันนี้</p>
+          <p className="text-2xl font-extrabold text-[#1A7331] mt-0.5">
             ฿{formatMoney(calc.debtRepaidCash + calc.debtRepaidTransfer)}
           </p>
           {calc.debtRepaidWage > 0 && (
@@ -307,7 +307,7 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           <button
             type="submit"
             disabled={isOpening}
-            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-sm font-medium cursor-pointer disabled:opacity-50"
+            className="w-full h-13 rounded-2xl bg-[#00A9B5] hover:bg-[#008E99] text-white text-base font-bold cursor-pointer disabled:opacity-50 shadow-sm"
           >
             {isOpening ? 'กำลังเปิดกะ...' : 'เปิดกะการทำงาน'}
           </button>
@@ -459,9 +459,9 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
             type="button"
             disabled={Number.isNaN(countedNum) || countedNum < 0}
             onClick={() => setConfirmCloseOpen(true)}
-            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+            className="w-full h-13 rounded-2xl bg-[#00A9B5] hover:bg-[#008E99] text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 shadow-sm"
           >
-            <Lock className="w-4 h-4" />
+            <Lock className="w-4.5 h-4.5" />
             <span>ปิดกะและบันทึกยอด</span>
           </button>
         </div>

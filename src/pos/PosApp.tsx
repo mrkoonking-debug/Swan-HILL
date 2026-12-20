@@ -11,7 +11,6 @@ import {
   LogOut,
   Wifi,
   WifiOff,
-  Store,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import type { AuthUser } from '../App';
@@ -29,6 +28,7 @@ import { PosStockView } from './views/PosStockView';
 import { PosDebtorsView } from './views/PosDebtorsView';
 import { PosShiftView } from './views/PosShiftView';
 import { PosFinanceView } from './views/PosFinanceView';
+import { POS_NAV_THEME } from './utils/posTheme';
 
 interface PosAppProps {
   user: AuthUser;
@@ -72,102 +72,111 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   };
 
   return (
-    <div className="flex h-screen bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden font-['Prompt']">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-60 bg-[#fbfbfd] border-r border-black/[0.06] flex-col h-screen sticky top-0 shrink-0">
-        <div className="px-5 h-16 border-b border-black/[0.06] flex items-center justify-between gap-2">
+    <div className="flex h-screen bg-[#ECEEF2] text-[#1d1d1f] overflow-hidden font-['Prompt']">
+      {/* Desktop Sidebar — iOS Settings Style */}
+      <aside className="hidden md:flex w-64 bg-white border-r border-[#D5D9E0] flex-col h-screen sticky top-0 shrink-0 shadow-[2px_0_16px_-8px_rgba(15,23,42,0.08)]">
+        <div className="px-5 h-16 border-b border-[#E5E8EE] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <img
               src="/swan-hill-dark.png"
               alt="Swan HILL"
               className="h-6 w-auto object-contain"
             />
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#1d1d1f] shrink-0">
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E5F1FF] text-[#0055B8] border border-[#B3D7FF] shrink-0">
               POS
             </span>
           </div>
         </div>
 
         {/* Mode Switcher back to Resort PMS */}
-        <div className="p-3.5 border-b border-black/[0.06]">
+        <div className="p-3.5 border-b border-[#E5E8EE]">
           <Link
             to="/dashboard"
-            className="w-full h-9 px-3.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.07] text-[#1d1d1f] text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+            className="w-full h-11 px-4 rounded-2xl bg-[#F2F4F7] hover:bg-[#E4E7EC] border border-[#D5D9E0] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
           >
-            <Home className="w-3.5 h-3.5 text-[#6e6e73]" />
+            <Home className="w-4 h-4 text-[#007AFF]" />
             <span>สลับไประบบบ้านพัก</span>
           </Link>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
+            const theme = POS_NAV_THEME[item.id];
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-[14px] font-semibold border transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[#1d1d1f] text-[#fbfbfd] shadow-xs'
-                    : 'text-[#6e6e73] hover:bg-[#f2f2f7] hover:text-[#1d1d1f]'
+                    ? `${theme.activeBg} ${theme.activeText} ${theme.activeBorder} shadow-[0_2px_8px_-4px_rgba(15,23,42,0.12)]`
+                    : 'bg-transparent border-transparent text-[#3A3A3C] hover:bg-[#F2F4F7]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 shadow-xs ${theme.iconBg}`}
+                  >
+                    <Icon className="w-[18px] h-[18px]" />
+                  </span>
                   <span className="truncate">{item.label}</span>
                 </span>
-                {!item.ready && item.phase && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-black/[0.06] text-[#86868b]'
-                    }`}
-                  >
-                    {item.phase}
-                  </span>
+                {isActive && (
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dot}`} />
                 )}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-3.5 border-t border-black/[0.06] bg-[#f5f5f7]/60 space-y-2.5">
-          <div className="text-xs text-[#6e6e73] truncate px-2">
+        <div className="p-3.5 border-t border-[#E5E8EE] bg-[#F7F8FA] space-y-2.5">
+          <div className="text-[13px] font-medium text-[#475467] truncate px-2">
             {user.displayName || user.email}
           </div>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="w-full h-9 rounded-full bg-[#fdeff0]/80 hover:bg-[#fdeff0] text-[#b4232c] border border-[#d70015]/15 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full h-10 rounded-2xl bg-[#FFEBE9] hover:bg-[#FFD8D4] text-[#C92A2A] border border-[#FFB8B2] text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-4 h-4" />
             <span>ออกจากระบบ</span>
           </button>
         </div>
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#f5f5f7]">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#ECEEF2]">
         {/* Top Bar */}
-        <header className="bg-[#fbfbfd]/85 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-30">
+        <header className="bg-white/95 backdrop-blur-xl border-b border-[#D5D9E0] sticky top-0 z-30 shadow-[0_2px_12px_-6px_rgba(15,23,42,0.08)]">
           <div className="px-4 md:px-6 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Store className="w-5 h-5 text-[#1d1d1f] shrink-0" />
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 shadow-xs ${POS_NAV_THEME[activeTab].iconBg}`}
+              >
+                {(() => {
+                  const ActiveIcon = currentNav.icon;
+                  return <ActiveIcon className="w-5 h-5" />;
+                })()}
+              </span>
               <div className="min-w-0">
-                <h1 className="text-sm md:text-base font-semibold text-[#1d1d1f] truncate">
-                  Swan HILL มินิมาร์ท • {currentNav.label}
+                <h1 className="text-[15px] md:text-lg font-bold text-[#1d1d1f] truncate">
+                  {currentNav.label}
                 </h1>
+                <p className="text-[11px] text-[#667085] hidden sm:block leading-tight">
+                  Swan HILL มินิมาร์ท
+                </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               {/* Online / Offline Status Pill */}
               <span
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border ${
+                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold border ${
                   isOnline
-                    ? 'bg-[#edf8f0] text-[#1d6f3a] border-[#248a3d]/20'
-                    : 'bg-[#fff6e5] text-[#9a5b00] border-[#d97706]/25'
+                    ? 'bg-[#E6F6EA] text-[#1A7331] border-[#A5DFB3]'
+                    : 'bg-[#FFF3E0] text-[#B86000] border-[#FFD699]'
                 }`}
               >
                 {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
@@ -177,30 +186,37 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               {/* Mobile Mode Switcher */}
               <Link
                 to="/dashboard"
-                className="md:hidden h-8 px-3 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1"
+                className="md:hidden h-9 px-3 rounded-full bg-[#F2F4F7] border border-[#D5D9E0] text-[#1d1d1f] text-xs font-semibold inline-flex items-center gap-1"
               >
-                <Home className="w-3.5 h-3.5" />
+                <Home className="w-3.5 h-3.5 text-[#007AFF]" />
                 <span>บ้านพัก</span>
               </Link>
             </div>
           </div>
 
-          {/* Mobile horizontal tab bar */}
-          <div className="md:hidden px-3 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {/* Mobile horizontal tab bar with colored icon badges */}
+          <div className="md:hidden px-3 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
             {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
               const isActive = activeTab === item.id;
+              const theme = POS_NAV_THEME[item.id];
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`h-8 px-3.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-10 pl-2 pr-3.5 rounded-2xl text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-2 transition-all ${
                     isActive
-                      ? 'bg-[#1d1d1f] text-[#fbfbfd]'
-                      : 'bg-[#f2f2f7] text-[#6e6e73]'
+                      ? `${theme.activeBg} ${theme.activeText} ${theme.activeBorder} shadow-xs`
+                      : 'bg-white border-[#D5D9E0] text-[#3A3A3C]'
                   }`}
                 >
-                  {item.label}
+                  <span
+                    className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${theme.iconBg}`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <span>{item.label}</span>
                 </button>
               );
             })}

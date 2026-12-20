@@ -218,7 +218,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
       {subTab === 'writeoff' && (
         <form
           onSubmit={handleSubmit}
-          className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 max-w-2xl"
+          className="bg-white rounded-[26px] border border-[#D5D9E0] p-5 sm:p-6 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-4 max-w-2xl"
         >
           <div>
             <h2 className="text-sm font-semibold text-[#1d1d1f]">
@@ -372,7 +372,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
           <button
             type="submit"
             disabled={isSaving || !selectedProduct || qtyNum <= 0}
-            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-sm font-medium cursor-pointer disabled:opacity-45"
+            className="w-full h-13 rounded-2xl bg-[#AF52DE] hover:bg-[#9333EA] text-white text-base font-bold cursor-pointer disabled:opacity-45 shadow-sm transition-colors"
           >
             {isSaving ? 'กำลังบันทึก...' : 'ยืนยันบันทึกรายการ'}
           </button>
@@ -423,7 +423,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+          <div className="bg-white rounded-[26px] border border-[#D5D9E0] overflow-hidden shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)]">
             {filteredMovements.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <ArrowLeftRight className="w-8 h-8 text-[#86868b] mx-auto" />

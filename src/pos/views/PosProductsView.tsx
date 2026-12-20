@@ -410,7 +410,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCsvOpen(true)}
-              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="h-11 px-4 rounded-2xl bg-white hover:bg-[#E5F1FF] text-[#0055B8] border border-[#B3D7FF] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>นำเข้า CSV</span>
@@ -418,7 +418,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             <button
               type="button"
               onClick={() => openNewForm('')}
-              className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+              className="h-11 px-5 rounded-2xl bg-[#FF9500] hover:bg-[#E08600] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>เพิ่มสินค้าใหม่</span>
@@ -431,7 +431,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {subTab === 'list' && (
         <div className="space-y-4">
           {/* Search / Barcode Scan Bar */}
-          <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="bg-white rounded-[24px] border border-[#D5D9E0] p-3.5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
@@ -616,7 +616,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   <button
                     type="submit"
                     disabled={isSavingProduct}
-                    className="h-9 px-5 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] text-xs font-medium cursor-pointer disabled:opacity-50"
+                    className="h-10 px-5 rounded-2xl bg-[#28A745] hover:bg-[#218838] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-xs"
                   >
                     {isSavingProduct ? 'กำลังบันทึก...' : 'บันทึกสินค้า'}
                   </button>
@@ -626,7 +626,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           )}
 
           {/* Product List */}
-          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+          <div className="bg-white rounded-[26px] border border-[#D5D9E0] overflow-hidden shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)]">
             {filteredProducts.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <Box className="w-8 h-8 text-[#86868b] mx-auto" />
@@ -1009,7 +1009,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           <button
             type="submit"
             disabled={!isOnline || isReceiving || !selectedProduct || stockCalc.addedQty <= 0}
-            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] text-sm font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all"
+            className="w-full h-13 rounded-2xl bg-[#28A745] hover:bg-[#218838] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all shadow-sm"
           >
             {isReceiving ? 'กำลังบันทึกรับของเข้า...' : 'ยืนยันรับของเข้าและอัปเดตทุนเฉลี่ย'}
           </button>
