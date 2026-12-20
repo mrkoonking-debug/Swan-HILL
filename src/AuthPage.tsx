@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -140,7 +141,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7] text-[#1d1d1f] p-4 sm:p-6 font-['Prompt'] select-none">
-      <div className="w-full max-w-[390px] bg-white rounded-[32px] border border-black/[0.06] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.08)] px-6 py-8 sm:px-8 sm:py-9 animate-view-transition">
+      <div className="w-full max-w-[390px] bg-[#fbfbfd] rounded-[32px] border border-black/[0.06] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.08)] px-6 py-8 sm:px-8 sm:py-9 animate-view-transition">
         {/* Minimal Brand Header */}
         <div className="flex flex-col items-center text-center mb-7">
           <img
@@ -165,7 +166,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
           type="button"
           onClick={handleGoogleLogin}
           disabled={isLoading}
-          className="w-full h-12 rounded-full bg-white hover:bg-[#f5f5f7] active:scale-[0.985] border border-black/[0.12] shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-[#1d1d1f] text-[14px] font-medium flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-50"
+          className="w-full h-12 rounded-full bg-[#fbfbfd] hover:bg-[#f2f2f7] active:scale-[0.985] border border-black/[0.12] shadow-[0_1px_2px_rgba(0,0,0,0.04)] text-[#1d1d1f] text-[14px] font-medium flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-50"
         >
           <svg className="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4" />
@@ -255,6 +256,14 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
         <p className="mt-6 text-center text-[11px] text-[#86868b]">
           เฉพาะบัญชีผู้ดูแล Swan HILL ที่ได้รับอนุญาตเท่านั้น
         </p>
+        <div className="mt-3 text-center">
+          <Link
+            to="/"
+            className="text-xs text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
+          >
+            ← กลับไปหน้าดูบ้านว่าง
+          </Link>
+        </div>
       </div>
     </div>
   );

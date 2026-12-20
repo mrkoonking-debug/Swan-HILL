@@ -12,7 +12,19 @@ service cloud.firestore {
         ];
     }
 
-    // Resort Management System Collections (bookings, rooms, settings, logs)
+    // Sanitized public availability slots (NO guest names, phones, or financial data)
+    match /public_availability/{docId} {
+      allow read: if true;
+      allow write: if isAuthorizedUser();
+    }
+
+    // Sanitized public room catalog (NO currentGuest data)
+    match /public_rooms/{docId} {
+      allow read: if true;
+      allow write: if isAuthorizedUser();
+    }
+
+    // Private Resort Management System Collections (bookings, rooms, settings, logs)
     match /{document=**} {
       allow read, write: if isAuthorizedUser();
     }

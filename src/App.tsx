@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import AuthPage from './AuthPage';
+import PublicHomePage from './PublicHomePage';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
 import { MobileDrawer } from './components/MobileDrawer';
 import { BottomNav } from './components/BottomNav';
@@ -1235,12 +1236,40 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route
+          path="/"
+          element={<PublicHomePage isAuthenticated={!!user} />}
+        />
+        <Route
           path="/login"
           element={!user ? <AuthPage /> : <Navigate to="/dashboard" replace />}
         />
         <Route
-          path="/*"
+          path="/dashboard"
           element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/timeline"
+          element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/bookings"
+          element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/finance"
+          element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/logs"
+          element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/settings"
+          element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="*"
+          element={<Navigate to={user ? '/dashboard' : '/'} replace />}
         />
       </Routes>
     </BrowserRouter>

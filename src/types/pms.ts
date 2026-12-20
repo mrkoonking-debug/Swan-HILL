@@ -178,3 +178,26 @@ export interface ResortSettings {
   allowedEmails?: string[];
   allowGoogleLogin?: boolean;
 }
+
+// Sanitized public-facing availability slot (no guest or financial data)
+export interface PublicAvailabilitySlot {
+  id: string;
+  roomId: string;
+  roomNumber: string;
+  checkInDate: string; // YYYY-MM-DD
+  checkOutDate: string; // YYYY-MM-DD
+  status: 'confirmed' | 'checked_in';
+}
+
+// Sanitized public-facing room info (no currentGuest data)
+export interface PublicRoomInfo {
+  id: string;
+  roomNumber: string;
+  name: string;
+  type: string;
+  sizeCategory?: 'large' | 'medium' | 'small';
+  pricePerNight: number;
+  status: 'available' | 'maintenance';
+  capacity: number;
+  amenities: string[];
+}
