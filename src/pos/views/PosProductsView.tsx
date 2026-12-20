@@ -15,6 +15,12 @@ import {
   AlertTriangle,
   Upload,
   Camera,
+  ExternalLink,
+  ImagePlus,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Loader2,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
@@ -22,7 +28,6 @@ import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import {
   deleteOrArchivePosProduct,
-  lookupOpenFoodFacts,
   receiveStockIn,
   round2,
   sanitizeDocId,
@@ -30,6 +35,12 @@ import {
   subscribeToPosCapitalLoans,
   updatePosProductFlags,
 } from '../services/posFirestore';
+import {
+  identifyProductFromImage,
+  lookupBarcodeMultiSource,
+  savePosAiApiKey,
+  subscribeToPosAiApiKey,
+} from '../services/posProductLookup';
 import {
   POS_CATEGORIES,
   POS_UNITS,
@@ -57,11 +68,20 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [formKey, setFormKey] = useState(0);
   const [formDefaults, setFormDefaults] = useState({ barcode: '', name: '', price: '' });
-  const [hasBarcodeInput, setHasBarcodeInput] = useState(false);
+  const [barcodeQuery, setBarcodeQuery] = useState('');
+  const hasBarcodeInput = Boolean(barcodeQuery.trim());
   const [category, setCategory] = useState<string>(POS_CATEGORIES[0]);
   const [unit, setUnit] = useState<string>(POS_UNITS[0]);
   const [isQuickItem, setIsQuickItem] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupNotFoundCode, setLookupNotFoundCode] = useState<string | null>(null);
+  const [lookupSourceHint, setLookupSourceHint] = useState<string | null>(null);
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
+  const [isAiKeyModalOpen, setIsAiKeyModalOpen] = useState(false);
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [showAiKeyText, setShowAiKeyText] = useState(false);
+  const [isSavingAiKey, setIsSavingAiKey] = useState(false);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
@@ -74,6 +94,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   // Stock In state
@@ -95,6 +116,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
   useEffect(() => {
     const unsub = subscribeToPosCapitalLoans(setLoans);
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeToPosAiApiKey(setGeminiApiKey);
     return () => unsub();
   }, []);
 
@@ -141,35 +167,136 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     [products, selectedProductId]
   );
 
-  // Open Food Facts lookup
+  // Multi-source free barcode lookup (Open Food / Beauty / Products Facts)
   const handleLookupBarcode = async (codeOverride?: string) => {
     const targetCode = (codeOverride ?? barcodeInputRef.current?.value ?? '').trim();
     if (!targetCode) return;
     if (!isOnline) {
-      showToast('err', 'กำลัง Offline ไม่สามารถดึงชื่อสินค้าจาก Open Food Facts ได้');
+      showToast('err', 'กำลัง Offline ไม่สามารถค้นหาชื่อสินค้าออนไลน์ได้');
       return;
     }
     setIsLookingUp(true);
+    setLookupNotFoundCode(null);
+    setLookupSourceHint(null);
     try {
-      const result = await lookupOpenFoodFacts(targetCode);
+      const result = await lookupBarcodeMultiSource(targetCode);
       const foundName = result?.name?.trim();
-      if (foundName) {
+      if (result && foundName) {
         if (nameInputRef.current && !nameInputRef.current.value.trim()) {
           nameInputRef.current.value = foundName;
         }
-        showToast('ok', `พบข้อมูลสินค้า: ${foundName}`);
+        if (!editingId && result.suggestedCategory) {
+          setCategory(result.suggestedCategory);
+        }
+        if (!editingId && result.suggestedUnit) {
+          setUnit(result.suggestedUnit);
+        }
+        setLookupNotFoundCode(null);
+        setLookupSourceHint(`พบจาก ${result.source}`);
+        showToast('ok', `พบสินค้า (${result.source}): ${foundName}`);
       } else {
-        showToast('err', 'ไม่พบชื่อสินค้าใน Open Food Facts กรุณากรอกเอง');
+        setLookupNotFoundCode(targetCode);
+        setLookupSourceHint(null);
+        showToast('err', 'ไม่พบในฐานข้อมูลฟรี — กดถ่ายรูปหน้าซองให้ AI อ่าน หรือค้นใน Google ได้เลย');
       }
     } finally {
       setIsLookingUp(false);
     }
   };
 
+  const openAiKeyModal = () => {
+    setAiKeyInput(geminiApiKey);
+    setShowAiKeyText(false);
+    setIsAiKeyModalOpen(true);
+  };
+
+  const handleSaveAiKey = async (nextKey: string) => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถบันทึก Gemini API Key ได้');
+      return;
+    }
+    setIsSavingAiKey(true);
+    try {
+      const trimmed = nextKey.trim();
+      await savePosAiApiKey(trimmed, userName);
+      setIsAiKeyModalOpen(false);
+      if (trimmed) {
+        showToast('ok', 'บันทึก Gemini API Key แล้ว กดถ่ายรูปหน้าซองได้เลย');
+      } else {
+        showToast('ok', 'ลบ Gemini API Key ออกจากระบบแล้ว');
+      }
+    } catch {
+      showToast('err', 'บันทึก Gemini API Key ไม่สำเร็จ');
+    } finally {
+      setIsSavingAiKey(false);
+    }
+  };
+
+  const handleTriggerAiPhoto = () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถใช้ AI อ่านฉลากได้');
+      return;
+    }
+    if (!geminiApiKey.trim()) {
+      openAiKeyModal();
+      return;
+    }
+    photoInputRef.current?.click();
+  };
+
+  const handleAiPhotoSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsAnalyzingPhoto(true);
+    setLookupSourceHint(null);
+    try {
+      const result = await identifyProductFromImage(file, geminiApiKey);
+      if (nameInputRef.current) {
+        nameInputRef.current.value = result.name;
+      }
+      if (result.suggestedCategory) {
+        setCategory(result.suggestedCategory);
+      }
+      if (result.suggestedUnit) {
+        setUnit(result.suggestedUnit);
+      }
+      if (
+        !editingId &&
+        result.detectedBarcode &&
+        barcodeInputRef.current &&
+        !barcodeInputRef.current.value.trim()
+      ) {
+        barcodeInputRef.current.value = result.detectedBarcode;
+        setBarcodeQuery(result.detectedBarcode);
+      }
+      setLookupNotFoundCode(null);
+      setLookupSourceHint('อ่านฉลากด้วย AI สำเร็จ');
+      showToast('ok', `AI อ่านฉลากสำเร็จ: ${result.name}`);
+      window.setTimeout(() => priceInputRef.current?.focus(), 80);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'อ่านฉลากสินค้าไม่สำเร็จ กรุณาลองถ่ายใหม่อีกครั้ง';
+      showToast('err', msg);
+      if (msg.includes('API Key')) {
+        openAiKeyModal();
+      }
+    } finally {
+      setIsAnalyzingPhoto(false);
+    }
+  };
+
   const openNewForm = (prefillBarcode = '') => {
     setEditingId(undefined);
     setFormDefaults({ barcode: prefillBarcode, name: '', price: '' });
-    setHasBarcodeInput(Boolean(prefillBarcode.trim()));
+    setBarcodeQuery(prefillBarcode.trim());
+    setLookupNotFoundCode(null);
+    setLookupSourceHint(null);
     setCategory(POS_CATEGORIES[0]);
     setUnit(POS_UNITS[0]);
     setIsQuickItem(!prefillBarcode);
@@ -187,7 +314,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       name: product.name,
       price: String(product.price),
     });
-    setHasBarcodeInput(Boolean((product.barcode || '').trim()));
+    setBarcodeQuery((product.barcode || '').trim());
+    setLookupNotFoundCode(null);
+    setLookupSourceHint(null);
     setCategory(product.category || POS_CATEGORIES[0]);
     setUnit(product.unit || POS_UNITS[0]);
     setIsQuickItem(product.isQuickItem);
@@ -203,7 +332,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       if (barcodeInputRef.current) {
         barcodeInputRef.current.value = code;
       }
-      setHasBarcodeInput(true);
+      setBarcodeQuery(code);
       showToast('ok', `สแกนบาร์โค้ด: ${code}`);
       if (isOnline) {
         void handleLookupBarcode(code);
@@ -537,7 +666,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       name="barcode"
                       type="text"
                       defaultValue={formDefaults.barcode}
-                      onInput={(e) => setHasBarcodeInput(Boolean(e.currentTarget.value.trim()))}
+                      onInput={(e) => {
+                        setBarcodeQuery(e.currentTarget.value.trim());
+                        if (lookupNotFoundCode) setLookupNotFoundCode(null);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -572,6 +704,90 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       <span>{isLookingUp ? 'กำลังค้น...' : 'ดึงชื่ออัตโนมัติ'}</span>
                     </button>
                   </div>
+
+                  {/* AI Photo Reader + Google Search Helper Bar */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isAnalyzingPhoto}
+                      onClick={handleTriggerAiPhoto}
+                      className="h-10 px-4 rounded-full bg-[#5856D6] hover:bg-[#4B49B8] active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs transition-all"
+                      title="ถ่ายรูปหน้าซองหรือขวดสินค้าให้ AI อ่านชื่อและปริมาณอัตโนมัติ"
+                    >
+                      {isAnalyzingPhoto ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>AI กำลังอ่านฉลาก...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ImagePlus className="w-4 h-4" />
+                          <span>ถ่ายรูปหน้าซองให้ AI อ่านชื่อ</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openAiKeyModal}
+                      className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        geminiApiKey
+                          ? 'bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a]'
+                          : 'bg-[#fff6e5] hover:bg-[#fdeccb] text-[#9a5b00]'
+                      }`}
+                      title="ตั้งค่า Gemini API Key ส่วนตัวของร้าน"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{geminiApiKey ? 'ตั้งค่า AI' : 'ยังไม่ใส่ Key'}</span>
+                    </button>
+
+                    {hasBarcodeInput && !lookupNotFoundCode && (
+                      <a
+                        href={`https://www.google.com/search?q=${encodeURIComponent(
+                          barcodeQuery.trim()
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-10 px-3.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[#6e6e73]" />
+                        <span>ค้นใน Google</span>
+                      </a>
+                    )}
+
+                    {lookupSourceHint && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-[11px] font-medium">
+                        <Check className="w-3 h-3" />
+                        <span>{lookupSourceHint}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {lookupNotFoundCode && (
+                    <div className="mt-2.5 rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9a5b00]">
+                      <span>
+                        ไม่พบบาร์โค้ด <strong className="font-mono">{lookupNotFoundCode}</strong> ใน 3 ฐานฟรี (Food/Beauty/Products)
+                      </span>
+                      <a
+                        href={`https://www.google.com/search?q=${encodeURIComponent(lookupNotFoundCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-8 px-3 rounded-full bg-white hover:bg-[#fefaf0] text-[#9a5b00] border border-[#d97706]/30 font-semibold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>ค้นใน Google</span>
+                      </a>
+                    </div>
+                  )}
+
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => void handleAiPhotoSelected(e)}
+                    className="hidden"
+                  />
                 </div>
 
                 <div>
@@ -1141,6 +1357,127 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           </div>
         );
       })()}
+
+      {/* Gemini API Key Setup Modal */}
+      {isAiKeyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isSavingAiKey) setIsAiKeyModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#f2f0ff] text-[#5856D6] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-[#1d1d1f]">
+                    ตั้งค่า AI อ่านฉลากสินค้า (Gemini)
+                  </h3>
+                  <p className="text-xs text-[#6e6e73]">
+                    ใช้ถ่ายรูปหน้าซอง/ขวดไทยให้อ่านชื่ออัตโนมัติ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingAiKey}
+                onClick={() => setIsAiKeyModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#f5f5f7] p-4 space-y-2 text-xs text-[#1d1d1f] leading-relaxed">
+              <p className="font-semibold">วิธีรับ Gemini API Key ฟรี (ทำครั้งเดียว ~1 นาที):</p>
+              <ol className="list-decimal list-inside space-y-1 text-[#6e6e73]">
+                <li>
+                  เปิด{' '}
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#5856D6] font-semibold underline inline-flex items-center gap-0.5"
+                  >
+                    Google AI Studio
+                    <ExternalLink className="w-3 h-3" />
+                  </a>{' '}
+                  แล้วล็อกอินบัญชี Google
+                </li>
+                <li>กดปุ่ม Create API key และคัดลอกรหัสที่ขึ้นต้นด้วย AIza...</li>
+                <li>นำมาวางในช่องด้านล่างแล้วกดบันทึก</li>
+              </ol>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#6e6e73]">
+                Gemini API Key
+              </label>
+              <div className="relative">
+                <input
+                  type={showAiKeyText ? 'text' : 'password'}
+                  value={aiKeyInput}
+                  onChange={(e) => setAiKeyInput(e.target.value)}
+                  placeholder="AIza..."
+                  autoComplete="off"
+                  className="w-full h-11 pl-4 pr-11 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-[#5856D6]/50 text-sm font-mono text-[#1d1d1f] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAiKeyText((prev) => !prev)}
+                  className="w-9 h-9 rounded-full hover:bg-black/[0.06] flex items-center justify-center text-[#6e6e73] absolute right-1 top-1 cursor-pointer"
+                  aria-label={showAiKeyText ? 'ซ่อน Key' : 'แสดง Key'}
+                >
+                  {showAiKeyText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#86868b] px-1">
+                เก็บปลอดภัยในบัญชีร้าน Swan Hill ของคุณเท่านั้น ตั้งครั้งเดียวใช้ได้ครบทุกเครื่อง (คอม/iPad/มือถือ)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {geminiApiKey ? (
+                <button
+                  type="button"
+                  disabled={isSavingAiKey}
+                  onClick={() => void handleSaveAiKey('')}
+                  className="h-10 px-4 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  ลบ Key
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingAiKey}
+                  onClick={() => setIsAiKeyModalOpen(false)}
+                  className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingAiKey || !aiKeyInput.trim()}
+                  onClick={() => void handleSaveAiKey(aiKeyInput)}
+                  className="h-10 px-5 rounded-full bg-[#5856D6] hover:bg-[#4B49B8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingAiKey ? 'กำลังบันทึก...' : 'บันทึก Key'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CSV Import Modal */}
       <PosCsvImportModal
