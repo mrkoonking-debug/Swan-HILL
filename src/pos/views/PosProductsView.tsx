@@ -78,6 +78,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [itemsPerPack, setItemsPerPack] = useState('12');
   const [totalPackCost, setTotalPackCost] = useState('');
   const [stockNote, setStockNote] = useState('');
+  const [stockPaymentSource, setStockPaymentSource] = useState<
+    'cash' | 'transfer' | 'unpaid_capital'
+  >('transfer');
   const [isReceiving, setIsReceiving] = useState(false);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
@@ -344,6 +347,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         productId: selectedProduct.id,
         addedQty: stockCalc.addedQty,
         unitCost: stockCalc.unitCost,
+        paymentSource: stockPaymentSource,
         packNote,
         note: stockNote.trim() || undefined,
         userName,
@@ -872,6 +876,31 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               </div>
             </div>
           )}
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[#6e6e73]">
+              แหล่งเงินที่จ่ายค่าสินค้า
+            </label>
+            <LiquidSegmentedControl<'cash' | 'transfer' | 'unpaid_capital'>
+              options={[
+                { value: 'cash', label: 'เงินสดในเก๊ะ' },
+                { value: 'transfer', label: 'บัญชีร้าน' },
+                { value: 'unpaid_capital', label: 'ยังไม่หักเงิน/ทุนลงเพิ่ม' },
+              ]}
+              value={stockPaymentSource}
+              onChange={setStockPaymentSource}
+              variant="emerald"
+              size="sm"
+              fullWidth
+            />
+            <p className="text-[11px] text-[#86868b] px-1">
+              {stockPaymentSource === 'cash'
+                ? 'หักเงินสดออกจากเก๊ะ + หักจากเงินสดใน Wallet และสูตรปิดกะวันนี้'
+                : stockPaymentSource === 'transfer'
+                ? 'หักเงินจากบัญชีธนาคารร้านใน Wallet ให้สมดุลกับมูลค่าสต็อกที่เพิ่ม'
+                : 'ยังไม่หักเงินสด/บัญชีร้าน (เหมาะสำหรับสต็อกยกมาหรือเจ้าของควักเงินส่วนตัวก่อน)'}
+            </p>
+          </div>
 
           <div>
             <label className="block text-xs font-medium text-[#6e6e73] mb-1">

@@ -987,31 +987,40 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                       <span className="text-sm font-bold text-[#b4232c] mr-1">
                         -฿{formatMoney(exp.amount)}
                       </span>
-                      {exp.paymentMethod !== 'wage_deduction' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingExpense(exp);
-                            setExpCategory(exp.category);
-                            setExpTitle(exp.title);
-                            setExpAmount(String(exp.amount));
-                            setExpMethod(exp.paymentMethod as 'cash' | 'transfer');
-                            setExpNote(exp.note || '');
-                          }}
-                          className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center cursor-pointer"
-                          title="แก้ไข"
+                      {exp.paymentMethod === 'wage_deduction' ? (
+                        <span
+                          className="text-[10px] font-medium px-2.5 py-1 rounded-full bg-[#f3e8ff] text-[#6b21a8]"
+                          title="รายการที่ผูกกับการรับชำระหนี้ลูกหนี้แบบหักค่าแรง — ล็อกเพื่อไม่ให้ยอดหนี้เพี้ยน"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
+                          ล็อก (หักค่าแรง)
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingExpense(exp);
+                              setExpCategory(exp.category);
+                              setExpTitle(exp.title);
+                              setExpAmount(String(exp.amount));
+                              setExpMethod(exp.paymentMethod as 'cash' | 'transfer');
+                              setExpNote(exp.note || '');
+                            }}
+                            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center cursor-pointer"
+                            title="แก้ไข"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteExpenseTarget(exp)}
+                            className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                            title="ลบ"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setDeleteExpenseTarget(exp)}
-                        className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
-                        title="ลบ"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
                   </div>
                 ))}

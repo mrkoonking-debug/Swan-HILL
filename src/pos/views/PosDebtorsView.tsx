@@ -21,6 +21,7 @@ import {
   fetchActiveResortBookingsReadOnly,
   fetchDebtorHistory,
   receiveDebtPayment,
+  reimburseResortWagePayment,
   round2,
   subscribeToPosCapitalLoans,
   updatePosDebtor,
@@ -165,6 +166,11 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
   const [payAmount, setPayAmount] = useState('');
   const [payNote, setPayNote] = useState('');
   const [isPaying, setIsPaying] = useState(false);
+
+  // Reimburse resort wage modal
+  const [reimburseTarget, setReimburseTarget] = useState<PosDebtPayment | null>(null);
+  const [reimburseMethod, setReimburseMethod] = useState<'transfer' | 'cash'>('transfer');
+  const [isReimbursing, setIsReimbursing] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -369,6 +375,35 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       showToast('err', msg);
     } finally {
       setIsPaying(false);
+    }
+  };
+
+  const handleConfirmReimburse = async () => {
+    if (!reimburseTarget) return;
+    setIsReimbursing(true);
+    try {
+      const updated = await reimburseResortWagePayment(
+        reimburseTarget,
+        reimburseMethod,
+        userName
+      );
+      setDetailPayments((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setReimburseTarget(null);
+      showToast(
+        'ok',
+        `บันทึกฝั่งบ้านโอนคืน ฿${formatMoney(updated.amount)} (${
+          reimburseMethod === 'cash' ? 'เงินสด' : 'บัญชีร้าน'
+        }) แล้ว`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกการโอนชดเชยไม่สำเร็จ'
+      );
+    } finally {
+      setIsReimbursing(false);
     }
   };
 
@@ -931,10 +966,34 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                                 </span>
                               </div>
                               {p.pendingResortReimbursement && (
-                                <div className="rounded-xl bg-[#fff6e5] text-[#9a5b00] px-2.5 py-1.5 text-[10.5px] font-medium flex items-center gap-1.5">
-                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <div className="rounded-xl bg-[#fff6e5] text-[#9a5b00] px-2.5 py-2 text-[10.5px] font-medium flex flex-wrap items-center justify-between gap-2">
+                                  <span className="flex items-center gap-1.5">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      ฝั่งบ้าน/รีสอร์ตยังไม่ได้โอนเงินชดเชยคืนร้าน
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReimburseTarget(p);
+                                      setReimburseMethod('transfer');
+                                    }}
+                                    className="h-6 px-2.5 rounded-full bg-[#9a5b00] hover:bg-[#7a4700] text-white text-[10px] font-semibold cursor-pointer shrink-0"
+                                  >
+                                    บันทึกฝั่งบ้านโอนคืนแล้ว
+                                  </button>
+                                </div>
+                              )}
+                              {!p.pendingResortReimbursement && p.reimbursedAt && (
+                                <div className="rounded-xl bg-[#edf8f0] text-[#1d6f3a] px-2.5 py-1.5 text-[10.5px] font-medium inline-flex items-center gap-1.5">
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
                                   <span>
-                                    ฝั่งบ้าน/รีสอร์ตยังไม่ได้โอนเงินชดเชยคืนร้าน
+                                    ฝั่งบ้านโอนคืนแล้ว (
+                                    {p.reimbursedMethod === 'cash'
+                                      ? 'เงินสด'
+                                      : 'บัญชีร้าน'}
+                                    ) • {formatDateTimeShort(p.reimbursedAt)}
                                   </span>
                                 </div>
                               )}
@@ -1248,6 +1307,67 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Reimburse Resort Wage Confirmation Modal */}
+      {reimburseTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isReimbursing) setReimburseTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 className="text-base font-semibold text-[#1d1d1f]">
+                บันทึกฝั่งบ้านโอนคืนร้านแล้ว
+              </h3>
+              <p className="text-xs text-[#6e6e73] mt-0.5 tabular-nums">
+                ยอดชดเชย <strong>฿{formatMoney(reimburseTarget.amount)}</strong> (จาก{' '}
+                {reimburseTarget.debtorName})
+              </p>
+            </div>
+
+            <LiquidSegmentedControl<'transfer' | 'cash'>
+              options={[
+                { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
+                { value: 'cash', label: 'เงินสดในเก๊ะ' },
+              ]}
+              value={reimburseMethod}
+              onChange={setReimburseMethod}
+              variant="emerald"
+              size="md"
+              fullWidth
+            />
+
+            <div className="rounded-2xl bg-[#edf8f0] text-[#1d6f3a] px-3.5 py-2.5 text-[11px] leading-relaxed">
+              บวกเงินคืนเข้ากระเป๋าเงินร้านและปลดป้ายเตือน (ถ้าเลือกเงินสดจะรวมในเก๊ะวันนี้ด้วย){' '}
+              <strong>ไม่บวกเป็นยอดขายซ้ำ</strong>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isReimbursing}
+                onClick={() => setReimburseTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isReimbursing}
+                onClick={() => void handleConfirmReimburse()}
+                className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isReimbursing ? 'กำลังบันทึก...' : 'ยืนยันรับเงินคืน'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

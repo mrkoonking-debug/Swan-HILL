@@ -67,6 +67,7 @@ export interface PosStockMovement {
   type: PosStockMovementType;
   qtyDelta: number;
   unitCost?: number;
+  paymentSource?: 'cash' | 'transfer' | 'unpaid_capital';
   packNote?: string;
   note?: string;
   createdBy: string;
@@ -98,6 +99,9 @@ export interface PosDebtPayment {
   offsetLoanId?: string;
   offsetLoanLenderName?: string;
   pendingResortReimbursement?: boolean;
+  reimbursedAt?: string;
+  reimbursedMethod?: 'cash' | 'transfer';
+  reimbursedBy?: string;
   note?: string;
   createdBy: string;
   createdAt: string;
@@ -114,6 +118,11 @@ export interface PosDailySummary {
   debtRepaidCash: number;
   debtRepaidTransfer: number;
   debtRepaidWage?: number;
+  cashExpenses?: number;
+  cashStockIn?: number;
+  cashCapitalIn?: number;
+  cashCapitalOut?: number;
+  cashReimbursed?: number;
   totalExpenses: number;
   totalWriteOffCost?: number;
 }

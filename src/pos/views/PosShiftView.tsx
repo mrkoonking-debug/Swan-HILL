@@ -113,10 +113,24 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
     const debtRepaidCash = round2(dailySummary?.debtRepaidCash ?? 0);
     const debtRepaidTransfer = round2(dailySummary?.debtRepaidTransfer ?? 0);
     const debtRepaidWage = round2(dailySummary?.debtRepaidWage ?? 0);
+    const cashExpenses = round2(dailySummary?.cashExpenses ?? 0);
+    const cashStockIn = round2(dailySummary?.cashStockIn ?? 0);
+    const cashCapitalIn = round2(dailySummary?.cashCapitalIn ?? 0);
+    const cashCapitalOut = round2(dailySummary?.cashCapitalOut ?? 0);
+    const cashReimbursed = round2(dailySummary?.cashReimbursed ?? 0);
     const openingFloat = round2(activeOpenShift?.openingFloat ?? 0);
 
-    // STRICT: Wage deduction NEVER enters cash drawer expected cash
-    const expectedCash = round2(openingFloat + netCashSales + debtRepaidCash);
+    // STRICT: Expected Cash includes ALL cash in/out recorded in daily summary (wage deduction excluded)
+    const expectedCash = round2(
+      openingFloat +
+        netCashSales +
+        debtRepaidCash +
+        cashCapitalIn +
+        cashReimbursed -
+        cashExpenses -
+        cashStockIn -
+        cashCapitalOut
+    );
     const totalTransferToday = round2(transferSales + debtRepaidTransfer);
 
     return {
@@ -128,6 +142,11 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
       debtRepaidCash,
       debtRepaidTransfer,
       debtRepaidWage,
+      cashExpenses,
+      cashStockIn,
+      cashCapitalIn,
+      cashCapitalOut,
+      cashReimbursed,
       totalTransferToday,
       openingFloat,
       expectedCash,
@@ -179,6 +198,12 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           creditSales: calc.creditSales,
           debtRepaidCash: calc.debtRepaidCash,
           debtRepaidTransfer: calc.debtRepaidTransfer,
+          debtRepaidWage: calc.debtRepaidWage,
+          cashExpenses: calc.cashExpenses,
+          cashStockIn: calc.cashStockIn,
+          cashCapitalIn: calc.cashCapitalIn,
+          cashCapitalOut: calc.cashCapitalOut,
+          cashReimbursed: calc.cashReimbursed,
           totalSales: round2(
             dailySummary?.totalSales ??
               calc.netCashSales + calc.transferSales + calc.creditSales
@@ -334,6 +359,46 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
                 +฿{formatMoney(calc.debtRepaidCash)}
               </span>
             </div>
+            {calc.cashCapitalIn > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">+ ยืมทุนเข้าเก๊ะ (เงินสด)</span>
+                <span className="font-semibold text-[#1d6f3a]">
+                  +฿{formatMoney(calc.cashCapitalIn)}
+                </span>
+              </div>
+            )}
+            {calc.cashReimbursed > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">+ ฝั่งบ้านชดเชยค่าแรง (เงินสด)</span>
+                <span className="font-semibold text-[#1d6f3a]">
+                  +฿{formatMoney(calc.cashReimbursed)}
+                </span>
+              </div>
+            )}
+            {calc.cashExpenses > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">- ค่าใช้จ่ายร้าน (เงินสด)</span>
+                <span className="font-semibold text-[#b4232c]">
+                  -฿{formatMoney(calc.cashExpenses)}
+                </span>
+              </div>
+            )}
+            {calc.cashStockIn > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">- รับของเข้าจ่ายเงินสด</span>
+                <span className="font-semibold text-[#b4232c]">
+                  -฿{formatMoney(calc.cashStockIn)}
+                </span>
+              </div>
+            )}
+            {calc.cashCapitalOut > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[#6e6e73]">- คืนทุนจ่ายเงินสด</span>
+                <span className="font-semibold text-[#b4232c]">
+                  -฿{formatMoney(calc.cashCapitalOut)}
+                </span>
+              </div>
+            )}
             <div className="border-t border-black/[0.08] pt-2 flex justify-between items-baseline">
               <span className="text-sm font-semibold text-[#1d1d1f]">
                 เงินสดที่ควรมีในลิ้นชัก
