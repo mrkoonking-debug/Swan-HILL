@@ -146,17 +146,10 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
       <div className="w-full max-w-[390px] bg-white rounded-[32px] border border-black/[0.06] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.08)] px-6 py-8 sm:px-8 sm:py-9 animate-view-transition">
         {/* Minimal Brand Header */}
         <div className="flex flex-col items-center text-center mb-7">
-          <div className="w-16 h-16 rounded-[20px] overflow-hidden shadow-xs ring-1 ring-black/[0.06] mb-3.5">
-            <img
-              src="/pwa-192x192.png"
-              alt="Swan HILL Logo"
-              className="w-full h-full object-cover"
-            />
-          </div>
           <img
             src="/swan-hill-dark.png"
             alt="Swan HILL"
-            className="h-6 object-contain mb-1.5"
+            className="h-11 sm:h-12 w-auto object-contain mb-2.5"
           />
           <p className="text-[13px] text-[#86868b] font-normal">
             ลงชื่อเข้าใช้ระบบจัดการรีสอร์ท
