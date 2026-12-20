@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   CreditCard, 
   X, 
@@ -53,22 +53,70 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 }) => {
   useLockBodyScroll(isOpen);
 
+  if (!isOpen || !booking) return null;
+
+  return (
+    <PaymentModalContent
+      key={booking.id}
+      onClose={onClose}
+      booking={booking}
+      settings={settings}
+      onRecordPayment={onRecordPayment}
+      onUpdatePaymentTransaction={onUpdatePaymentTransaction}
+      onDeletePaymentTransaction={onDeletePaymentTransaction}
+      onOpenReceipt={onOpenReceipt}
+    />
+  );
+};
+
+interface PaymentModalContentProps {
+  onClose: () => void;
+  booking: Booking;
+  settings?: ResortSettings;
+  onRecordPayment: PaymentModalProps['onRecordPayment'];
+  onUpdatePaymentTransaction?: PaymentModalProps['onUpdatePaymentTransaction'];
+  onDeletePaymentTransaction?: PaymentModalProps['onDeletePaymentTransaction'];
+  onOpenReceipt?: PaymentModalProps['onOpenReceipt'];
+}
+
+const PaymentModalContent: React.FC<PaymentModalContentProps> = ({
+  onClose,
+  booking,
+  settings,
+  onRecordPayment,
+  onUpdatePaymentTransaction,
+  onDeletePaymentTransaction,
+  onOpenReceipt,
+}) => {
+  const roomBaseTotal = booking.roomPrice * (booking.totalNights || 1);
+  const addOnsTotal = booking.addOns?.reduce((sum, a) => sum + (a.price * a.quantity), 0) || 0;
+  const grandTotal = booking.totalAmount || (roomBaseTotal + addOnsTotal);
+  const totalPaid = booking.paidAmount || 0;
+  const remainingBalance = Math.max(0, grandTotal - totalPaid);
+  const isOverpaid = totalPaid > grandTotal;
+  const overpaidAmount = isOverpaid ? totalPaid - grandTotal : 0;
+  const paymentPercentage = grandTotal > 0 ? Math.min(100, Math.round((totalPaid / grandTotal) * 100)) : 0;
+
   const [activeTab, setActiveTab] = useState<'payment' | 'discount' | 'history'>('payment');
   const [method, setMethod] = useState<PaymentMethod>('transfer');
   const [deleteConfirmTx, setDeleteConfirmTx] = useState<PaymentTransaction | null>(null);
   const [note, setNote] = useState('');
-  const [amount, setAmount] = useState<number>(0);
+  const [amount, setAmount] = useState<number>(() => (remainingBalance > 0 ? remainingBalance : grandTotal));
   
   // Bank Account Selection
-  const [selectedBank, setSelectedBank] = useState<string>('กสิกรไทย (KBANK) 123-4-56789-0');
+  const [selectedBank, setSelectedBank] = useState<string>(() =>
+    settings?.bankName && settings?.bankAccountNo
+      ? `${settings.bankName} ${settings.bankAccountNo}`
+      : 'กสิกรไทย (KBANK) 123-4-56789-0'
+  );
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
 
   // Cash Change Calculator State
   const [cashReceived, setCashReceived] = useState<number | ''>('');
   
   // Date & Time Picker
-  const [paymentDate, setPaymentDate] = useState<string>(formatLocalDate(new Date()));
-  const [paymentTime, setPaymentTime] = useState<string>(
+  const [paymentDate, setPaymentDate] = useState<string>(() => formatLocalDate(new Date()));
+  const [paymentTime, setPaymentTime] = useState<string>(() =>
     new Date().toTimeString().slice(0, 5)
   );
 
@@ -91,40 +139,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [editNote, setEditNote] = useState<string>('');
   const [editDate, setEditDate] = useState<string>('');
   const [editTime, setEditTime] = useState<string>('');
-
-  const roomBaseTotal = booking ? booking.roomPrice * (booking.totalNights || 1) : 0;
-  const addOnsTotal = booking?.addOns?.reduce((sum, a) => sum + (a.price * a.quantity), 0) || 0;
-  const grandTotal = booking?.totalAmount || (roomBaseTotal + addOnsTotal);
-  const totalPaid = booking?.paidAmount || 0;
-  const remainingBalance = booking ? Math.max(0, grandTotal - totalPaid) : 0;
-  const isOverpaid = totalPaid > grandTotal;
-  const overpaidAmount = isOverpaid ? totalPaid - grandTotal : 0;
-  const paymentPercentage = grandTotal > 0 ? Math.min(100, Math.round((totalPaid / grandTotal) * 100)) : 0;
-
-  // Initialize amount when modal opens or booking changes
-  useEffect(() => {
-    if (booking) {
-      const roomBase = booking.roomPrice * (booking.totalNights || 1);
-      const addOns = booking.addOns?.reduce((sum, a) => sum + (a.price * a.quantity), 0) || 0;
-      const total = booking.totalAmount || (roomBase + addOns);
-      const rem = Math.max(0, total - booking.paidAmount);
-      
-      setAmount(rem > 0 ? rem : total);
-      setCashReceived('');
-      setNote('');
-      setSlipImage(null);
-      setActiveTab('payment');
-      setEditingTxId(null);
-      setPaymentDate(formatLocalDate(new Date()));
-      setPaymentTime(new Date().toTimeString().slice(0, 5));
-
-      if (settings?.bankName && settings?.bankAccountNo) {
-        setSelectedBank(`${settings.bankName} ${settings.bankAccountNo}`);
-      }
-    }
-  }, [booking, isOpen, settings]);
-
-  if (!isOpen || !booking) return null;
 
   // Quick Preset Handlers
   const handleSelectQuickItem = (itemName: string, defaultPrice: number) => {

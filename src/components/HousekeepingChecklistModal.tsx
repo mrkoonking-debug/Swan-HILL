@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, 
@@ -28,7 +28,7 @@ export interface ChecklistItem {
   isCrucial?: boolean; // Highlighted as a common mistake (e.g. blanket, toothbrush)
 }
 
-export const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
+const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
   // 1. หมวดห้องนอน & เครื่องนอน (Bedding & Bedroom)
   { id: 'bed_sheet', category: 'bedding', label: 'ผ้าปูที่นอนตึงเรียบ ไร้รอยเปื้อน/เส้นผม' },
   { id: 'pillow_cases', category: 'bedding', label: 'ปลอกหมอนสะอาดเรียบร้อย 2-4 ใบ' },
@@ -68,6 +68,16 @@ interface HousekeepingChecklistModalProps {
   onConfirmRoomReady?: (roomId: string, inspectorName: string, notes?: string) => void;
 }
 
+const loadSavedChecklist = (roomId: string): Record<string, boolean> => {
+  if (!roomId) return {};
+  try {
+    const saved = localStorage.getItem(`swanhill_checklist_${roomId}`);
+    return saved ? JSON.parse(saved) : {};
+  } catch {
+    return {};
+  }
+};
+
 export const HousekeepingChecklistModal: React.FC<HousekeepingChecklistModalProps> = ({
   isOpen,
   onClose,
@@ -77,39 +87,47 @@ export const HousekeepingChecklistModal: React.FC<HousekeepingChecklistModalProp
 }) => {
   if (!isOpen) return null;
 
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => {
-    if (initialRoomId) return initialRoomId;
-    // Prefer first room that is cleaning, otherwise S1
-    const cleaningRoom = rooms.find(r => r.status === 'cleaning');
-    return cleaningRoom?.id || rooms[0]?.id || '';
-  });
+  return (
+    <HousekeepingChecklistModalContent
+      key={initialRoomId || 'default'}
+      onClose={onClose}
+      rooms={rooms}
+      initialRoomId={initialRoomId}
+      onConfirmRoomReady={onConfirmRoomReady}
+    />
+  );
+};
 
-  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
+interface HousekeepingChecklistModalContentProps {
+  onClose: () => void;
+  rooms: Room[];
+  initialRoomId?: string;
+  onConfirmRoomReady?: HousekeepingChecklistModalProps['onConfirmRoomReady'];
+}
+
+const HousekeepingChecklistModalContent: React.FC<HousekeepingChecklistModalContentProps> = ({
+  onClose,
+  rooms,
+  initialRoomId,
+  onConfirmRoomReady,
+}) => {
+  const initialSelectedId = initialRoomId
+    || rooms.find(r => r.status === 'cleaning')?.id
+    || rooms[0]?.id
+    || '';
+
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(initialSelectedId);
+  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>(() =>
+    loadSavedChecklist(initialSelectedId)
+  );
   const [inspectorName, setInspectorName] = useState('แม่บ้านประจำรีสอร์ท');
   const [inspectionNotes, setInspectionNotes] = useState('');
   const [showSOPTips, setShowSOPTips] = useState(false);
 
-  // Sync selectedRoomId if initialRoomId changes when modal opens
-  useEffect(() => {
-    if (initialRoomId) {
-      setSelectedRoomId(initialRoomId);
-    }
-  }, [initialRoomId]);
-
-  // Load saved checklist progress from localStorage per room if exists
-  useEffect(() => {
-    if (!selectedRoomId) return;
-    try {
-      const saved = localStorage.getItem(`swanhill_checklist_${selectedRoomId}`);
-      if (saved) {
-        setCheckedIds(JSON.parse(saved));
-      } else {
-        setCheckedIds({});
-      }
-    } catch {
-      setCheckedIds({});
-    }
-  }, [selectedRoomId]);
+  const handleSelectRoom = (roomId: string) => {
+    setSelectedRoomId(roomId);
+    setCheckedIds(loadSavedChecklist(roomId));
+  };
 
   const currentRoom = useMemo(() => {
     return rooms.find(r => r.id === selectedRoomId) || rooms[0];
@@ -238,7 +256,7 @@ export const HousekeepingChecklistModal: React.FC<HousekeepingChecklistModalProp
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => setSelectedRoomId(r.id)}
+                  onClick={() => handleSelectRoom(r.id)}
                   className={`p-1.5 sm:p-2 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer relative ${
                     isSelected
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'

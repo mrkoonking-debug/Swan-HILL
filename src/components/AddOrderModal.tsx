@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Plus, Minus, Check, Sparkles, UtensilsCrossed } from 'lucide-react';
 import type { Booking, AddOnItem } from '../types/pms';
 import { 
@@ -25,41 +25,51 @@ export const AddOrderModal: React.FC<AddOrderModalProps> = ({
 }) => {
   useLockBodyScroll(isOpen);
 
+  if (!isOpen || !booking) return null;
+
+  return (
+    <AddOrderModalContent
+      key={booking.id}
+      onClose={onClose}
+      booking={booking}
+      onUpdateBookingAddOns={onUpdateBookingAddOns}
+    />
+  );
+};
+
+interface AddOrderModalContentProps {
+  onClose: () => void;
+  booking: Booking;
+  onUpdateBookingAddOns: AddOrderModalProps['onUpdateBookingAddOns'];
+}
+
+const AddOrderModalContent: React.FC<AddOrderModalContentProps> = ({
+  onClose,
+  booking,
+  onUpdateBookingAddOns,
+}) => {
+  const initialAddOns: AddOnItem[] = booking.addOns || [];
+
   // Temporary local state for add-on counts
-  const [extraBeds, setExtraBeds] = useState<number>(0);
-  const [mookataSmall, setMookataSmall] = useState<number>(0);
-  const [mookataLarge, setMookataLarge] = useState<number>(0);
-  const [breakfast, setBreakfast] = useState<number>(0);
+  const [extraBeds, setExtraBeds] = useState<number>(() =>
+    initialAddOns.filter(a => a.category === 'bed').reduce((sum, a) => sum + a.quantity, 0)
+  );
+  const [mookataSmall, setMookataSmall] = useState<number>(() =>
+    initialAddOns.filter(a => a.category === 'mookata_small').reduce((sum, a) => sum + a.quantity, 0)
+  );
+  const [mookataLarge, setMookataLarge] = useState<number>(() =>
+    initialAddOns.filter(a => a.category === 'mookata_large').reduce((sum, a) => sum + a.quantity, 0)
+  );
+  const [breakfast, setBreakfast] = useState<number>(() =>
+    initialAddOns.filter(a => a.category === 'breakfast').reduce((sum, a) => sum + a.quantity, 0)
+  );
 
   // Custom order item
   const [customName, setCustomName] = useState('');
   const [customPrice, setCustomPrice] = useState<number | ''>('');
-  const [customList, setCustomList] = useState<AddOnItem[]>([]);
-
-  useEffect(() => {
-    if (booking && isOpen) {
-      const currentAddOns: AddOnItem[] = booking.addOns || [];
-      setExtraBeds(
-        currentAddOns.filter(a => a.category === 'bed').reduce((sum, a) => sum + a.quantity, 0)
-      );
-      setMookataSmall(
-        currentAddOns.filter(a => a.category === 'mookata_small').reduce((sum, a) => sum + a.quantity, 0)
-      );
-      setMookataLarge(
-        currentAddOns.filter(a => a.category === 'mookata_large').reduce((sum, a) => sum + a.quantity, 0)
-      );
-      setBreakfast(
-        currentAddOns.filter(a => a.category === 'breakfast').reduce((sum, a) => sum + a.quantity, 0)
-      );
-      setCustomList(
-        currentAddOns.filter(a => a.category === 'custom' || a.category === 'drink')
-      );
-      setCustomName('');
-      setCustomPrice('');
-    }
-  }, [booking, isOpen]);
-
-  if (!isOpen || !booking) return null;
+  const [customList, setCustomList] = useState<AddOnItem[]>(() =>
+    initialAddOns.filter(a => a.category === 'custom' || a.category === 'drink')
+  );
 
   const handleAddCustom = () => {
     if (!customName || !customPrice || Number(customPrice) <= 0) return;

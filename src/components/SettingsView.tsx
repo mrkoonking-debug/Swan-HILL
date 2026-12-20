@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { 
   Settings, 
   Building2, 
@@ -38,19 +38,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveSettings,
 }) => {
   const [formData, setFormData] = useState<ResortSettings>(settings);
+  const [prevSettings, setPrevSettings] = useState<ResortSettings>(settings);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
-  // Sync settings when remote/parent changes, but preserve any user edits
-  useEffect(() => {
-    if (settings) {
-      setFormData(prev => ({
-        ...settings,
-        allowedEmails: settings.allowedEmails !== undefined ? settings.allowedEmails : (prev.allowedEmails || []),
-        staffList: settings.staffList !== undefined ? settings.staffList : (prev.staffList || []),
-      }));
-    }
-  }, [settings]);
+  // Sync settings when remote/parent changes, preserving fallback arrays
+  if (settings && settings !== prevSettings) {
+    setPrevSettings(settings);
+    setFormData(prev => ({
+      ...settings,
+      allowedEmails: settings.allowedEmails !== undefined ? settings.allowedEmails : (prev.allowedEmails || []),
+      staffList: settings.staffList !== undefined ? settings.staffList : (prev.staffList || []),
+    }));
+  }
 
   // Staff & Login Credentials Access Control
   const currentStaffList: StaffMember[] = formData.staffList || [];

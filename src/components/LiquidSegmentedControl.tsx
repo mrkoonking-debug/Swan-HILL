@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useLayoutEffect } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -34,7 +34,7 @@ export function LiquidSegmentedControl<T extends string>({
     ready: false,
   });
 
-  const updatePillPosition = () => {
+  const updatePillPosition = useCallback(() => {
     const activeIndex = options.findIndex((o) => o.value === value);
     const activeButton = buttonRefs.current[activeIndex];
     const container = containerRef.current;
@@ -52,11 +52,11 @@ export function LiquidSegmentedControl<T extends string>({
         ready: true,
       });
     }
-  };
+  }, [options, value]);
 
   useLayoutEffect(() => {
     updatePillPosition();
-  }, [value, options]);
+  }, [updatePillPosition]);
 
   useEffect(() => {
     const handleResize = () => updatePillPosition();
@@ -67,7 +67,7 @@ export function LiquidSegmentedControl<T extends string>({
       window.removeEventListener('resize', handleResize);
       clearTimeout(timeout);
     };
-  }, [value, options]);
+  }, [updatePillPosition]);
 
   // Clean, flat original styling dimensions
   const sizeClasses = {

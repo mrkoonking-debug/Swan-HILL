@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   X, 
   Check, 
@@ -52,6 +52,30 @@ const getCurrentTimeString = () => {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 };
 
+const generateGroupBookingCode = (checkInDateStr: string) => {
+  return `GRP-${checkInDateStr.replace(/-/g, '')}-${Math.floor(10 + Math.random() * 90)}`;
+};
+
+const createTimestampedId = (prefix: string, suffix?: string | number) => {
+  const base = `${prefix}-${Date.now()}`;
+  return suffix !== undefined ? `${base}-${suffix}` : base;
+};
+
+const createBookingAddOn = (
+  prefix: string,
+  name: string,
+  category: AddOnItem['category'],
+  price: number,
+  quantity: number
+): AddOnItem => ({
+  id: createTimestampedId(prefix),
+  name,
+  category,
+  price,
+  quantity,
+  createdAt: new Date().toISOString(),
+});
+
 export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   isOpen,
   onClose,
@@ -67,23 +91,79 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   prefillGroupBookingCode,
 }) => {
   useLockBodyScroll(isOpen);
+
+  if (!isOpen) return null;
+
+  const modalKey = `${prefillRoomId || ''}|${prefillDate || ''}|${prefillCheckOutDate || ''}|${prefillGuestName || ''}|${prefillGuestPhone || ''}|${prefillGroupId || ''}`;
+
+  return (
+    <NewBookingModalContent
+      key={modalKey}
+      onClose={onClose}
+      rooms={rooms}
+      bookings={bookings}
+      onAddBooking={onAddBooking}
+      prefillRoomId={prefillRoomId}
+      prefillDate={prefillDate}
+      prefillCheckOutDate={prefillCheckOutDate}
+      prefillGuestName={prefillGuestName}
+      prefillGuestPhone={prefillGuestPhone}
+      prefillGroupId={prefillGroupId}
+      prefillGroupBookingCode={prefillGroupBookingCode}
+    />
+  );
+};
+
+interface NewBookingModalContentProps {
+  onClose: () => void;
+  rooms: Room[];
+  bookings: Booking[];
+  onAddBooking: NewBookingModalProps['onAddBooking'];
+  prefillRoomId?: string;
+  prefillDate?: string;
+  prefillCheckOutDate?: string;
+  prefillGuestName?: string;
+  prefillGuestPhone?: string;
+  prefillGroupId?: string;
+  prefillGroupBookingCode?: string;
+}
+
+const NewBookingModalContent: React.FC<NewBookingModalContentProps> = ({
+  onClose,
+  rooms,
+  bookings,
+  onAddBooking,
+  prefillRoomId,
+  prefillDate,
+  prefillCheckOutDate,
+  prefillGuestName,
+  prefillGuestPhone,
+  prefillGroupId,
+  prefillGroupBookingCode,
+}) => {
   const defaultCheckIn = formatLocalDate(new Date());
-  const defaultCheckOut = shiftDateStr(defaultCheckIn, 1);
+  const initialCheckIn = prefillDate || defaultCheckIn;
+  const initialCheckOut = prefillDate
+    ? (prefillCheckOutDate || shiftDateStr(prefillDate, 1))
+    : shiftDateStr(defaultCheckIn, 1);
 
   // Guided Stepper (1 = Customer & Room, 2 = Add-ons & Payment)
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
 
-  const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
-  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>([]);
-  const [checkInDate, setCheckInDate] = useState(defaultCheckIn);
-  const [checkOutDate, setCheckOutDate] = useState(defaultCheckOut);
+  const [guestName, setGuestName] = useState(prefillGuestName || '');
+  const [guestPhone, setGuestPhone] = useState(prefillGuestPhone || '');
+  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>(() => {
+    if (prefillRoomId) return [prefillRoomId];
+    return rooms.length > 0 ? [rooms[0].id] : [];
+  });
+  const [checkInDate, setCheckInDate] = useState(initialCheckIn);
+  const [checkOutDate, setCheckOutDate] = useState(initialCheckOut);
   const [checkInTime, setCheckInTime] = useState('14:00');
   const [checkOutTime, setCheckOutTime] = useState('12:00');
   const [customPrice, setCustomPrice] = useState<string>('');
   const [autoCheckIn, setAutoCheckIn] = useState<boolean>(true);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('paid');
-  const [depositAmount, setDepositAmount] = useState<number>(0);
+  const [customDepositAmount, setDepositAmount] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
 
   // Add-ons state during booking
@@ -117,42 +197,11 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   const addOnsTotal = (extraBeds * 300) + (mookataSmall * 350) + (mookataLarge * 500) + (breakfast * 60);
   const grandTotal = roomBaseTotal + addOnsTotal;
 
-  useEffect(() => {
-    if (prefillRoomId) {
-      setSelectedRoomIds([prefillRoomId]);
-    } else if (selectedRoomIds.length === 0 && rooms.length > 0) {
-      setSelectedRoomIds([rooms[0].id]);
-    }
-    if (prefillGuestName) {
-      setGuestName(prefillGuestName);
-    }
-    if (prefillGuestPhone) {
-      setGuestPhone(prefillGuestPhone);
-    }
-    if (prefillDate) {
-      setCheckInDate(prefillDate);
-      if (prefillCheckOutDate) {
-        setCheckOutDate(prefillCheckOutDate);
-      } else {
-        setCheckOutDate(shiftDateStr(prefillDate, 1));
-      }
-    }
-    if (isOpen) {
-      setCurrentStep(1);
-      setCheckInTime('14:00');
-    }
-  }, [prefillRoomId, prefillDate, prefillCheckOutDate, prefillGuestName, prefillGuestPhone, isOpen, rooms]);
-
-  // Update default deposit (default to 50% instead of 100%)
-  useEffect(() => {
-    if (grandTotal > 0) {
-      if (depositAmount === 0 || depositAmount > grandTotal) {
-        setDepositAmount(Math.round(grandTotal * 0.5));
-      }
-    }
-  }, [grandTotal]);
-
-  if (!isOpen) return null;
+  // Derived deposit amount (defaults to 50% of grandTotal unless user specifies a valid amount)
+  const depositAmount =
+    customDepositAmount === null || customDepositAmount > grandTotal
+      ? Math.round(grandTotal * 0.5)
+      : customDepositAmount;
 
   // Deposit percentage calculations
   const effectivePaid = paymentStatus === 'paid' ? grandTotal : (paymentStatus === 'deposit' ? depositAmount : 0);
@@ -204,44 +253,16 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
 
     const addOnsList: AddOnItem[] = [];
     if (extraBeds > 0) {
-      addOnsList.push({
-        id: 'eb-' + Date.now(),
-        name: `ที่นอนเสริม (${extraBeds} ท่าน)`,
-        category: 'bed',
-        price: 300,
-        quantity: extraBeds,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createBookingAddOn('eb', `ที่นอนเสริม (${extraBeds} ท่าน)`, 'bed', 300, extraBeds));
     }
     if (mookataSmall > 0) {
-      addOnsList.push({
-        id: 'ms-' + Date.now(),
-        name: `หมูกระทะชุดเล็ก (${mookataSmall} ชุด)`,
-        category: 'mookata_small',
-        price: 350,
-        quantity: mookataSmall,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createBookingAddOn('ms', `หมูกระทะชุดเล็ก (${mookataSmall} ชุด)`, 'mookata_small', 350, mookataSmall));
     }
     if (mookataLarge > 0) {
-      addOnsList.push({
-        id: 'ml-' + Date.now(),
-        name: `หมูกระทะชุดใหญ่ (${mookataLarge} ชุด)`,
-        category: 'mookata_large',
-        price: 500,
-        quantity: mookataLarge,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createBookingAddOn('ml', `หมูกระทะชุดใหญ่ (${mookataLarge} ชุด)`, 'mookata_large', 500, mookataLarge));
     }
     if (breakfast > 0) {
-      addOnsList.push({
-        id: 'bf-' + Date.now(),
-        name: `อาหารเช้า (${breakfast} ท่าน)`,
-        category: 'breakfast',
-        price: 60,
-        quantity: breakfast,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createBookingAddOn('bf', `อาหารเช้า (${breakfast} ท่าน)`, 'breakfast', 60, breakfast));
     }
 
     const calculatedPaidAmount = paymentStatus === 'paid' 
@@ -255,7 +276,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       // Single Room Booking
       const singleRoom = selectedRooms[0];
       const newBooking: Booking = {
-        id: 'b-' + Date.now(),
+        id: createTimestampedId('b'),
         bookingCode: generateBookingCode(checkInDate),
         guestName: guestName.trim() || 'รอลูกค้าแจ้ง',
         guestPhone: guestPhone.trim() || '-',
@@ -283,8 +304,8 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       onAddBooking(newBooking);
     } else {
       // Multi-Room Group Booking!
-      const sharedGroupId = prefillGroupId || ('grp-' + Date.now());
-      const sharedGroupCode = prefillGroupBookingCode || (`GRP-${checkInDate.replace(/-/g, '')}-${Math.floor(10 + Math.random() * 90)}`);
+      const sharedGroupId = prefillGroupId || createTimestampedId('grp');
+      const sharedGroupCode = prefillGroupBookingCode || generateGroupBookingCode(checkInDate);
       const groupRoomNumbers = selectedRooms.map(r => r.roomNumber);
 
       const bookingsList: Booking[] = selectedRooms.map((room, index) => {
@@ -294,7 +315,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
         const roomPaidAmount = Math.round(calculatedPaidAmount * propShare);
 
         return {
-          id: 'b-' + Date.now() + '-' + index,
+          id: createTimestampedId('b', index),
           bookingCode: `${sharedGroupCode}-${room.roomNumber}`,
           guestName: guestName.trim() || 'รอลูกค้าแจ้ง',
           guestPhone: guestPhone.trim() || '-',
@@ -335,7 +356,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     setMookataSmall(0);
     setMookataLarge(0);
     setBreakfast(0);
-    setDepositAmount(0);
+    setDepositAmount(null);
     setSelectedRoomIds([]);
     setCurrentStep(1);
   };

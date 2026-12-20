@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, 
@@ -26,15 +26,58 @@ interface EditBookingModalProps {
   onSaveEdit: (updatedBooking: Booking, oldRoomId: string) => void;
 }
 
+const getInitialAddOnCounts = (booking: Booking) => {
+  let mL = 0;
+  let mS = 0;
+  let bf = 0;
+  let eb = 0;
+  booking.addOns?.forEach(a => {
+    if (a.category === 'mookata_large') mL += a.quantity;
+    else if (a.category === 'mookata_small') mS += a.quantity;
+    else if (a.category === 'breakfast') bf += a.quantity;
+    else if (a.category === 'bed') eb += a.quantity;
+  });
+  return { mL, mS, bf, eb };
+};
+
 export const EditBookingModal: React.FC<EditBookingModalProps> = ({
   booking,
   isOpen,
   onClose,
   rooms,
-  bookings: _bookings = [],
+  bookings,
   onSaveEdit,
 }) => {
   if (!isOpen || !booking) return null;
+
+  return (
+    <EditBookingModalContent
+      key={booking.id}
+      booking={booking}
+      onClose={onClose}
+      rooms={rooms}
+      bookings={bookings}
+      onSaveEdit={onSaveEdit}
+    />
+  );
+};
+
+interface EditBookingModalContentProps {
+  booking: Booking;
+  onClose: () => void;
+  rooms: Room[];
+  bookings?: Booking[];
+  onSaveEdit: EditBookingModalProps['onSaveEdit'];
+}
+
+const EditBookingModalContent: React.FC<EditBookingModalContentProps> = ({
+  booking,
+  onClose,
+  rooms,
+  bookings: _bookings = [],
+  onSaveEdit,
+}) => {
+  const initialAddOns = getInitialAddOnCounts(booking);
 
   const [guestName, setGuestName] = useState(booking.guestName);
   const [guestPhone, setGuestPhone] = useState(booking.guestPhone);
@@ -49,42 +92,10 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
   const [specialRequests, setSpecialRequests] = useState(booking.specialRequests || '');
   
   // Add-ons
-  const [mookataLargeQty, setMookataLargeQty] = useState(0);
-  const [mookataSmallQty, setMookataSmallQty] = useState(0);
-  const [breakfastQty, setBreakfastQty] = useState(0);
-  const [extraBedQty, setExtraBedQty] = useState(0);
-
-  useEffect(() => {
-    if (booking) {
-      setGuestName(booking.guestName);
-      setGuestPhone(booking.guestPhone);
-      setTotalGuests(booking.totalGuests || 2);
-      setSelectedRoomId(booking.roomId);
-      setCheckInDate(booking.checkInDate);
-      setCheckOutDate(booking.checkOutDate);
-      setCheckInTime(booking.checkInTime || '14:00');
-      setCheckOutTime(booking.checkOutTime || '12:00');
-      setRoomPrice(booking.roomPrice);
-      setPaidAmount(booking.paidAmount || 0);
-      setSpecialRequests(booking.specialRequests || '');
-
-      // Load initial add-ons count
-      let mL = 0;
-      let mS = 0;
-      let bf = 0;
-      let eb = 0;
-      booking.addOns?.forEach(a => {
-        if (a.category === 'mookata_large') mL += a.quantity;
-        else if (a.category === 'mookata_small') mS += a.quantity;
-        else if (a.category === 'breakfast') bf += a.quantity;
-        else if (a.category === 'bed') eb += a.quantity;
-      });
-      setMookataLargeQty(mL);
-      setMookataSmallQty(mS);
-      setBreakfastQty(bf);
-      setExtraBedQty(eb);
-    }
-  }, [booking]);
+  const [mookataLargeQty, setMookataLargeQty] = useState(initialAddOns.mL);
+  const [mookataSmallQty, setMookataSmallQty] = useState(initialAddOns.mS);
+  const [breakfastQty, setBreakfastQty] = useState(initialAddOns.bf);
+  const [extraBedQty, setExtraBedQty] = useState(initialAddOns.eb);
 
   // Selected Room Details
   const currentSelectedRoom = rooms.find(r => r.id === selectedRoomId) || rooms.find(r => r.roomNumber === booking.roomNumber);

@@ -16,6 +16,16 @@ interface AuthPageProps {
   onLoginSuccess?: () => void;
 }
 
+const getCachedAuthSettings = () => {
+  try {
+    const localSettings = localStorage.getItem('swanhill_settings_v1');
+    if (localSettings) {
+      return JSON.parse(localSettings) as Partial<ResortSettings>;
+    }
+  } catch {}
+  return null;
+};
+
 export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   // Prioritize Phone + PIN as default method (easier for elderly staff)
   const [method, setMethod] = useState<'phone_pin' | 'email'>('phone_pin');
@@ -33,9 +43,24 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   // UI States
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [staffList, setStaffList] = useState<StaffMember[]>(initialSettings.staffList || []);
-  const [allowedEmails, setAllowedEmails] = useState<string[]>(initialSettings.allowedEmails || []);
-  const [allowGoogleLogin, setAllowGoogleLogin] = useState<boolean>(true);
+  const [staffList, setStaffList] = useState<StaffMember[]>(() => {
+    const cached = getCachedAuthSettings();
+    if (cached?.staffList && Array.isArray(cached.staffList) && cached.staffList.length > 0) {
+      return cached.staffList;
+    }
+    return initialSettings.staffList || [];
+  });
+  const [allowedEmails, setAllowedEmails] = useState<string[]>(() => {
+    const cached = getCachedAuthSettings();
+    if (cached?.allowedEmails && Array.isArray(cached.allowedEmails)) {
+      return cached.allowedEmails;
+    }
+    return initialSettings.allowedEmails || [];
+  });
+  const [allowGoogleLogin, setAllowGoogleLogin] = useState<boolean>(() => {
+    const cached = getCachedAuthSettings();
+    return cached?.allowGoogleLogin !== undefined ? cached.allowGoogleLogin : true;
+  });
 
 // One-way SHA-256 cryptographic hash for master owner verification (zero plaintext in code)
 const MASTER_AUTH_HASH = '353d93b070e3a064c4bb0178dca5c44cd1fd873c5a3d1482573b4d7f300647f0';
@@ -54,24 +79,7 @@ async function computeSha256Hex(text: string): Promise<string> {
 
   // Realtime subscribe to latest staff list & email whitelist from Firestore
   useEffect(() => {
-    // 1. Initial load from localStorage for instant offline access
-    const localSettings = localStorage.getItem('swanhill_settings_v1');
-    if (localSettings) {
-      try {
-        const parsed = JSON.parse(localSettings);
-        if (parsed.staffList && Array.isArray(parsed.staffList) && parsed.staffList.length > 0) {
-          setStaffList(parsed.staffList);
-        }
-        if (parsed.allowedEmails && Array.isArray(parsed.allowedEmails)) {
-          setAllowedEmails(parsed.allowedEmails);
-        }
-        if (parsed.allowGoogleLogin !== undefined) {
-          setAllowGoogleLogin(parsed.allowGoogleLogin);
-        }
-      } catch {}
-    }
-
-    // 2. Realtime listener from Firestore
+    // Realtime listener from Firestore
     try {
       const docRef = doc(db, 'settings', 'resort_config');
       const unsubscribe = onSnapshot(docRef, (docSnap) => {

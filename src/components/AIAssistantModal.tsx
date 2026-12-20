@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Sparkles, 
@@ -45,6 +45,21 @@ interface AIAssistantModalProps {
   onOpenReceipt?: (booking: Booking) => void;
 }
 
+const createAddOnItem = (
+  prefix: string,
+  name: string,
+  category: AddOnItem['category'],
+  price: number,
+  quantity: number
+): AddOnItem => ({
+  id: `${prefix}-${Date.now()}`,
+  name,
+  category,
+  price,
+  quantity,
+  createdAt: new Date().toISOString(),
+});
+
 export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   isOpen,
   onClose,
@@ -56,6 +71,37 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 }) => {
   useLockBodyScroll(isOpen);
 
+  if (!isOpen) return null;
+
+  return (
+    <AIAssistantModalContent
+      onClose={onClose}
+      rooms={rooms}
+      bookings={bookings}
+      onAddBooking={onAddBooking}
+      onOpenNewBookingWithPrefill={onOpenNewBookingWithPrefill}
+      onOpenReceipt={onOpenReceipt}
+    />
+  );
+};
+
+interface AIAssistantModalContentProps {
+  onClose: () => void;
+  rooms: Room[];
+  bookings: Booking[];
+  onAddBooking: AIAssistantModalProps['onAddBooking'];
+  onOpenNewBookingWithPrefill?: AIAssistantModalProps['onOpenNewBookingWithPrefill'];
+  onOpenReceipt?: AIAssistantModalProps['onOpenReceipt'];
+}
+
+const AIAssistantModalContent: React.FC<AIAssistantModalContentProps> = ({
+  onClose,
+  rooms,
+  bookings,
+  onAddBooking,
+  onOpenNewBookingWithPrefill,
+  onOpenReceipt,
+}) => {
   // Active Tab: 'form' (Quick Form with clear fields) or 'bullet' (Bullet Point template / LINE chat paste)
   const [activeTab, setActiveTab] = useState<'form' | 'bullet'>('form');
 
@@ -85,17 +131,6 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 
   // --- SAVED SUCCESS STATE ---
   const [lastCreatedBookings, setLastCreatedBookings] = useState<Booking[] | null>(null);
-
-  // Reset when modal is reopened
-  useEffect(() => {
-    if (isOpen) {
-      setLastCreatedBookings(null);
-      setTextFeedbackMessage(null);
-      setParsedResult(null);
-    }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
 
   // Active bookings filter (exclude cancelled & checked_out)
   const activeBookings = bookings.filter(b => !b.deletedAt && b.status !== 'cancelled' && b.status !== 'checked_out');
@@ -155,44 +190,16 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 
     const addOnsList: AddOnItem[] = [];
     if (formMookataLarge > 0) {
-      addOnsList.push({
-        id: 'ml-' + Date.now(),
-        name: `หมูกระทะชุดใหญ่ (${formMookataLarge} ชุด)`,
-        category: 'mookata_large',
-        price: 500,
-        quantity: formMookataLarge,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createAddOnItem('ml', `หมูกระทะชุดใหญ่ (${formMookataLarge} ชุด)`, 'mookata_large', 500, formMookataLarge));
     }
     if (formMookataSmall > 0) {
-      addOnsList.push({
-        id: 'ms-' + Date.now(),
-        name: `หมูกระทะชุดเล็ก (${formMookataSmall} ชุด)`,
-        category: 'mookata_small',
-        price: 350,
-        quantity: formMookataSmall,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createAddOnItem('ms', `หมูกระทะชุดเล็ก (${formMookataSmall} ชุด)`, 'mookata_small', 350, formMookataSmall));
     }
     if (formExtraBeds > 0) {
-      addOnsList.push({
-        id: 'eb-' + Date.now(),
-        name: `ที่นอนเสริม (${formExtraBeds} ท่าน)`,
-        category: 'bed',
-        price: 300,
-        quantity: formExtraBeds,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createAddOnItem('eb', `ที่นอนเสริม (${formExtraBeds} ท่าน)`, 'bed', 300, formExtraBeds));
     }
     if (formBreakfast > 0) {
-      addOnsList.push({
-        id: 'bf-' + Date.now(),
-        name: `อาหารเช้า (${formBreakfast} ท่าน)`,
-        category: 'breakfast',
-        price: 60,
-        quantity: formBreakfast,
-        createdAt: new Date().toISOString()
-      });
+      addOnsList.push(createAddOnItem('bf', `อาหารเช้า (${formBreakfast} ท่าน)`, 'breakfast', 60, formBreakfast));
     }
 
     const intent: ParsedBookingIntent = {

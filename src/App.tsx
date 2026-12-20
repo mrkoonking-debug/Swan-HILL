@@ -1159,9 +1159,28 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
   );
 };
 
+const getSavedStaffUser = (): AuthUser | null => {
+  const savedStaff = localStorage.getItem('swanhill_staff_session') || sessionStorage.getItem('swanhill_staff_session');
+  if (savedStaff) {
+    try {
+      const staffData = JSON.parse(savedStaff);
+      return {
+        uid: staffData.id || `staff-${staffData.phone}`,
+        email: `${staffData.phone} (${staffData.name})`,
+        displayName: staffData.name,
+        phone: staffData.phone,
+        role: staffData.role,
+      };
+    } catch {
+      localStorage.removeItem('swanhill_staff_session');
+    }
+  }
+  return null;
+};
+
 export function App() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(() => getSavedStaffUser());
+  const [loading, setLoading] = useState<boolean>(() => getSavedStaffUser() === null);
 
   const isEmailAuthorized = (emailToCheck?: string | null): boolean => {
     if (!emailToCheck) return false;
@@ -1235,8 +1254,6 @@ export function App() {
   };
 
   useEffect(() => {
-    checkAuth();
-
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       const savedStaff = localStorage.getItem('swanhill_staff_session') || sessionStorage.getItem('swanhill_staff_session');
       if (savedStaff) {

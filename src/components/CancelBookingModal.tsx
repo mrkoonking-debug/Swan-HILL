@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, 
@@ -37,6 +37,27 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
 }) => {
   if (!isOpen || !booking) return null;
 
+  return (
+    <CancelBookingModalContent
+      key={booking.id}
+      booking={booking}
+      onClose={onClose}
+      onConfirmCancel={onConfirmCancel}
+    />
+  );
+};
+
+interface CancelBookingModalContentProps {
+  booking: Booking;
+  onClose: () => void;
+  onConfirmCancel: CancelBookingModalProps['onConfirmCancel'];
+}
+
+const CancelBookingModalContent: React.FC<CancelBookingModalContentProps> = ({
+  booking,
+  onClose,
+  onConfirmCancel,
+}) => {
   const paidAmount = booking.paidAmount || 0;
   
   // Refund states
@@ -46,17 +67,6 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
   const [reason, setReason] = useState<string>('ลูกค้าแจ้งเปลี่ยนใจ');
   const [customReason, setCustomReason] = useState<string>('');
   const [note, setNote] = useState<string>('');
-
-  useEffect(() => {
-    if (booking) {
-      const p = booking.paidAmount || 0;
-      setRefundType(p > 0 ? 'full' : 'none');
-      setCustomRefundAmount(p.toString());
-      setReason('ลูกค้าแจ้งเปลี่ยนใจ');
-      setCustomReason('');
-      setNote('');
-    }
-  }, [booking]);
 
   const calculateActualRefund = (): number => {
     if (paidAmount <= 0 || refundType === 'none') return 0;

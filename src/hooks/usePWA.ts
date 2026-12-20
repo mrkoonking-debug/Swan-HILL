@@ -10,36 +10,32 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
+const detectStandalone = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+    document.referrer.includes('android-app://')
+  );
+};
+
+const detectIOS = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
+};
+
 export function usePWA() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstallable, setIsInstallable] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
+  const [isIOS] = useState<boolean>(() => detectIOS());
+  const [isInstallable, setIsInstallable] = useState<boolean>(
+    () => detectIOS() && !detectStandalone()
+  );
   const [needRefresh, setNeedRefresh] = useState(false);
   const [isOfflineReady, setIsOfflineReady] = useState(false);
   const [showIOSModal, setShowIOSModal] = useState(false);
 
   useEffect(() => {
-    // Check if already running as installed standalone PWA
-    const checkStandalone = () => {
-      const standalone =
-        window.matchMedia('(display-mode: standalone)').matches ||
-        (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-        document.referrer.includes('android-app://');
-      setIsInstalled(standalone);
-    };
-    checkStandalone();
-
-    // Detect iOS
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isAppleDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isAppleDevice);
-
-    // If iOS and not standalone, it is installable via Safari Share Menu
-    if (isAppleDevice && !window.matchMedia('(display-mode: standalone)').matches) {
-      setIsInstallable(true);
-    }
-
     // Chrome/Android/Desktop install prompt
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
