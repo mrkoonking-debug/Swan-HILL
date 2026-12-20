@@ -28,6 +28,7 @@ import { PosCheckoutView } from './views/PosCheckoutView';
 import { PosStockView } from './views/PosStockView';
 import { PosDebtorsView } from './views/PosDebtorsView';
 import { PosShiftView } from './views/PosShiftView';
+import { PosFinanceView } from './views/PosFinanceView';
 
 interface PosAppProps {
   user: AuthUser;
@@ -39,7 +40,7 @@ const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: strin
   { id: 'stock', label: 'สต็อก & ตัดจ่าย', icon: ArrowLeftRight, ready: true },
   { id: 'debtors', label: 'ลงบิล / ลูกหนี้', icon: Users, ready: true },
   { id: 'shift', label: 'ปิดกะนับเงินสด', icon: Clock, ready: true },
-  { id: 'finance', label: 'เงินทุน & กำไร', icon: Wallet, ready: false, phase: 'Phase 4' },
+  { id: 'finance', label: 'เงินทุน & กำไร', icon: Wallet, ready: true },
 ];
 
 export const PosApp: React.FC<PosAppProps> = ({ user }) => {
@@ -238,12 +239,10 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               userName={user.displayName || user.email || 'พนักงาน'}
             />
           ) : (
-            <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-10 text-center space-y-2 max-w-lg mx-auto mt-8">
-              <p className="text-base font-semibold text-[#1d1d1f]">{currentNav.label}</p>
-              <p className="text-xs text-[#86868b]">
-                โมดูลนี้จะเปิดใช้งานใน {currentNav.phase}
-              </p>
-            </div>
+            <PosFinanceView
+              isOnline={isOnline}
+              userName={user.displayName || user.email || 'พนักงาน'}
+            />
           )}
         </main>
       </div>

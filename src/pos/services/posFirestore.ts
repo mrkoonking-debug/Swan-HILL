@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -19,9 +20,12 @@ import {
 import { db } from '../../lib/firebase';
 import { formatLocalDate } from '../../utils/dateUtils';
 import type {
+  PosCapitalLoan,
+  PosCapitalLoanTransaction,
   PosDailySummary,
   PosDebtor,
   PosDebtPayment,
+  PosExpense,
   PosPaymentMethod,
   PosProduct,
   PosSale,
@@ -29,6 +33,7 @@ import type {
   PosShift,
   PosStockMovement,
   PosStockMovementType,
+  PosStoreWallet,
 } from '../types';
 
 export const POS_COL = {
@@ -961,6 +966,18 @@ export const recordStockAdjustment = async (
     );
   }
 
+  // Track non-sale write-off cost (expired / damaged / internal_use) in daily summary for honest Net Profit
+  if (input.type !== 'adjust' && costValueDelta < 0) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, dateKey),
+      {
+        dateKey,
+        totalWriteOffCost: increment(round2(Math.abs(costValueDelta))),
+      },
+      { merge: true }
+    );
+  }
+
   await commitBatchOfflineSafe(batch);
 };
 
@@ -1215,4 +1232,433 @@ export const closePosShift = async (input: {
     return;
   }
   await updateDoc(ref, patch);
+};
+
+// ===== Phase 4: Capital Loans, Expenses, Profit Dashboard & Recalculate Wallet =====
+
+export const subscribeToPosStoreWallet = (
+  onUpdate: (wallet: PosStoreWallet) => void
+) => {
+  return onSnapshot(
+    doc(db, POS_COL.storeWallet, 'main'),
+    (snap) => {
+      const data = snap.exists() ? (snap.data() as Partial<PosStoreWallet>) : {};
+      onUpdate({
+        cashBalance: round2(data.cashBalance ?? 0),
+        bankBalance: round2(data.bankBalance ?? 0),
+        totalInventoryCostValue: round2(data.totalInventoryCostValue ?? 0),
+        totalReceivables: round2(data.totalReceivables ?? 0),
+        totalLoanOutstanding: round2(data.totalLoanOutstanding ?? 0),
+        updatedAt: data.updatedAt,
+      });
+    },
+    (err) => {
+      console.warn('[POS] wallet listener warning:', err);
+    }
+  );
+};
+
+export interface RecalculateWalletResult {
+  totalInventoryCostValue: number;
+  totalReceivables: number;
+  totalLoanOutstanding: number;
+}
+
+export const recalculatePosStoreWallet = async (): Promise<RecalculateWalletResult> => {
+  if (!isOnlineNow()) {
+    throw new Error(
+      'กำลัง Offline ไม่สามารถคำนวณยอด Wallet ใหม่ได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน'
+    );
+  }
+
+  const [productsSnap, debtorsSnap, loansSnap] = await Promise.all([
+    getDocs(collection(db, POS_COL.products)),
+    getDocs(collection(db, POS_COL.debtors)),
+    getDocs(collection(db, POS_COL.capitalLoans)),
+  ]);
+
+  let totalInventoryCostValue = 0;
+  productsSnap.forEach((docSnap) => {
+    const p = docSnap.data() as PosProduct;
+    totalInventoryCostValue +=
+      Math.max(0, p.stockQty || 0) * Math.max(0, p.costAvg || 0);
+  });
+
+  let totalReceivables = 0;
+  debtorsSnap.forEach((docSnap) => {
+    const d = docSnap.data() as PosDebtor;
+    totalReceivables += Math.max(0, d.balance || 0);
+  });
+
+  let totalLoanOutstanding = 0;
+  loansSnap.forEach((docSnap) => {
+    const l = docSnap.data() as PosCapitalLoan;
+    totalLoanOutstanding += Math.max(0, l.remainingAmount || 0);
+  });
+
+  const result: RecalculateWalletResult = {
+    totalInventoryCostValue: round2(totalInventoryCostValue),
+    totalReceivables: round2(totalReceivables),
+    totalLoanOutstanding: round2(totalLoanOutstanding),
+  };
+
+  await setDoc(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      ...result,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+
+  return result;
+};
+
+export const subscribeToMonthDailySummaries = (
+  monthPrefix: string,
+  onUpdate: (summaries: PosDailySummary[]) => void
+) => {
+  const q = query(
+    collection(db, POS_COL.dailySummaries),
+    where('dateKey', '>=', `${monthPrefix}-01`),
+    where('dateKey', '<=', `${monthPrefix}-31`)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosDailySummary[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosDailySummary);
+      });
+      list.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] month summaries listener warning:', err);
+    }
+  );
+};
+
+export const subscribeToPosCapitalLoans = (
+  onUpdate: (loans: PosCapitalLoan[]) => void
+) => {
+  return onSnapshot(
+    collection(db, POS_COL.capitalLoans),
+    (snapshot) => {
+      const list: PosCapitalLoan[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosCapitalLoan);
+      });
+      list.sort((a, b) => {
+        const diff = (b.remainingAmount || 0) - (a.remainingAmount || 0);
+        if (diff !== 0) return diff;
+        return a.lenderName.localeCompare(b.lenderName, 'th');
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] capital loans listener warning:', err);
+    }
+  );
+};
+
+export interface RecordCapitalLoanTxInput {
+  existingLoan?: PosCapitalLoan;
+  lenderName: string;
+  type: 'borrow' | 'repay';
+  amount: number;
+  method: 'cash' | 'transfer';
+  note?: string;
+  userName: string;
+}
+
+export const recordCapitalLoanTransaction = async (
+  input: RecordCapitalLoanTxInput
+): Promise<void> => {
+  const cleanName = input.lenderName.trim();
+  if (!cleanName) {
+    throw new Error('กรุณาระบุชื่อผู้ให้ยืมลงทุน');
+  }
+  const cleanAmount = round2(input.amount);
+  if (Number.isNaN(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+  }
+
+  if (input.type === 'repay') {
+    if (!input.existingLoan) {
+      throw new Error('ไม่พบรายการเงินยืมที่จะคืน');
+    }
+    const remaining = round2(input.existingLoan.remainingAmount || 0);
+    if (cleanAmount > round2(remaining + 0.01)) {
+      throw new Error('ยอดคืนทุนมากกว่ายอดเงินยืมคงค้าง');
+    }
+  }
+
+  const now = new Date().toISOString();
+  const cleanNote = input.note?.trim();
+  const isCash = input.method === 'cash';
+  const isBorrow = input.type === 'borrow';
+
+  const txItem: PosCapitalLoanTransaction = {
+    id: `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    type: input.type,
+    amount: cleanAmount,
+    method: input.method,
+    ...(cleanNote ? { note: cleanNote } : {}),
+    createdBy: input.userName,
+    createdAt: now,
+  };
+
+  const docId = input.existingLoan
+    ? input.existingLoan.id
+    : `loan-${sanitizeDocId(cleanName)}`;
+  const loanRef = doc(db, POS_COL.capitalLoans, docId);
+  const walletRef = doc(db, POS_COL.storeWallet, 'main');
+
+  const batch = writeBatch(db);
+
+  if (isBorrow) {
+    batch.set(
+      loanRef,
+      {
+        id: docId,
+        lenderName: input.existingLoan?.lenderName || cleanName,
+        borrowedAmount: increment(cleanAmount),
+        repaidAmount: increment(0),
+        remainingAmount: increment(cleanAmount),
+        transactions: arrayUnion(txItem),
+        updatedAt: now,
+        ...(cleanNote && !input.existingLoan ? { note: cleanNote } : {}),
+      },
+      { merge: true }
+    );
+  } else {
+    batch.set(
+      loanRef,
+      {
+        repaidAmount: increment(cleanAmount),
+        remainingAmount: increment(-cleanAmount),
+        transactions: arrayUnion(txItem),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  const signedCashDelta = isBorrow ? cleanAmount : -cleanAmount;
+  batch.set(
+    walletRef,
+    {
+      totalLoanOutstanding: increment(signedCashDelta),
+      ...(isCash
+        ? { cashBalance: increment(signedCashDelta) }
+        : { bankBalance: increment(signedCashDelta) }),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export const subscribeToPosExpenses = (
+  onUpdate: (expenses: PosExpense[]) => void,
+  maxItems = 100
+) => {
+  const q = query(
+    collection(db, POS_COL.expenses),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PosExpense[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosExpense);
+      });
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('[POS] expenses listener warning:', err);
+    }
+  );
+};
+
+export interface AddPosExpenseInput {
+  category: string;
+  title: string;
+  amount: number;
+  paymentMethod: 'cash' | 'transfer';
+  dateKey?: string;
+  note?: string;
+  userName: string;
+}
+
+export const addPosExpense = async (
+  input: AddPosExpenseInput
+): Promise<PosExpense> => {
+  const cleanTitle = input.title.trim();
+  if (!cleanTitle) {
+    throw new Error('กรุณากรอกชื่อรายการค่าใช้จ่าย');
+  }
+  const cleanAmount = round2(input.amount);
+  if (Number.isNaN(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = input.dateKey || formatLocalDate(nowDate);
+  const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanNote = input.note?.trim();
+  const isCash = input.paymentMethod === 'cash';
+
+  const expenseDoc: PosExpense = {
+    id,
+    dateKey,
+    category: input.category,
+    title: cleanTitle,
+    amount: cleanAmount,
+    paymentMethod: input.paymentMethod,
+    ...(cleanNote ? { note: cleanNote } : {}),
+    createdBy: input.userName,
+    createdAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.expenses, id), expenseDoc);
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, dateKey),
+    {
+      dateKey,
+      totalExpenses: increment(cleanAmount),
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      ...(isCash
+        ? { cashBalance: increment(-cleanAmount) }
+        : { bankBalance: increment(-cleanAmount) }),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+  return expenseDoc;
+};
+
+export interface UpdatePosExpensePatch {
+  category: string;
+  title: string;
+  amount: number;
+  paymentMethod: 'cash' | 'transfer';
+  note?: string;
+}
+
+export const updatePosExpense = async (
+  oldExpense: PosExpense,
+  patch: UpdatePosExpensePatch
+): Promise<void> => {
+  const cleanTitle = patch.title.trim();
+  if (!cleanTitle) {
+    throw new Error('กรุณากรอกชื่อรายการค่าใช้จ่าย');
+  }
+  const newAmount = round2(patch.amount);
+  if (Number.isNaN(newAmount) || newAmount <= 0) {
+    throw new Error('กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+  }
+
+  const now = new Date().toISOString();
+  const cleanNote = patch.note?.trim();
+  const oldAmount = round2(oldExpense.amount);
+  const amountDiff = round2(newAmount - oldAmount);
+
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, POS_COL.expenses, oldExpense.id),
+    {
+      category: patch.category,
+      title: cleanTitle,
+      amount: newAmount,
+      paymentMethod: patch.paymentMethod,
+      ...(cleanNote ? { note: cleanNote } : { note: '' }),
+    },
+    { merge: true }
+  );
+
+  if (amountDiff !== 0) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, oldExpense.dateKey),
+      {
+        dateKey: oldExpense.dateKey,
+        totalExpenses: increment(amountDiff),
+      },
+      { merge: true }
+    );
+  }
+
+  if (oldExpense.paymentMethod === patch.paymentMethod) {
+    if (amountDiff !== 0) {
+      batch.set(
+        doc(db, POS_COL.storeWallet, 'main'),
+        {
+          ...(patch.paymentMethod === 'cash'
+            ? { cashBalance: increment(-amountDiff) }
+            : { bankBalance: increment(-amountDiff) }),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  } else {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        ...(oldExpense.paymentMethod === 'cash'
+          ? { cashBalance: increment(oldAmount), bankBalance: increment(-newAmount) }
+          : { bankBalance: increment(oldAmount), cashBalance: increment(-newAmount) }),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export const deletePosExpense = async (expense: PosExpense): Promise<void> => {
+  const now = new Date().toISOString();
+  const cleanAmount = round2(expense.amount);
+  const isCash = expense.paymentMethod === 'cash';
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, POS_COL.expenses, expense.id));
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, expense.dateKey),
+    {
+      dateKey: expense.dateKey,
+      totalExpenses: increment(-cleanAmount),
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      ...(isCash
+        ? { cashBalance: increment(cleanAmount) }
+        : { bankBalance: increment(cleanAmount) }),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
 };

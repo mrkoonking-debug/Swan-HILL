@@ -1,0 +1,1168 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  Pencil,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Trash2,
+  TrendingUp,
+  Users,
+  Wallet,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import {
+  formatLocalDate,
+  formatThaiDate,
+  THAI_MONTHS_FULL,
+} from '../../utils/dateUtils';
+import {
+  addPosExpense,
+  deletePosExpense,
+  recalculatePosStoreWallet,
+  recordCapitalLoanTransaction,
+  round2,
+  subscribeToMonthDailySummaries,
+  subscribeToPosCapitalLoans,
+  subscribeToPosExpenses,
+  subscribeToPosStoreWallet,
+  updatePosExpense,
+} from '../services/posFirestore';
+import {
+  POS_EXPENSE_CATEGORIES,
+  type PosCapitalLoan,
+  type PosDailySummary,
+  type PosExpense,
+  type PosStoreWallet,
+} from '../types';
+
+interface PosFinanceViewProps {
+  isOnline: boolean;
+  userName: string;
+}
+
+const formatMoney = (val: number): string =>
+  val.toLocaleString('th-TH', {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+const formatMonthLabel = (ym: string): string => {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return ym;
+  return `${THAI_MONTHS_FULL[m - 1] || ''} ${y + 543}`;
+};
+
+const formatTimeShort = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${formatThaiDate(d)} ${String(d.getHours()).padStart(2, '0')}:${String(
+    d.getMinutes()
+  ).padStart(2, '0')}`;
+};
+
+const DEFAULT_WALLET: PosStoreWallet = {
+  cashBalance: 0,
+  bankBalance: 0,
+  totalInventoryCostValue: 0,
+  totalReceivables: 0,
+  totalLoanOutstanding: 0,
+};
+
+export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
+  isOnline,
+  userName,
+}) => {
+  const todayKey = formatLocalDate(new Date());
+  const defaultMonth = todayKey.slice(0, 7);
+
+  const [subTab, setSubTab] = useState<'dashboard' | 'capital' | 'expenses'>(
+    'dashboard'
+  );
+  const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
+
+  const [wallet, setWallet] = useState<PosStoreWallet>(DEFAULT_WALLET);
+  const [monthSummaries, setMonthSummaries] = useState<PosDailySummary[]>([]);
+  const [loans, setLoans] = useState<PosCapitalLoan[]>([]);
+  const [expenses, setExpenses] = useState<PosExpense[]>([]);
+
+  const [isRecalculating, setIsRecalculating] = useState(false);
+
+  // Borrow form state
+  const [borrowLenderName, setBorrowLenderName] = useState('');
+  const [borrowAmount, setBorrowAmount] = useState('');
+  const [borrowMethod, setBorrowMethod] = useState<'cash' | 'transfer'>('transfer');
+  const [borrowNote, setBorrowNote] = useState('');
+  const [isSavingBorrow, setIsSavingBorrow] = useState(false);
+
+  // Repay loan modal
+  const [repayTarget, setRepayTarget] = useState<PosCapitalLoan | null>(null);
+  const [repayAmount, setRepayAmount] = useState('');
+  const [repayMethod, setRepayMethod] = useState<'cash' | 'transfer'>('transfer');
+  const [repayNote, setRepayNote] = useState('');
+  const [isSavingRepay, setIsSavingRepay] = useState(false);
+
+  // Expense form state (add / edit)
+  const [editingExpense, setEditingExpense] = useState<PosExpense | null>(null);
+  const [expCategory, setExpCategory] = useState<string>(POS_EXPENSE_CATEGORIES[0]);
+  const [expTitle, setExpTitle] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expMethod, setExpMethod] = useState<'cash' | 'transfer'>('cash');
+  const [expNote, setExpNote] = useState('');
+  const [isSavingExpense, setIsSavingExpense] = useState(false);
+  const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<PosExpense | null>(
+    null
+  );
+  const [isDeletingExpense, setIsDeletingExpense] = useState(false);
+
+  // Toast
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, text });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3400);
+  };
+
+  useEffect(() => {
+    const unsubWallet = subscribeToPosStoreWallet(setWallet);
+    const unsubLoans = subscribeToPosCapitalLoans(setLoans);
+    const unsubExpenses = subscribeToPosExpenses(setExpenses, 100);
+    return () => {
+      unsubWallet();
+      unsubLoans();
+      unsubExpenses();
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubMonth = subscribeToMonthDailySummaries(
+      selectedMonth,
+      setMonthSummaries
+    );
+    return () => unsubMonth();
+  }, [selectedMonth]);
+
+  // Store Health Formula: (Cash + Bank + Inventory Cost + Receivables) - Loan Outstanding
+  const storeHealth = useMemo(() => {
+    const totalAssets = round2(
+      wallet.cashBalance +
+        wallet.bankBalance +
+        wallet.totalInventoryCostValue +
+        wallet.totalReceivables
+    );
+    const netWorth = round2(totalAssets - wallet.totalLoanOutstanding);
+    return { totalAssets, netWorth };
+  }, [wallet]);
+
+  // Today P&L (from daily summaries only — zero full bill scans)
+  const todayPnl = useMemo(() => {
+    const d = monthSummaries.find((s) => s.dateKey === todayKey);
+    const totalSales = round2(d?.totalSales ?? 0);
+    const totalCogs = round2(d?.totalCogs ?? 0);
+    const totalExpenses = round2(d?.totalExpenses ?? 0);
+    const totalWriteOff = round2(d?.totalWriteOffCost ?? 0);
+    const grossProfit = round2(totalSales - totalCogs);
+    const netProfit = round2(grossProfit - totalExpenses - totalWriteOff);
+    return {
+      totalSales,
+      totalCogs,
+      totalExpenses,
+      totalWriteOff,
+      grossProfit,
+      netProfit,
+      salesCount: d?.salesCount ?? 0,
+    };
+  }, [monthSummaries, todayKey]);
+
+  // Monthly P&L
+  const monthPnl = useMemo(() => {
+    let totalSales = 0;
+    let totalCogs = 0;
+    let totalExpenses = 0;
+    let totalWriteOff = 0;
+    let salesCount = 0;
+    monthSummaries.forEach((d) => {
+      totalSales += d.totalSales ?? 0;
+      totalCogs += d.totalCogs ?? 0;
+      totalExpenses += d.totalExpenses ?? 0;
+      totalWriteOff += d.totalWriteOffCost ?? 0;
+      salesCount += d.salesCount ?? 0;
+    });
+    const cleanSales = round2(totalSales);
+    const cleanCogs = round2(totalCogs);
+    const cleanExpenses = round2(totalExpenses);
+    const cleanWriteOff = round2(totalWriteOff);
+    const grossProfit = round2(cleanSales - cleanCogs);
+    const netProfit = round2(grossProfit - cleanExpenses - cleanWriteOff);
+    return {
+      totalSales: cleanSales,
+      totalCogs: cleanCogs,
+      totalExpenses: cleanExpenses,
+      totalWriteOff: cleanWriteOff,
+      grossProfit,
+      netProfit,
+      salesCount,
+    };
+  }, [monthSummaries]);
+
+  const loanStats = useMemo(() => {
+    let borrowed = 0;
+    let repaid = 0;
+    let remaining = 0;
+    loans.forEach((l) => {
+      borrowed += l.borrowedAmount || 0;
+      repaid += l.repaidAmount || 0;
+      remaining += l.remainingAmount || 0;
+    });
+    return {
+      borrowed: round2(borrowed),
+      repaid: round2(repaid),
+      remaining: round2(remaining),
+    };
+  }, [loans]);
+
+  const handleRecalculateWallet = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถคำนวณยอด Wallet ใหม่ได้');
+      return;
+    }
+    setIsRecalculating(true);
+    try {
+      const res = await recalculatePosStoreWallet();
+      showToast(
+        'ok',
+        `คำนวณ Wallet ใหม่เรียบร้อย • สต็อก ฿${formatMoney(
+          res.totalInventoryCostValue
+        )} • ลูกหนี้ ฿${formatMoney(res.totalReceivables)} • เงินยืม ฿${formatMoney(
+          res.totalLoanOutstanding
+        )}`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'คำนวณยอด Wallet ไม่สำเร็จ'
+      );
+    } finally {
+      setIsRecalculating(false);
+    }
+  };
+
+  const handleBorrowSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = borrowLenderName.trim();
+    const amt = Number(borrowAmount);
+    if (!cleanName) {
+      showToast('err', 'กรุณาระบุชื่อผู้ให้ยืมลงทุน');
+      return;
+    }
+    if (Number.isNaN(amt) || amt <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนเงินมากกว่า 0');
+      return;
+    }
+
+    const existing = loans.find(
+      (l) => l.lenderName.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    setIsSavingBorrow(true);
+    try {
+      await recordCapitalLoanTransaction({
+        existingLoan: existing,
+        lenderName: existing?.lenderName || cleanName,
+        type: 'borrow',
+        amount: amt,
+        method: borrowMethod,
+        note: borrowNote.trim() || undefined,
+        userName,
+      });
+      setBorrowAmount('');
+      setBorrowNote('');
+      showToast('ok', `บันทึกยืมทุนจาก "${cleanName}" ฿${formatMoney(amt)} เรียบร้อย`);
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกเงินยืมลงทุนไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingBorrow(false);
+    }
+  };
+
+  const handleRepaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repayTarget) return;
+    const amt = Number(repayAmount);
+    if (Number.isNaN(amt) || amt <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนเงินมากกว่า 0');
+      return;
+    }
+
+    setIsSavingRepay(true);
+    try {
+      await recordCapitalLoanTransaction({
+        existingLoan: repayTarget,
+        lenderName: repayTarget.lenderName,
+        type: 'repay',
+        amount: amt,
+        method: repayMethod,
+        note: repayNote.trim() || undefined,
+        userName,
+      });
+      setRepayTarget(null);
+      setRepayAmount('');
+      setRepayNote('');
+      showToast(
+        'ok',
+        `บันทึกคืนทุนให้ "${repayTarget.lenderName}" ฿${formatMoney(amt)} เรียบร้อย`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกคืนทุนไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingRepay(false);
+    }
+  };
+
+  const resetExpenseForm = () => {
+    setEditingExpense(null);
+    setExpCategory(POS_EXPENSE_CATEGORIES[0]);
+    setExpTitle('');
+    setExpAmount('');
+    setExpMethod('cash');
+    setExpNote('');
+  };
+
+  const handleExpenseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(expAmount);
+    if (!expTitle.trim()) {
+      showToast('err', 'กรุณากรอกชื่อรายการค่าใช้จ่าย');
+      return;
+    }
+    if (Number.isNaN(amt) || amt <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนเงินมากกว่า 0');
+      return;
+    }
+
+    setIsSavingExpense(true);
+    try {
+      if (editingExpense) {
+        await updatePosExpense(editingExpense, {
+          category: expCategory,
+          title: expTitle.trim(),
+          amount: amt,
+          paymentMethod: expMethod,
+          note: expNote.trim() || undefined,
+        });
+        showToast('ok', 'แก้ไขค่าใช้จ่ายเรียบร้อย');
+      } else {
+        await addPosExpense({
+          category: expCategory,
+          title: expTitle.trim(),
+          amount: amt,
+          paymentMethod: expMethod,
+          note: expNote.trim() || undefined,
+          userName,
+        });
+        showToast('ok', `บันทึกค่าใช้จ่าย ฿${formatMoney(amt)} เรียบร้อย`);
+      }
+      resetExpenseForm();
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกค่าใช้จ่ายไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingExpense(false);
+    }
+  };
+
+  const handleConfirmDeleteExpense = async () => {
+    if (!deleteExpenseTarget) return;
+    setIsDeletingExpense(true);
+    try {
+      await deletePosExpense(deleteExpenseTarget);
+      if (editingExpense?.id === deleteExpenseTarget.id) {
+        resetExpenseForm();
+      }
+      setDeleteExpenseTarget(null);
+      showToast('ok', 'ลบค่าใช้จ่ายและคืนยอดกระเป๋าเงินร้านเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบค่าใช้จ่ายไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingExpense(false);
+    }
+  };
+
+  const renderPnlCard = (
+    title: string,
+    subtitle: string,
+    data: typeof todayPnl
+  ) => (
+    <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3 tabular-nums">
+      <div>
+        <h3 className="text-sm font-semibold text-[#1d1d1f]">{title}</h3>
+        <p className="text-[11px] text-[#86868b]">
+          {subtitle} • {data.salesCount} บิล
+        </p>
+      </div>
+
+      <div className="space-y-2 text-xs">
+        <div className="flex justify-between">
+          <span className="text-[#6e6e73]">ยอดขายรวม</span>
+          <span className="font-semibold text-[#1d1d1f]">
+            ฿{formatMoney(data.totalSales)}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-[#6e6e73]">- ต้นทุนสินค้าที่ขาย (COGS)</span>
+          <span className="font-medium text-[#b4232c]">
+            -฿{formatMoney(data.totalCogs)}
+          </span>
+        </div>
+        <div className="flex justify-between border-t border-black/[0.05] pt-1.5">
+          <span className="text-[#6e6e73] font-medium">กำไรขั้นต้น</span>
+          <span className="font-semibold text-[#1d1d1f]">
+            ฿{formatMoney(data.grossProfit)}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-[#6e6e73]">- ค่าใช้จ่ายร้าน</span>
+          <span className="font-medium text-[#b4232c]">
+            -฿{formatMoney(data.totalExpenses)}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-[#6e6e73]">- ของเสีย / แตกหัก / เบิกใช้เอง</span>
+          <span className="font-medium text-[#9a5b00]">
+            -฿{formatMoney(data.totalWriteOff)}
+          </span>
+        </div>
+      </div>
+
+      <div className="border-t border-black/[0.08] pt-3 flex items-baseline justify-between">
+        <span className="text-sm font-semibold text-[#1d1d1f]">กำไรสุทธิจริง</span>
+        <span
+          className={`text-2xl font-bold ${
+            data.netProfit >= 0 ? 'text-[#1d6f3a]' : 'text-[#b4232c]'
+          }`}
+        >
+          {data.netProfit < 0 ? '-' : ''}฿{formatMoney(Math.abs(data.netProfit))}
+        </span>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
+      {/* Sub Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <LiquidSegmentedControl<'dashboard' | 'capital' | 'expenses'>
+          options={[
+            {
+              value: 'dashboard',
+              label: 'ภาพรวม & สุขภาพร้าน',
+              icon: <Activity className="w-3.5 h-3.5" />,
+            },
+            {
+              value: 'capital',
+              label: `เงินยืมลงทุน (${loans.length})`,
+              icon: <Users className="w-3.5 h-3.5" />,
+            },
+            {
+              value: 'expenses',
+              label: 'ค่าใช้จ่ายร้าน',
+              icon: <Receipt className="w-3.5 h-3.5" />,
+            },
+          ]}
+          value={subTab}
+          onChange={setSubTab}
+          variant="emerald"
+          size="md"
+        />
+
+        {subTab === 'dashboard' && (
+          <button
+            type="button"
+            disabled={!isOnline || isRecalculating}
+            onClick={() => void handleRecalculateWallet()}
+            className="h-10 px-4 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+            title="คำนวณยอดสต็อก ลูกหนี้ และเงินยืมลงทุนใน Wallet ใหม่จากข้อมูลจริง"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isRecalculating ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {isRecalculating ? 'กำลังคำนวณ...' : 'คำนวณยอด Wallet ใหม่'}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* DASHBOARD TAB */}
+      {subTab === 'dashboard' && (
+        <div className="space-y-4">
+          {!isOnline && (
+            <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 text-[#9a5b00] px-4 py-3 text-xs flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                กำลัง <strong>Offline</strong> — ปุ่ม "คำนวณยอด Wallet ใหม่" ถูกปิดชั่วคราวจนกว่าจะเชื่อมต่ออินเทอร์เน็ต
+              </span>
+            </div>
+          )}
+
+          {/* Store Health (Net Worth Check) */}
+          <div className="bg-[#1d1d1f] text-[#fbfbfd] rounded-[30px] p-5 sm:p-6 shadow-xl space-y-5 tabular-nums">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-xs text-white/70">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#30d158]" />
+                  <span>ตรวจสุขภาพร้าน (Net Worth Check)</span>
+                </span>
+                <p className="text-3xl sm:text-4xl font-bold tracking-tight">
+                  {storeHealth.netWorth < 0 ? '-' : ''}฿
+                  {formatMoney(Math.abs(storeHealth.netWorth))}
+                </p>
+                <p className="text-[11px] text-white/60">
+                  (เงินสด + บัญชีร้าน + มูลค่าสต็อกราคาทุน + ลูกหนี้ค้างรับ) - เงินยืมลงทุนคงค้าง
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/10 px-4 py-3 text-xs space-y-0.5 shrink-0">
+                <p className="text-white/65">สินทรัพย์รวม</p>
+                <p className="text-base font-bold">
+                  ฿{formatMoney(storeHealth.totalAssets)}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+              <div className="rounded-2xl bg-white/[0.08] p-3">
+                <p className="text-white/60 text-[11px]">เงินสดในเก๊ะ</p>
+                <p className="text-sm font-semibold mt-0.5">
+                  ฿{formatMoney(wallet.cashBalance)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.08] p-3">
+                <p className="text-white/60 text-[11px]">เงินในบัญชีร้าน</p>
+                <p className="text-sm font-semibold mt-0.5">
+                  ฿{formatMoney(wallet.bankBalance)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.08] p-3">
+                <p className="text-white/60 text-[11px]">มูลค่าสต็อก (ทุน)</p>
+                <p className="text-sm font-semibold mt-0.5">
+                  ฿{formatMoney(wallet.totalInventoryCostValue)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/[0.08] p-3">
+                <p className="text-white/60 text-[11px]">ลูกหนี้ค้างรับ</p>
+                <p className="text-sm font-semibold mt-0.5">
+                  ฿{formatMoney(wallet.totalReceivables)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-[#ff453a]/20 border border-[#ff453a]/30 p-3 col-span-2 lg:col-span-1">
+                <p className="text-[#ffd2cf] text-[11px]">- เงินยืมลงทุนคงค้าง</p>
+                <p className="text-sm font-semibold text-[#ff9f9a] mt-0.5">
+                  -฿{formatMoney(wallet.totalLoanOutstanding)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Month picker */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-sm font-semibold text-[#1d1d1f]">
+              สรุปกำไรสุทธิ (ดึงจากยอดสรุปรายวันเท่านั้น)
+            </h2>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => {
+                if (e.target.value) setSelectedMonth(e.target.value);
+              }}
+              className="h-9 px-3 rounded-full bg-[#fbfbfd] border border-black/[0.08] text-xs font-medium text-[#1d1d1f] outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {renderPnlCard('กำไรสุทธิวันนี้', formatThaiDate(todayKey), todayPnl)}
+            {renderPnlCard(
+              'กำไรสุทธิรายเดือน',
+              formatMonthLabel(selectedMonth),
+              monthPnl
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CAPITAL LOANS TAB */}
+      {subTab === 'capital' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+            <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4">
+              <p className="text-[11px] text-[#86868b]">ยืมลงทุนสะสมรวม</p>
+              <p className="text-xl font-bold text-[#1d1d1f]">
+                ฿{formatMoney(loanStats.borrowed)}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4">
+              <p className="text-[11px] text-[#86868b]">คืนทุนแล้วรวม</p>
+              <p className="text-xl font-bold text-[#1d6f3a]">
+                ฿{formatMoney(loanStats.repaid)}
+              </p>
+            </div>
+            <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-4">
+              <p className="text-[11px] text-[#86868b]">เงินยืมคงค้างรวม</p>
+              <p className="text-xl font-bold text-[#b4232c]">
+                ฿{formatMoney(loanStats.remaining)}
+              </p>
+            </div>
+          </div>
+
+          {/* Borrow Form */}
+          <form
+            onSubmit={handleBorrowSubmit}
+            className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3.5 max-w-2xl"
+          >
+            <h3 className="text-sm font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
+              <ArrowDownLeft className="w-4 h-4 text-[#1d6f3a]" />
+              <span>บันทึกยืมเงินมาลงทุนเข้าร้าน</span>
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ชื่อผู้ให้ยืมลงทุน *
+                </label>
+                <input
+                  type="text"
+                  list="pos-lender-names"
+                  required
+                  value={borrowLenderName}
+                  onChange={(e) => setBorrowLenderName(e.target.value)}
+                  placeholder="เช่น คิง, แม่, พ่อ"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+                <datalist id="pos-lender-names">
+                  {loans.map((l) => (
+                    <option key={l.id} value={l.lenderName} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนเงิน (บาท) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={borrowAmount}
+                  onChange={(e) => setBorrowAmount(e.target.value)}
+                  placeholder="เช่น 10000"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-semibold text-right tabular-nums outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  รับเงินเข้าช่องทาง
+                </label>
+                <LiquidSegmentedControl<'cash' | 'transfer'>
+                  options={[
+                    { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
+                    { value: 'cash', label: 'เงินสดในเก๊ะ' },
+                  ]}
+                  value={borrowMethod}
+                  onChange={setBorrowMethod}
+                  variant="emerald"
+                  size="sm"
+                  fullWidth
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุ (ถ้ามี)
+                </label>
+                <input
+                  type="text"
+                  value={borrowNote}
+                  onChange={(e) => setBorrowNote(e.target.value)}
+                  placeholder="เช่น ทุนซื้อของรอบแรก"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingBorrow}
+              className="w-full sm:w-auto h-10 px-6 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+            >
+              {isSavingBorrow ? 'กำลังบันทึก...' : 'บันทึกเงินยืมลงทุน'}
+            </button>
+          </form>
+
+          {/* Lenders List */}
+          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+            {loans.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Wallet className="w-8 h-8 text-[#86868b] mx-auto" />
+                <p className="text-sm font-medium text-[#1d1d1f]">
+                  ยังไม่มีรายการเงินยืมลงทุน
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-black/[0.05]">
+                {loans.map((l) => {
+                  const hasRemain = (l.remainingAmount || 0) > 0;
+                  const recentTx = [...(l.transactions || [])]
+                    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                    .slice(0, 3);
+                  return (
+                    <div key={l.id} className="p-4 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 tabular-nums">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-[#1d1d1f]">
+                              {l.lenderName}
+                            </span>
+                            {!hasRemain && (
+                              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+                                คืนครบแล้ว
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#86868b]">
+                            ยืม ฿{formatMoney(l.borrowedAmount || 0)} • คืนแล้ว ฿
+                            {formatMoney(l.repaidAmount || 0)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-base font-bold ${
+                              hasRemain ? 'text-[#b4232c]' : 'text-[#1d6f3a]'
+                            }`}
+                          >
+                            คงค้าง ฿{formatMoney(Math.max(0, l.remainingAmount || 0))}
+                          </span>
+                          {hasRemain && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRepayTarget(l);
+                                setRepayAmount(String(round2(l.remainingAmount)));
+                                setRepayMethod('transfer');
+                                setRepayNote('');
+                              }}
+                              className="h-8 px-3 rounded-full bg-[#1d1d1f] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                              <span>โอนคืนทุน</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {recentTx.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                          {recentTx.map((tx) => (
+                            <span
+                              key={tx.id}
+                              className={`px-2.5 py-1 rounded-full ${
+                                tx.type === 'borrow'
+                                  ? 'bg-[#f2f2f7] text-[#1d1d1f]'
+                                  : 'bg-[#edf8f0] text-[#1d6f3a]'
+                              }`}
+                            >
+                              {tx.type === 'borrow' ? 'ยืม' : 'คืน'} ฿
+                              {formatMoney(tx.amount)} (
+                              {tx.method === 'cash' ? 'เงินสด' : 'โอน'}) •{' '}
+                              {formatThaiDate(tx.createdAt)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* EXPENSES TAB */}
+      {subTab === 'expenses' && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleExpenseSubmit}
+            className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-3.5 max-w-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
+                <Plus className="w-4 h-4" />
+                <span>
+                  {editingExpense
+                    ? 'แก้ไขรายการค่าใช้จ่าย'
+                    : 'บันทึกค่าใช้จ่ายร้าน'}
+                </span>
+              </h3>
+              {editingExpense && (
+                <button
+                  type="button"
+                  onClick={resetExpenseForm}
+                  className="text-xs text-[#6e6e73] hover:text-[#1d1d1f] cursor-pointer"
+                >
+                  ยกเลิกการแก้ไข
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมวดหมู่
+                </label>
+                <select
+                  value={expCategory}
+                  onChange={(e) => setExpCategory(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-sm outline-none"
+                >
+                  {POS_EXPENSE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ชื่อรายการ *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={expTitle}
+                  onChange={(e) => setExpTitle(e.target.value)}
+                  placeholder="เช่น ค่าถุงหิ้ว 6x14 / ค่าน้ำแข็ง"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนเงิน (บาท) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={expAmount}
+                  onChange={(e) => setExpAmount(e.target.value)}
+                  placeholder="0"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-semibold text-right tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จ่ายจาก
+                </label>
+                <LiquidSegmentedControl<'cash' | 'transfer'>
+                  options={[
+                    { value: 'cash', label: 'เงินสด' },
+                    { value: 'transfer', label: 'บัญชีร้าน' },
+                  ]}
+                  value={expMethod}
+                  onChange={setExpMethod}
+                  variant="emerald"
+                  size="sm"
+                  fullWidth
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุ (ถ้ามี)
+                </label>
+                <input
+                  type="text"
+                  value={expNote}
+                  onChange={(e) => setExpNote(e.target.value)}
+                  placeholder="รายละเอียดเพิ่มเติม"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingExpense}
+              className="w-full sm:w-auto h-10 px-6 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+            >
+              {isSavingExpense
+                ? 'กำลังบันทึก...'
+                : editingExpense
+                ? 'บันทึกการแก้ไข'
+                : 'บันทึกค่าใช้จ่าย'}
+            </button>
+          </form>
+
+          {/* Expenses List */}
+          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+            {expenses.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Receipt className="w-8 h-8 text-[#86868b] mx-auto" />
+                <p className="text-sm font-medium text-[#1d1d1f]">
+                  ยังไม่มีรายการค่าใช้จ่าย
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-black/[0.05]">
+                {expenses.map((exp) => (
+                  <div
+                    key={exp.id}
+                    className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-[#1d1d1f] truncate">
+                          {exp.title}
+                        </span>
+                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73]">
+                          {exp.category}
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                            exp.paymentMethod === 'cash'
+                              ? 'bg-[#edf8f0] text-[#1d6f3a]'
+                              : 'bg-[#e8f2ff] text-[#0057b8]'
+                          }`}
+                        >
+                          {exp.paymentMethod === 'cash' ? 'เงินสด' : 'บัญชีร้าน'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#86868b] truncate">
+                        {formatTimeShort(exp.createdAt)} • โดย {exp.createdBy}
+                        {exp.note ? ` • ${exp.note}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <span className="text-sm font-bold text-[#b4232c] mr-1">
+                        -฿{formatMoney(exp.amount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExpense(exp);
+                          setExpCategory(exp.category);
+                          setExpTitle(exp.title);
+                          setExpAmount(String(exp.amount));
+                          setExpMethod(exp.paymentMethod);
+                          setExpNote(exp.note || '');
+                        }}
+                        className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center cursor-pointer"
+                        title="แก้ไข"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteExpenseTarget(exp)}
+                        className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                        title="ลบ"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Repay Loan Modal */}
+      {repayTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isSavingRepay) setRepayTarget(null);
+          }}
+        >
+          <form
+            onSubmit={handleRepaySubmit}
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 className="text-base font-semibold text-[#1d1d1f]">
+                โอนคืนเงินยืมลงทุน
+              </h3>
+              <p className="text-xs text-[#6e6e73] mt-0.5 tabular-nums">
+                {repayTarget.lenderName} • คงค้าง{' '}
+                <strong className="text-[#b4232c]">
+                  ฿{formatMoney(repayTarget.remainingAmount)}
+                </strong>
+              </p>
+            </div>
+
+            <LiquidSegmentedControl<'transfer' | 'cash'>
+              options={[
+                { value: 'transfer', label: 'บัญชีธนาคารร้าน' },
+                { value: 'cash', label: 'เงินสดในเก๊ะ' },
+              ]}
+              value={repayMethod}
+              onChange={setRepayMethod}
+              variant="emerald"
+              size="md"
+              fullWidth
+            />
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-[#6e6e73]">
+                  จำนวนเงินที่คืน (บาท) *
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRepayAmount(String(round2(repayTarget.remainingAmount)))
+                  }
+                  className="text-[11px] font-medium text-[#1d6f3a] hover:underline cursor-pointer"
+                >
+                  คืนทั้งหมด
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                max={round2(repayTarget.remainingAmount + 0.01)}
+                required
+                value={repayAmount}
+                onChange={(e) => setRepayAmount(e.target.value)}
+                className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
+              />
+            </div>
+
+            <input
+              type="text"
+              value={repayNote}
+              onChange={(e) => setRepayNote(e.target.value)}
+              placeholder="หมายเหตุ (ถ้ามี)"
+              className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-xs outline-none"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingRepay}
+                onClick={() => setRepayTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingRepay}
+                className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isSavingRepay ? 'กำลังบันทึก...' : 'ยืนยันคืนทุน'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Expense Confirm Modal */}
+      {deleteExpenseTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingExpense) setDeleteExpenseTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันลบรายการค่าใช้จ่าย?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ลบ "{deleteExpenseTarget.title}" (฿
+              {formatMoney(deleteExpenseTarget.amount)}) และคืนเงินกลับเข้า
+              {deleteExpenseTarget.paymentMethod === 'cash'
+                ? 'เงินสดในเก๊ะ'
+                : 'บัญชีร้าน'}{' '}
+              อัตโนมัติ
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingExpense}
+                onClick={() => setDeleteExpenseTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingExpense}
+                onClick={() => void handleConfirmDeleteExpense()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingExpense ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
+            toast.type === 'ok'
+              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
+              : 'bg-[#b4232c] text-white'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
+          ) : (
+            <X className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+};

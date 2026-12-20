@@ -109,6 +109,7 @@ export interface PosDailySummary {
   debtRepaidCash: number;
   debtRepaidTransfer: number;
   totalExpenses: number;
+  totalWriteOffCost?: number;
 }
 
 export interface PosShift {
@@ -176,3 +177,11 @@ export const POS_CATEGORIES = [
 ] as const;
 
 export const POS_UNITS = ['ชิ้น', 'ขวด', 'กระป๋อง', 'ซอง', 'แพ็ก', 'ถุง'] as const;
+
+export const POS_EXPENSE_CATEGORIES = [
+  'ค่าน้ำ/ค่าไฟ',
+  'ถุง/บรรจุภัณฑ์',
+  'ค่าขนส่ง/น้ำมัน',
+  'ซ่อมแซม/อุปกรณ์',
+  'อื่นๆ',
+] as const;
