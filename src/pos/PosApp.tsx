@@ -53,7 +53,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   };
 
   return (
-    <div className="flex h-screen bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden font-['Prompt'] select-none">
+    <div className="flex h-screen bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden font-['Prompt']">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex w-60 bg-[#fbfbfd] border-r border-black/[0.06] flex-col h-screen sticky top-0 shrink-0">
         <div className="px-5 h-16 border-b border-black/[0.06] flex items-center justify-between gap-2">

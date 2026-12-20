@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -16,6 +16,7 @@ import {
   lookupOpenFoodFacts,
   receiveStockIn,
   round2,
+  sanitizeDocId,
   savePosProduct,
   updatePosProductFlags,
 } from '../services/posFirestore';
@@ -43,14 +44,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   // Add/Edit form state
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
-  const [barcode, setBarcode] = useState('');
-  const [name, setName] = useState('');
+  const [formKey, setFormKey] = useState(0);
+  const [formDefaults, setFormDefaults] = useState({ barcode: '', name: '', price: '' });
+  const [hasBarcodeInput, setHasBarcodeInput] = useState(false);
   const [category, setCategory] = useState<string>(POS_CATEGORIES[0]);
-  const [price, setPrice] = useState('');
   const [unit, setUnit] = useState<string>(POS_UNITS[0]);
   const [isQuickItem, setIsQuickItem] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
+
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const priceInputRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Stock In state
   const [stockBarcodeInput, setStockBarcodeInput] = useState('');
@@ -65,8 +71,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isReceiving, setIsReceiving] = useState(false);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast({ type, text });
-    setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
   };
 
   const filteredProducts = useMemo(() => {
@@ -87,7 +99,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
   // Open Food Facts lookup
   const handleLookupBarcode = async (codeOverride?: string) => {
-    const targetCode = (codeOverride ?? barcode).trim();
+    const targetCode = (codeOverride ?? barcodeInputRef.current?.value ?? '').trim();
     if (!targetCode) return;
     if (!isOnline) {
       showToast('err', 'กำลัง Offline ไม่สามารถดึงชื่อสินค้าจาก Open Food Facts ได้');
@@ -96,9 +108,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setIsLookingUp(true);
     try {
       const result = await lookupOpenFoodFacts(targetCode);
-      if (result?.name) {
-        setName(result.name);
-        showToast('ok', `พบข้อมูลสินค้า: ${result.name}`);
+      const foundName = result?.name?.trim();
+      if (foundName) {
+        if (nameInputRef.current && !nameInputRef.current.value.trim()) {
+          nameInputRef.current.value = foundName;
+        }
+        showToast('ok', `พบข้อมูลสินค้า: ${foundName}`);
       } else {
         showToast('err', 'ไม่พบชื่อสินค้าใน Open Food Facts กรุณากรอกเอง');
       }
@@ -109,12 +124,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
   const openNewForm = (prefillBarcode = '') => {
     setEditingId(undefined);
-    setBarcode(prefillBarcode);
-    setName('');
+    setFormDefaults({ barcode: prefillBarcode, name: '', price: '' });
+    setHasBarcodeInput(Boolean(prefillBarcode.trim()));
     setCategory(POS_CATEGORIES[0]);
-    setPrice('');
     setUnit(POS_UNITS[0]);
     setIsQuickItem(!prefillBarcode);
+    setFormKey((k) => k + 1);
     setIsFormOpen(true);
     if (prefillBarcode && isOnline) {
       void handleLookupBarcode(prefillBarcode);
@@ -123,12 +138,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
   const openEditForm = (product: PosProduct) => {
     setEditingId(product.id);
-    setBarcode(product.barcode || '');
-    setName(product.name);
+    setFormDefaults({
+      barcode: product.barcode || '',
+      name: product.name,
+      price: String(product.price),
+    });
+    setHasBarcodeInput(Boolean((product.barcode || '').trim()));
     setCategory(product.category || POS_CATEGORIES[0]);
-    setPrice(String(product.price));
     setUnit(product.unit || POS_UNITS[0]);
     setIsQuickItem(product.isQuickItem);
+    setFormKey((k) => k + 1);
     setIsFormOpen(true);
   };
 
@@ -148,23 +167,37 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   };
 
-  const handleSaveProduct = async (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!name.trim()) {
+    const formData = new FormData(e.currentTarget);
+    const rawBarcode = (barcodeInputRef.current?.value ?? String(formData.get('barcode') ?? '')).trim();
+    const rawName = (nameInputRef.current?.value ?? String(formData.get('name') ?? '')).trim();
+    const rawPrice = (priceInputRef.current?.value ?? String(formData.get('price') ?? '')).trim();
+
+    if (!rawName) {
       showToast('err', 'กรุณากรอกชื่อสินค้า');
+      nameInputRef.current?.focus();
       return;
     }
-    const priceNum = Number(price);
-    if (Number.isNaN(priceNum) || priceNum < 0) {
+    const priceNum = Number(rawPrice);
+    if (rawPrice === '' || Number.isNaN(priceNum) || priceNum < 0) {
       showToast('err', 'กรุณากรอกราคาขายที่ถูกต้อง');
+      priceInputRef.current?.focus();
       return;
+    }
+    if (!editingId && rawBarcode) {
+      const sanitized = sanitizeDocId(rawBarcode);
+      if (products.some((p) => p.barcode === rawBarcode || p.id === sanitized)) {
+        showToast('err', 'บาร์โค้ดนี้มีในระบบแล้ว กรุณาแก้ไขรายการเดิม');
+        return;
+      }
     }
     setIsSavingProduct(true);
     try {
       await savePosProduct({
         existingId: editingId,
-        barcode: barcode.trim() || undefined,
-        name: name.trim(),
+        barcode: rawBarcode || undefined,
+        name: rawName,
         category,
         price: priceNum,
         unit,
@@ -325,6 +358,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           {/* Add / Edit Product Card */}
           {isFormOpen && (
             <form
+              key={formKey}
               onSubmit={handleSaveProduct}
               className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-5 shadow-[0_12px_40px_-16px_rgba(0,0,0,0.1)] space-y-4"
             >
@@ -348,16 +382,27 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   </label>
                   <div className="flex gap-2">
                     <input
+                      ref={barcodeInputRef}
+                      name="barcode"
                       type="text"
-                      value={barcode}
-                      onChange={(e) => setBarcode(e.target.value)}
+                      defaultValue={formDefaults.barcode}
+                      onInput={(e) => setHasBarcodeInput(Boolean(e.currentTarget.value.trim()))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (isOnline && e.currentTarget.value.trim()) {
+                            void handleLookupBarcode();
+                          }
+                          nameInputRef.current?.focus();
+                        }
+                      }}
                       disabled={!!editingId}
                       placeholder="เช่น 8851959132012"
                       className="flex-1 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none disabled:opacity-60"
                     />
                     <button
                       type="button"
-                      disabled={isLookingUp || !barcode.trim()}
+                      disabled={isLookingUp || !hasBarcodeInput}
                       onClick={() => void handleLookupBarcode()}
                       className="h-10 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
                     >
@@ -372,10 +417,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     ชื่อสินค้า *
                   </label>
                   <input
+                    ref={nameInputRef}
+                    name="name"
                     type="text"
                     required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    defaultValue={formDefaults.name}
                     placeholder="เช่น โค้ก 325 มล."
                     className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm text-[#1d1d1f] outline-none"
                   />
@@ -386,12 +432,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     ราคาขาย (บาท) *
                   </label>
                   <input
+                    ref={priceInputRef}
+                    name="price"
                     type="number"
                     step="0.01"
                     min="0"
                     required
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
+                    defaultValue={formDefaults.price}
                     placeholder="0"
                     className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-medium text-[#1d1d1f] outline-none tabular-nums"
                   />
