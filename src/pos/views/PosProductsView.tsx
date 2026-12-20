@@ -1,0 +1,782 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  Plus,
+  PackagePlus,
+  Pencil,
+  Sparkles,
+  WifiOff,
+  Check,
+  X,
+  Star,
+  Box,
+} from 'lucide-react';
+import { LiquidSegmentedControl } from '../../components/LiquidSegmentedControl';
+import {
+  lookupOpenFoodFacts,
+  receiveStockIn,
+  round2,
+  savePosProduct,
+  updatePosProductFlags,
+} from '../services/posFirestore';
+import {
+  POS_CATEGORIES,
+  POS_UNITS,
+  type PosProduct,
+} from '../types';
+
+interface PosProductsViewProps {
+  products: PosProduct[];
+  isOnline: boolean;
+  userName: string;
+}
+
+export const PosProductsView: React.FC<PosProductsViewProps> = ({
+  products,
+  isOnline,
+  userName,
+}) => {
+  const [subTab, setSubTab] = useState<'list' | 'stock_in'>('list');
+  const [search, setSearch] = useState('');
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Add/Edit form state
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | undefined>(undefined);
+  const [barcode, setBarcode] = useState('');
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<string>(POS_CATEGORIES[0]);
+  const [price, setPrice] = useState('');
+  const [unit, setUnit] = useState<string>(POS_UNITS[0]);
+  const [isQuickItem, setIsQuickItem] = useState(false);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+
+  // Stock In state
+  const [stockBarcodeInput, setStockBarcodeInput] = useState('');
+  const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [stockMode, setStockMode] = useState<'unit' | 'pack'>('pack');
+  const [unitQty, setUnitQty] = useState('');
+  const [unitCostInput, setUnitCostInput] = useState('');
+  const [packCount, setPackCount] = useState('1');
+  const [itemsPerPack, setItemsPerPack] = useState('12');
+  const [totalPackCost, setTotalPackCost] = useState('');
+  const [stockNote, setStockNote] = useState('');
+  const [isReceiving, setIsReceiving] = useState(false);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  const filteredProducts = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return products;
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(term) ||
+        (p.barcode || '').toLowerCase().includes(term) ||
+        p.category.toLowerCase().includes(term)
+    );
+  }, [products, search]);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedProductId) || null,
+    [products, selectedProductId]
+  );
+
+  // Open Food Facts lookup
+  const handleLookupBarcode = async (codeOverride?: string) => {
+    const targetCode = (codeOverride ?? barcode).trim();
+    if (!targetCode) return;
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถดึงชื่อสินค้าจาก Open Food Facts ได้');
+      return;
+    }
+    setIsLookingUp(true);
+    try {
+      const result = await lookupOpenFoodFacts(targetCode);
+      if (result?.name) {
+        setName(result.name);
+        showToast('ok', `พบข้อมูลสินค้า: ${result.name}`);
+      } else {
+        showToast('err', 'ไม่พบชื่อสินค้าใน Open Food Facts กรุณากรอกเอง');
+      }
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
+  const openNewForm = (prefillBarcode = '') => {
+    setEditingId(undefined);
+    setBarcode(prefillBarcode);
+    setName('');
+    setCategory(POS_CATEGORIES[0]);
+    setPrice('');
+    setUnit(POS_UNITS[0]);
+    setIsQuickItem(!prefillBarcode);
+    setIsFormOpen(true);
+    if (prefillBarcode && isOnline) {
+      void handleLookupBarcode(prefillBarcode);
+    }
+  };
+
+  const openEditForm = (product: PosProduct) => {
+    setEditingId(product.id);
+    setBarcode(product.barcode || '');
+    setName(product.name);
+    setCategory(product.category || POS_CATEGORIES[0]);
+    setPrice(String(product.price));
+    setUnit(product.unit || POS_UNITS[0]);
+    setIsQuickItem(product.isQuickItem);
+    setIsFormOpen(true);
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const raw = search.trim();
+    if (!raw) return;
+    const found = products.find(
+      (p) => p.barcode === raw || p.id === raw
+    );
+    if (found) {
+      setSelectedProductId(found.id);
+      setSubTab('stock_in');
+    } else {
+      openNewForm(raw);
+    }
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      showToast('err', 'กรุณากรอกชื่อสินค้า');
+      return;
+    }
+    const priceNum = Number(price);
+    if (Number.isNaN(priceNum) || priceNum < 0) {
+      showToast('err', 'กรุณากรอกราคาขายที่ถูกต้อง');
+      return;
+    }
+    setIsSavingProduct(true);
+    try {
+      await savePosProduct({
+        existingId: editingId,
+        barcode: barcode.trim() || undefined,
+        name: name.trim(),
+        category,
+        price: priceNum,
+        unit,
+        isQuickItem,
+      });
+      setIsFormOpen(false);
+      showToast('ok', editingId ? 'อัปเดตสินค้าเรียบร้อย' : 'เพิ่มสินค้าใหม่เรียบร้อย');
+    } catch (err) {
+      console.error('[POS] save product error:', err);
+      showToast('err', 'บันทึกสินค้าไม่สำเร็จ');
+    } finally {
+      setIsSavingProduct(false);
+    }
+  };
+
+  const handleStockBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const code = stockBarcodeInput.trim();
+    if (!code) return;
+    const found = products.find((p) => p.barcode === code || p.id === code);
+    if (found) {
+      setSelectedProductId(found.id);
+      setStockBarcodeInput('');
+    } else {
+      showToast('err', `ไม่พบบาร์โค้ด ${code} กรุณาเพิ่มสินค้าก่อน`);
+      setSubTab('list');
+      openNewForm(code);
+    }
+  };
+
+  // Live Moving Average Cost Calculation Preview
+  const stockCalc = useMemo(() => {
+    const addedQty =
+      stockMode === 'pack'
+        ? Math.max(0, (Number(packCount) || 0) * (Number(itemsPerPack) || 0))
+        : Math.max(0, Number(unitQty) || 0);
+    const totalCost =
+      stockMode === 'pack'
+        ? Math.max(0, Number(totalPackCost) || 0)
+        : Math.max(0, addedQty * (Number(unitCostInput) || 0));
+    const unitCost = addedQty > 0 ? totalCost / addedQty : 0;
+
+    const oldStock = Math.max(0, selectedProduct?.stockQty || 0);
+    const oldCost = Math.max(0, selectedProduct?.costAvg || 0);
+    const newStock = round2(oldStock + addedQty);
+    const newCostAvg =
+      newStock > 0
+        ? round2((oldStock * oldCost + addedQty * unitCost) / newStock)
+        : round2(unitCost);
+
+    return {
+      addedQty: round2(addedQty),
+      unitCost: round2(unitCost),
+      totalCost: round2(totalCost),
+      oldStock,
+      oldCost,
+      newStock,
+      newCostAvg,
+    };
+  }, [stockMode, packCount, itemsPerPack, totalPackCost, unitQty, unitCostInput, selectedProduct]);
+
+  const handleReceiveStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOnline) {
+      showToast(
+        'err',
+        'กำลัง Offline ไม่สามารถรับของเข้าได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน'
+      );
+      return;
+    }
+    if (!selectedProduct) {
+      showToast('err', 'กรุณาเลือกสินค้า');
+      return;
+    }
+    if (stockCalc.addedQty <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนรับเข้ามากกว่า 0');
+      return;
+    }
+
+    setIsReceiving(true);
+    try {
+      const packNote =
+        stockMode === 'pack'
+          ? `${packCount} แพ็ก x ${itemsPerPack} ${selectedProduct.unit} (รวม ฿${stockCalc.totalCost.toLocaleString()})`
+          : undefined;
+
+      const res = await receiveStockIn({
+        productId: selectedProduct.id,
+        addedQty: stockCalc.addedQty,
+        unitCost: stockCalc.unitCost,
+        packNote,
+        note: stockNote.trim() || undefined,
+        userName,
+      });
+
+      setUnitQty('');
+      setUnitCostInput('');
+      setTotalPackCost('');
+      setStockNote('');
+      showToast(
+        'ok',
+        `รับเข้าเรียบร้อย • คงเหลือ ${res.newStock} ${selectedProduct.unit} • ทุนเฉลี่ย ฿${res.newCostAvg.toFixed(2)}`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'รับของเข้าไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsReceiving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
+      {/* Top Sub-Tab Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <LiquidSegmentedControl<'list' | 'stock_in'>
+          options={[
+            { value: 'list', label: `รายการสินค้า (${products.length})`, icon: <Box className="w-3.5 h-3.5" /> },
+            { value: 'stock_in', label: 'รับของเข้า / คำนวณทุนเฉลี่ย', icon: <PackagePlus className="w-3.5 h-3.5" /> },
+          ]}
+          value={subTab}
+          onChange={setSubTab}
+          variant="emerald"
+          size="md"
+        />
+
+        {subTab === 'list' && (
+          <button
+            type="button"
+            onClick={() => openNewForm('')}
+            className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>เพิ่มสินค้าใหม่</span>
+          </button>
+        )}
+      </div>
+
+      {/* LIST SUB-TAB */}
+      {subTab === 'list' && (
+        <div className="space-y-4">
+          {/* Search / Barcode Scan Bar */}
+          <div className="bg-[#fbfbfd] rounded-[24px] border border-black/[0.06] p-3 shadow-[0_4px_20px_-14px_rgba(0,0,0,0.06)]">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#86868b] absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="ค้นหาชื่อสินค้า หรือยิงบาร์โค้ดแล้วกด Enter..."
+                className="w-full h-11 pl-10 pr-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 focus:ring-4 focus:ring-black/[0.04] text-sm text-[#1d1d1f] placeholder-[#86868b] outline-none transition-all"
+              />
+            </div>
+          </div>
+
+          {/* Add / Edit Product Card */}
+          {isFormOpen && (
+            <form
+              onSubmit={handleSaveProduct}
+              className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-5 shadow-[0_12px_40px_-16px_rgba(0,0,0,0.1)] space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#1d1d1f]">
+                  {editingId ? 'แก้ไขข้อมูลสินค้า' : 'เพิ่มสินค้าใหม่'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsFormOpen(false)}
+                  className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    บาร์โค้ด (เว้นว่างได้สำหรับสินค้าไม่มีบาร์โค้ด)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={barcode}
+                      onChange={(e) => setBarcode(e.target.value)}
+                      disabled={!!editingId}
+                      placeholder="เช่น 8851959132012"
+                      className="flex-1 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      disabled={isLookingUp || !barcode.trim()}
+                      onClick={() => void handleLookupBarcode()}
+                      className="h-10 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#6e6e73]" />
+                      <span>{isLookingUp ? 'กำลังค้น...' : 'ดึงชื่ออัตโนมัติ'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    ชื่อสินค้า *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="เช่น โค้ก 325 มล."
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm text-[#1d1d1f] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    ราคาขาย (บาท) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-medium text-[#1d1d1f] outline-none tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">หมวดหมู่</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
+                  >
+                    {POS_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">หน่วยนับ</label>
+                  <select
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
+                  >
+                    {POS_UNITS.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isQuickItem}
+                  onClick={() => setIsQuickItem(!isQuickItem)}
+                  className="inline-flex items-center gap-2.5 text-xs font-medium text-[#1d1d1f] cursor-pointer"
+                >
+                  <span
+                    className={`w-9 h-5 rounded-full p-0.5 transition-colors inline-flex items-center ${
+                      isQuickItem ? 'bg-[#1d1d1f] justify-end' : 'bg-black/15 justify-start'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <span>แสดงเป็นปุ่มลัดหน้าขาย (ของไม่มีบาร์โค้ด)</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsFormOpen(false)}
+                    className="h-9 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProduct}
+                    className="h-9 px-5 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingProduct ? 'กำลังบันทึก...' : 'บันทึกสินค้า'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Product List */}
+          <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
+            {filteredProducts.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Box className="w-8 h-8 text-[#86868b] mx-auto" />
+                <p className="text-sm font-medium text-[#1d1d1f]">ยังไม่มีสินค้าในระบบ</p>
+                <p className="text-xs text-[#86868b]">
+                  กดปุ่ม "เพิ่มสินค้าใหม่" หรือยิงบาร์โค้ดในช่องค้นหาเพื่อเริ่มต้น
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-black/[0.05]">
+                {filteredProducts.map((p) => {
+                  const profit = round2(p.price - p.costAvg);
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f5f5f7]/60 transition-colors"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-[#1d1d1f] truncate">
+                            {p.name}
+                          </span>
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73]">
+                            {p.category}
+                          </span>
+                          {p.isQuickItem && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+                              ปุ่มลัด
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#86868b] tabular-nums">
+                          <span className="font-mono">{p.barcode || 'ไม่มีบาร์โค้ด'}</span>
+                          <span>
+                            คงเหลือ{' '}
+                            <strong
+                              className={
+                                p.stockQty <= 0
+                                  ? 'text-[#b4232c]'
+                                  : p.stockQty <= 5
+                                  ? 'text-[#9a5b00]'
+                                  : 'text-[#1d1d1f]'
+                              }
+                            >
+                              {p.stockQty} {p.unit}
+                            </strong>
+                          </span>
+                          <span>ทุนเฉลี่ย ฿{p.costAvg.toFixed(2)}</span>
+                          <span className="text-[#1d6f3a]">กำไร/หน่วย ฿{profit.toFixed(2)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <span className="text-sm font-semibold text-[#1d1d1f] mr-1">
+                          ฿{p.price.toLocaleString()}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => void updatePosProductFlags(p.id, { isQuickItem: !p.isQuickItem })}
+                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                            p.isQuickItem
+                              ? 'bg-[#fff6e5] text-[#9a5b00]'
+                              : 'bg-[#f2f2f7] text-[#86868b] hover:text-[#1d1d1f]'
+                          }`}
+                          title="สลับปุ่มลัดหน้าขาย"
+                        >
+                          <Star className={`w-3.5 h-3.5 ${p.isQuickItem ? 'fill-current' : ''}`} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProductId(p.id);
+                            setSubTab('stock_in');
+                          }}
+                          className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <PackagePlus className="w-3.5 h-3.5" />
+                          <span>รับเข้า</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(p)}
+                          className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                          title="แก้ไขสินค้า"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STOCK IN SUB-TAB */}
+      {subTab === 'stock_in' && (
+        <form
+          onSubmit={handleReceiveStock}
+          className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] p-5 shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)] space-y-4 max-w-2xl"
+        >
+          {!isOnline && (
+            <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 text-[#9a5b00] px-4 py-3 text-xs flex items-center gap-2.5">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                ขณะนี้กำลัง <strong>Offline</strong> — ระบบล็อกการรับของเข้าชั่วคราว กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนเพื่อคำนวณต้นทุนเฉลี่ยให้แม่นยำ
+              </span>
+            </div>
+          )}
+
+          {/* Barcode Quick Select */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                ยิงบาร์โค้ดเพื่อเลือกสินค้า (Enter)
+              </label>
+              <input
+                type="text"
+                value={stockBarcodeInput}
+                onChange={(e) => setStockBarcodeInput(e.target.value)}
+                onKeyDown={handleStockBarcodeEnter}
+                placeholder="ยิงบาร์โค้ดที่นี่..."
+                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                หรือเลือกสินค้าจากรายการ *
+              </label>
+              <select
+                required
+                value={selectedProductId}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] border border-transparent text-sm text-[#1d1d1f] outline-none"
+              >
+                <option value="">-- เลือกสินค้า --</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (คงเหลือ {p.stockQty} {p.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Mode Toggle: Pack vs Unit */}
+          <LiquidSegmentedControl<'pack' | 'unit'>
+            options={[
+              { value: 'pack', label: 'แตกแพ็ก / ยกลัง' },
+              { value: 'unit', label: 'รับเป็นชิ้น' },
+            ]}
+            value={stockMode}
+            onChange={setStockMode}
+            variant="emerald"
+            size="md"
+            fullWidth
+          />
+
+          {stockMode === 'pack' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนแพ็ก / ลัง
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={packCount}
+                  onChange={(e) => setPackCount(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-medium outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ชิ้นต่อแพ็ก / ลัง
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={itemsPerPack}
+                  onChange={(e) => setItemsPerPack(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-medium outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ราคาต้นทุนรวม (บาท)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={totalPackCost}
+                  onChange={(e) => setTotalPackCost(e.target.value)}
+                  placeholder="เช่น 120"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-medium outline-none"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนชิ้นที่รับเข้า
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  required
+                  value={unitQty}
+                  onChange={(e) => setUnitQty(e.target.value)}
+                  placeholder="เช่น 24"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-medium outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ต้นทุนต่อชิ้น (บาท)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={unitCostInput}
+                  onChange={(e) => setUnitCostInput(e.target.value)}
+                  placeholder="เช่น 10.50"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-medium outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+              หมายเหตุ (ถ้ามี)
+            </label>
+            <input
+              type="text"
+              value={stockNote}
+              onChange={(e) => setStockNote(e.target.value)}
+              placeholder="เช่น ซื้อจากแม็คโคร"
+              className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+            />
+          </div>
+
+          {/* Moving Average Cost Live Preview */}
+          {selectedProduct && (
+            <div className="rounded-[22px] bg-[#f5f5f7] border border-black/[0.05] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center tabular-nums">
+              <div>
+                <span className="text-[11px] text-[#86868b] block">รับเข้าเพิ่ม</span>
+                <span className="text-sm font-semibold text-[#1d6f3a]">
+                  +{stockCalc.addedQty} {selectedProduct.unit}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#86868b] block">ทุนล็อตนี้/ชิ้น</span>
+                <span className="text-sm font-semibold text-[#1d1d1f]">
+                  ฿{stockCalc.unitCost.toFixed(2)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#86868b] block">สต็อกเดิม → ใหม่</span>
+                <span className="text-sm font-semibold text-[#1d1d1f]">
+                  {stockCalc.oldStock} → {stockCalc.newStock}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#86868b] block">ทุนเฉลี่ยเดิม → ใหม่</span>
+                <span className="text-sm font-semibold text-[#1d1d1f]">
+                  ฿{stockCalc.oldCost.toFixed(2)} → ฿{stockCalc.newCostAvg.toFixed(2)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!isOnline || isReceiving || !selectedProduct || stockCalc.addedQty <= 0}
+            className="w-full h-11 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.985] text-[#fbfbfd] text-sm font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all"
+          >
+            {isReceiving ? 'กำลังบันทึกรับของเข้า...' : 'ยืนยันรับของเข้าและอัปเดตทุนเฉลี่ย'}
+          </button>
+        </form>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
+            toast.type === 'ok'
+              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
+              : 'bg-[#b4232c] text-white'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
+          ) : (
+            <X className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+};

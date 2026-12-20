@@ -10,7 +10,9 @@ import {
   History,
   Settings,
   Sparkles,
+  Store,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { auth } from '../lib/firebase';
 import type { ActiveTab } from './Sidebar';
 
@@ -86,6 +88,15 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
           <Plus className="w-4 h-4" />
           <span>บันทึกการจองใหม่</span>
         </button>
+
+        <Link
+          to="/pos"
+          onClick={onClose}
+          className="w-full h-9 px-4 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] active:scale-[0.985] text-[#1d6f3a] border border-[#248a3d]/20 font-medium text-xs flex items-center justify-center gap-1.5 transition-all"
+        >
+          <Store className="w-3.5 h-3.5" />
+          <span>มินิมาร์ท (POS)</span>
+        </Link>
 
         {onOpenAIAssistant && (
           <button

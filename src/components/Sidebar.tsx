@@ -10,7 +10,9 @@ import {
   Settings,
   Download,
   Sparkles,
+  Store,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { auth } from '../lib/firebase';
 
 export type ActiveTab = 'dashboard' | 'timeline' | 'bookings' | 'finance' | 'logs' | 'settings';
@@ -74,6 +76,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Plus className="w-4 h-4" />
           <span>บันทึกการจอง</span>
         </button>
+
+        <Link
+          to="/pos"
+          className="w-full h-9 flex items-center justify-center gap-1.5 bg-[#edf8f0] hover:bg-[#dff2e5] active:scale-[0.985] text-[#1d6f3a] border border-[#248a3d]/20 font-medium text-xs px-4 rounded-full transition-all"
+        >
+          <Store className="w-3.5 h-3.5" />
+          <span>มินิมาร์ท (POS)</span>
+        </Link>
 
         {onOpenAIAssistant && (
           <button

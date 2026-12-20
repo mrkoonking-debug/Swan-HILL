@@ -4,6 +4,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import AuthPage from './AuthPage';
 import PublicHomePage from './PublicHomePage';
+import PosApp from './pos/PosApp';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
 import { MobileDrawer } from './components/MobileDrawer';
 import { BottomNav } from './components/BottomNav';
@@ -1266,6 +1267,10 @@ export function App() {
         <Route
           path="/settings"
           element={user ? <MainDashboard user={user} /> : <Navigate to="/login" replace />}
+        />
+        <Route
+          path="/pos/*"
+          element={user ? <PosApp user={user} /> : <Navigate to="/login" replace />}
         />
         <Route
           path="*"
