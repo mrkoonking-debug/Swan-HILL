@@ -132,8 +132,8 @@ export interface StaffMember {
   id: string;
   name: string;
   phone: string; // e.g. '0812345678'
-  pin: string; // Password / PIN code
-  password?: string;
+  pin?: string; // Deprecated: credentials managed in Firebase Auth backend only
+  password?: string; // Deprecated: credentials managed in Firebase Auth backend only
   role: StaffRole;
   isActive: boolean;
   notes?: string;

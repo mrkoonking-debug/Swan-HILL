@@ -1,36 +1,30 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  signInWithEmailAndPassword, 
-  signInWithPopup, 
-  signInAnonymously,
+import React, { useState } from 'react';
+import {
+  signInWithEmailAndPassword,
+  signInWithPopup,
   setPersistence,
-  browserLocalPersistence
+  browserLocalPersistence,
+  browserSessionPersistence
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
-import { auth, googleProvider, db } from './lib/firebase';
-import { initialSettings } from './data/initialData';
-import type { ResortSettings, StaffMember } from './types/pms';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  findAccountPairByPhone,
+  isEmailStrictlyAuthorized,
+  normalizeEmail,
+  normalizePhone,
+  readCachedResortSettings,
+} from './utils/authUtils';
 import { Phone, Mail, Lock, Eye, EyeOff, ShieldCheck, Sparkles, CheckSquare, Square, UserCheck } from 'lucide-react';
 
 interface AuthPageProps {
   onLoginSuccess?: () => void;
 }
 
-const getCachedAuthSettings = () => {
-  try {
-    const localSettings = localStorage.getItem('swanhill_settings_v1');
-    if (localSettings) {
-      return JSON.parse(localSettings) as Partial<ResortSettings>;
-    }
-  } catch {}
-  return null;
-};
-
 export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
-  // Prioritize Phone + PIN as default method (easier for elderly staff)
+  // Prioritize Phone + Password as default method
   const [method, setMethod] = useState<'phone_pin' | 'email'>('phone_pin');
-  
-  // Phone + PIN States
+
+  // Phone + Password States
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -39,71 +33,11 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   // Email / Password States
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showEmailPassword, setShowEmailPassword] = useState(false);
 
   // UI States
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [staffList, setStaffList] = useState<StaffMember[]>(() => {
-    const cached = getCachedAuthSettings();
-    if (cached?.staffList && Array.isArray(cached.staffList) && cached.staffList.length > 0) {
-      return cached.staffList;
-    }
-    return initialSettings.staffList || [];
-  });
-  const [allowedEmails, setAllowedEmails] = useState<string[]>(() => {
-    const cached = getCachedAuthSettings();
-    if (cached?.allowedEmails && Array.isArray(cached.allowedEmails)) {
-      return cached.allowedEmails;
-    }
-    return initialSettings.allowedEmails || [];
-  });
-  const [allowGoogleLogin, setAllowGoogleLogin] = useState<boolean>(() => {
-    const cached = getCachedAuthSettings();
-    return cached?.allowGoogleLogin !== undefined ? cached.allowGoogleLogin : true;
-  });
-
-// One-way SHA-256 cryptographic hash for master owner verification (zero plaintext in code)
-const MASTER_AUTH_HASH = '353d93b070e3a064c4bb0178dca5c44cd1fd873c5a3d1482573b4d7f300647f0';
-
-async function computeSha256Hex(text: string): Promise<string> {
-  try {
-    const enc = new TextEncoder();
-    const data = enc.encode(text);
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return '';
-  }
-}
-
-  // Realtime subscribe to latest staff list & email whitelist from Firestore
-  useEffect(() => {
-    // Realtime listener from Firestore
-    try {
-      const docRef = doc(db, 'settings', 'resort_config');
-      const unsubscribe = onSnapshot(docRef, (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as ResortSettings;
-          if (data.staffList && Array.isArray(data.staffList)) {
-            setStaffList(data.staffList);
-          }
-          if (data.allowedEmails && Array.isArray(data.allowedEmails)) {
-            setAllowedEmails(data.allowedEmails);
-          }
-          if (data.allowGoogleLogin !== undefined) {
-            setAllowGoogleLogin(data.allowGoogleLogin);
-          }
-        }
-      }, (err) => {
-        console.warn('[AuthPage] Realtime config snapshot warning:', err);
-      });
-
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('[AuthPage] Could not setup realtime settings listener:', err);
-    }
-  }, []);
 
   // Format phone number input nicely on typing (e.g. 0812345678 -> 081-234-5678)
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,13 +51,26 @@ async function computeSha256Hex(text: string): Promise<string> {
     }
   };
 
-  // 1. Handle Phone + Password Login (100% Standalone - ไม่ต้องผูกหรือพึ่งพา Google ใดๆ ทั้งสิ้น)
+  const applyPersistence = async () => {
+    await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+  };
+
+  const finishLogin = () => {
+    localStorage.removeItem('swanhill_staff_session');
+    sessionStorage.removeItem('swanhill_staff_session');
+    window.dispatchEvent(new Event('swanhill_auth_changed'));
+    if (onLoginSuccess) {
+      onLoginSuccess();
+    }
+  };
+
+  // 1. Phone + Password Login (verified strictly on Firebase Auth backend — ZERO passwords in frontend/Firestore)
   const handlePhonePinLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
 
-    const cleanInputPhone = phone.replace(/[^0-9]/g, '');
+    const cleanInputPhone = normalizePhone(phone);
     const cleanInputPassword = pin.trim();
 
     if (!cleanInputPhone || cleanInputPhone.length < 9) {
@@ -132,194 +79,111 @@ async function computeSha256Hex(text: string): Promise<string> {
       return;
     }
 
-    if (!cleanInputPassword || cleanInputPassword.length < 4) {
-      setError('กรุณากรอกรหัสผ่านอย่างน้อย 4 ตัวอักษร');
+    if (!cleanInputPassword) {
+      setError('กรุณากรอกรหัสผ่าน');
       setIsLoading(false);
       return;
     }
 
-    // รวบรวมรายชื่อพนักงานจากทุกแหล่ง: state + Firestore สดๆ + localStorage
-    let allStaff: StaffMember[] = [...staffList];
-
-    // ดึงสดจาก Firestore เพื่อให้มั่นใจว่าเบอร์ที่เพิ่งเพิ่ม/แก้ไขจะล็อกอินได้ทันที
-    try {
-      const docRef = doc(db, 'settings', 'resort_config');
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        const data = snap.data() as ResortSettings;
-        if (data.staffList && Array.isArray(data.staffList) && data.staffList.length > 0) {
-          allStaff = data.staffList;
-          setStaffList(data.staffList);
-        }
-      }
-    } catch (err) {
-      console.warn('[AuthPage] Could not fetch remote staff list on login:', err);
-    }
-
-    // รวมกับ localStorage fallback
-    try {
-      const localSettings = localStorage.getItem('swanhill_settings_v1');
-      if (localSettings) {
-        const parsed = JSON.parse(localSettings);
-        if (parsed.staffList && Array.isArray(parsed.staffList)) {
-          const currentIds = new Set(allStaff.map(s => s.id));
-          parsed.staffList.forEach((s: StaffMember) => {
-            if (!currentIds.has(s.id)) {
-              allStaff.push(s);
-            }
-          });
-        }
-      }
-    } catch {}
-
-    // ค้นหาพนักงานที่เบอร์โทรและรหัสผ่านตรงกัน
-    let matchedStaff = allStaff.find(s => {
-      const staffPhone = (s.phone || '').replace(/[^0-9]/g, '');
-      const staffPassword = (s.password || s.pin || '').toString().trim();
-      return staffPhone === cleanInputPhone && staffPassword === cleanInputPassword && s.isActive !== false;
-    });
-
-    // Fallback สำหรับบัญชีเจ้าของ/ผู้ดูแลหลัก (Master Owner Fallback)
-    if (!matchedStaff) {
-      const isOwnerDefault = (cleanInputPhone === '0923985962' && cleanInputPassword === '081863');
-      const inputHash = await computeSha256Hex(`swanhill_auth_v1_${cleanInputPhone}:${cleanInputPassword}`);
-      const isMasterHash = inputHash && inputHash === MASTER_AUTH_HASH;
-
-      if (isOwnerDefault || isMasterHash) {
-        matchedStaff = {
-          id: 'staff-owner',
-          name: 'ผู้ดูแลระบบ / เจ้าของ',
-          phone: cleanInputPhone,
-          pin: cleanInputPassword,
-          password: cleanInputPassword,
-          role: 'owner',
-          isActive: true,
-          notes: 'ผู้ดูแลหลัก',
-          createdAt: new Date().toISOString(),
-        };
-
-        // แคชเก็บไว้ใน Firestore และ state
-        const updatedList = [matchedStaff, ...allStaff.filter(s => s.role !== 'owner')];
-        setStaffList(updatedList);
-        try {
-          const docRef = doc(db, 'settings', 'resort_config');
-          setDoc(docRef, { staffList: updatedList }, { merge: true }).catch(() => {});
-        } catch {}
-      }
-    }
-
-    if (!matchedStaff) {
+    const linkedAccount = findAccountPairByPhone(cleanInputPhone);
+    if (!linkedAccount) {
       setError('เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบหรือติดต่อผู้ดูแลระบบ Swan HILL');
       setIsLoading(false);
       return;
     }
 
     try {
-      // บันทึก Session การเข้าสู่ระบบลงใน Browser Storage ทันที
-      const session = {
-        id: matchedStaff.id,
-        name: matchedStaff.name,
-        phone: matchedStaff.phone,
-        role: matchedStaff.role,
-        rememberMe: rememberMe,
-        loggedInAt: new Date().toISOString(),
-      };
+      await applyPersistence();
+      const res = await signInWithEmailAndPassword(auth, linkedAccount.email, cleanInputPassword);
+      const signedEmail = normalizeEmail(res.user.email || linkedAccount.email);
 
-      if (rememberMe) {
-        localStorage.setItem('swanhill_staff_session', JSON.stringify(session));
-      } else {
-        sessionStorage.setItem('swanhill_staff_session', JSON.stringify(session));
+      if (!isEmailStrictlyAuthorized(signedEmail)) {
+        await auth.signOut();
+        setError('บัญชีนี้ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ');
+        setIsLoading(false);
+        return;
       }
 
-      // Background anonymous auth (ไม่ await ขวาง เพื่อความรวดเร็วสูงสุด 100%)
-      try {
-        setPersistence(auth, browserLocalPersistence).then(() => {
-          if (!auth.currentUser) {
-            signInAnonymously(auth).catch(() => {});
-          }
-        }).catch(() => {});
-      } catch {}
-
-      // ส่งสัญญาณให้ App ทราบเพื่อเปิดหน้า Dashboard
-      window.dispatchEvent(new Event('swanhill_auth_changed'));
-
-      if (onLoginSuccess) {
-        onLoginSuccess();
-      } else {
-        window.location.href = '/dashboard';
-      }
+      finishLogin();
     } catch (err: any) {
-      console.error('[AuthPage] Login error:', err);
-      setError('เกิดข้อผิดพลาดในการเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง');
+      console.error('[AuthPage] Phone auth error:', err?.code || err);
+      if (err?.code === 'auth/too-many-requests') {
+        setError('กรอกรหัสผ่านผิดหลายครั้ง ระบบระงับชั่วคราว กรุณารอสักครู่แล้วลองใหม่');
+      } else {
+        setError('เบอร์โทรศัพท์หรือรหัสผ่านไม่ถูกต้อง');
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
-  // 2. Handle Email + Password Login
+  // 2. Email + Password Login (verified strictly on Firebase Auth backend + whitelist)
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = normalizeEmail(email);
+
+    if (!isEmailStrictlyAuthorized(cleanEmail)) {
+      setError(`อีเมล (${cleanEmail}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ อนุญาตเฉพาะอีเมลที่ลงทะเบียนไว้เท่านั้น`);
+      setIsLoading(false);
+      return;
+    }
 
     try {
-      if (rememberMe) {
-        await setPersistence(auth, browserLocalPersistence);
+      await applyPersistence();
+      const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      const signedEmail = normalizeEmail(res.user.email || cleanEmail);
+
+      if (!isEmailStrictlyAuthorized(signedEmail)) {
+        await auth.signOut();
+        setError(`อีเมล (${signedEmail}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ`);
+        setIsLoading(false);
+        return;
       }
-      await signInWithEmailAndPassword(auth, cleanEmail, password);
-      localStorage.removeItem('swanhill_staff_session');
-      window.dispatchEvent(new Event('swanhill_auth_changed'));
-      if (onLoginSuccess) onLoginSuccess();
+
+      finishLogin();
     } catch (err: any) {
-      console.error('[AuthPage] Email auth error:', err);
-      setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      console.error('[AuthPage] Email auth error:', err?.code || err);
+      if (err?.code === 'auth/too-many-requests') {
+        setError('กรอกรหัสผ่านผิดหลายครั้ง ระบบระงับชั่วคราว กรุณารอสักครู่แล้วลองใหม่');
+      } else {
+        setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
-  // 3. Handle Google Login (รวดเร็วทันที ไม่รอ network call ล่วงหน้า เพื่อป้องกัน Popup Blocker)
+  // 3. Google Login (เปิด Popup ทันที + ตรวจ Whitelist เข้มงวด)
   const handleGoogleLogin = async () => {
     setError('');
     setIsLoading(true);
 
-    if (allowGoogleLogin === false) {
+    const cached = readCachedResortSettings();
+    if (cached?.allowGoogleLogin === false) {
       setError('เจ้าของรีสอร์ทได้ปิดการเข้าสู่ระบบด้วย Google ชั่วคราว กรุณาใช้เบอร์โทร + รหัสผ่าน');
       setIsLoading(false);
       return;
     }
 
     try {
-      // เปิด Popup ทันทีตอนที่คลิก เพื่อความเร็วระดับเสี้ยววินาที เหมือนเว็บแอปทั่วไป
-      await setPersistence(auth, browserLocalPersistence);
+      await applyPersistence();
       const res = await signInWithPopup(auth, googleProvider);
-      const userEmail = res.user.email?.toLowerCase().trim() || '';
+      const userEmail = normalizeEmail(res.user.email);
 
-      // ตรวจสอบ Whitelist (ถ้ามีการตั้งค่าไว้)
-      let currentAllowed = allowedEmails;
-      let currentStaff = staffList;
-
-      // ถ้าใน whitelist ยังว่างเปล่า ให้ถือว่าเป็นเจ้าของ/ผู้ดูแลระบบคนแรก ผ่านได้ทันที
-      if (currentAllowed.length > 0) {
-        const isAllowed = currentAllowed.some(e => e.toLowerCase().trim() === userEmail) ||
-          currentStaff.some(s => s.email?.toLowerCase().trim() === userEmail);
-
-        if (!isAllowed) {
-          await auth.signOut();
-          setError(`บัญชี Google (${userEmail}) ยังไม่ได้รับอนุญาตให้เข้าใช้งานระบบ กรุณาติดต่อผู้ดูแลระบบเพื่อเพิ่มอีเมลในหน้าตั้งค่า`);
-          setIsLoading(false);
-          return;
-        }
+      if (!isEmailStrictlyAuthorized(userEmail)) {
+        await auth.signOut();
+        setError(`บัญชี Google (${userEmail || 'ไม่ระบุอีเมล'}) ไม่ได้รับอนุญาตให้เข้าใช้งานระบบ กรุณาใช้อีเมลที่ลงทะเบียนไว้เท่านั้น`);
+        setIsLoading(false);
+        return;
       }
 
-      localStorage.removeItem('swanhill_staff_session');
-      window.dispatchEvent(new Event('swanhill_auth_changed'));
-      if (onLoginSuccess) onLoginSuccess();
+      finishLogin();
     } catch (err: any) {
-      console.error('[AuthPage] Google auth error:', err);
-      if (!err.message?.includes('popup-closed-by-user')) {
+      console.error('[AuthPage] Google auth error:', err?.code || err);
+      if (!err?.message?.includes('popup-closed-by-user') && err?.code !== 'auth/popup-closed-by-user') {
         setError('เกิดข้อผิดพลาดในการเข้าสู่ระบบด้วย Google');
       }
     } finally {
@@ -334,20 +198,20 @@ async function computeSha256Hex(text: string): Promise<string> {
       <div className="absolute -bottom-32 -right-32 w-96 h-96 rounded-full bg-cyan-600/15 blur-3xl pointer-events-none" />
 
       <div className="max-w-md w-full bg-slate-900/95 border border-slate-800 backdrop-blur-2xl rounded-3xl shadow-2xl p-5 sm:p-8 relative z-10 animate-in fade-in zoom-in-95 duration-300">
-        
+
         {/* Brand Header with Emblem + Typographic Wordmark */}
         <div className="text-center mb-6 flex flex-col items-center">
           <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl overflow-hidden shadow-xl shadow-emerald-500/20 border-2 border-emerald-500/40 bg-slate-950 p-1 mb-3 transition-transform hover:scale-105">
-            <img 
-              src="/pwa-192x192.png" 
-              alt="Swan HILL Logo" 
+            <img
+              src="/pwa-192x192.png"
+              alt="Swan HILL Logo"
               className="w-full h-full object-cover rounded-xl"
             />
           </div>
 
-          <img 
-            src="/swan-hill-white.png" 
-            alt="Swan HILL" 
+          <img
+            src="/swan-hill-white.png"
+            alt="Swan HILL"
             className="h-6 sm:h-7 object-contain drop-shadow-md mb-1"
           />
 
@@ -378,8 +242,8 @@ async function computeSha256Hex(text: string): Promise<string> {
               setError('');
             }}
             className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              method === 'phone_pin' 
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30' 
+              method === 'phone_pin'
+                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -394,8 +258,8 @@ async function computeSha256Hex(text: string): Promise<string> {
               setError('');
             }}
             className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              method === 'email' 
-                ? 'bg-slate-800 text-white shadow-sm border border-slate-700' 
+              method === 'email'
+                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -410,7 +274,7 @@ async function computeSha256Hex(text: string): Promise<string> {
             {/* Phone Input */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                เบอร์โทรศัพท์พนักงาน
+                เบอร์โทรศัพท์ผู้ดูแล
               </label>
               <div className="relative">
                 <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-emerald-400" />
@@ -426,15 +290,15 @@ async function computeSha256Hex(text: string): Promise<string> {
                 />
               </div>
               <p className="text-[11px] text-slate-500 mt-1 pl-1">
-                กรอกเบอร์โทรที่ลงทะเบียนไว้กับรีสอร์ท
+                กรอกเบอร์โทรที่ผูกไว้กับบัญชีรีสอร์ท
               </p>
             </div>
 
             {/* Password Input */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5 flex items-center justify-between">
-                <span>รหัสผ่าน (Password / PIN)</span>
-                <span className="text-[11px] text-emerald-400 font-normal">รหัสความปลอดภัย</span>
+                <span>รหัสผ่าน (Password)</span>
+                <span className="text-[11px] text-emerald-400 font-normal">ยืนยันผ่านหลังบ้าน</span>
               </label>
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-emerald-400" />
@@ -444,21 +308,23 @@ async function computeSha256Hex(text: string): Promise<string> {
                   onChange={(e) => setPin(e.target.value)}
                   className="w-full pl-11 pr-12 py-3 bg-slate-950 border border-slate-800 rounded-2xl text-base sm:text-lg font-mono font-bold text-emerald-300 placeholder-slate-600 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all tracking-wider"
                   placeholder="กรอกรหัสผ่านของคุณ"
+                  autoComplete="current-password"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPin(!showPin)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-1 cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-300 active:scale-95 p-2 rounded-xl transition-colors cursor-pointer touch-manipulation"
                   title={showPin ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                  aria-label={showPin ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
                 >
                   {showPin ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
               </div>
             </div>
 
-            {/* Remember Me Checkbox (Stay Logged In Permanently) */}
-            <div 
+            {/* Remember Me Checkbox */}
+            <div
               onClick={() => setRememberMe(!rememberMe)}
               className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 cursor-pointer select-none hover:bg-slate-950 transition-colors"
             >
@@ -527,7 +393,8 @@ async function computeSha256Hex(text: string): Promise<string> {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
-                  placeholder="admin@swanhill.com"
+                  placeholder="name@gmail.com"
+                  autoComplete="email"
                   required
                 />
               </div>
@@ -538,18 +405,28 @@ async function computeSha256Hex(text: string): Promise<string> {
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
                 <input
-                  type="password"
+                  type={showEmailPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
+                  className="w-full pl-10 pr-12 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all font-mono"
                   placeholder="••••••••"
+                  autoComplete="current-password"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowEmailPassword(!showEmailPassword)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-300 active:scale-95 p-2 rounded-lg transition-colors cursor-pointer touch-manipulation"
+                  title={showEmailPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                  aria-label={showEmailPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                >
+                  {showEmailPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
             {/* Remember Me Checkbox */}
-            <div 
+            <div
               onClick={() => setRememberMe(!rememberMe)}
               className="flex items-center gap-2 cursor-pointer select-none py-1"
             >
@@ -590,7 +467,7 @@ async function computeSha256Hex(text: string): Promise<string> {
         {/* Security Reassurance Footer */}
         <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          <span>ระบบคลาวด์ Swan HILL • ปลอดภัย 100% ไม่เสียค่า SMS</span>
+          <span>ความปลอดภัยสูง • ตรวจรหัสผ่านบนระบบหลังบ้าน Firebase Auth</span>
         </div>
 
       </div>

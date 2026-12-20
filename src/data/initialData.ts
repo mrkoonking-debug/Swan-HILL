@@ -1,4 +1,5 @@
 import type { Room, Booking, ResortSettings, ActivityLog } from '../types/pms';
+import { AUTHORIZED_ACCOUNTS, AUTHORIZED_EMAILS } from '../utils/authUtils';
 
 export const initialRooms: Room[] = [
   // 1. บ้านพักหลังใหญ่ (1,500 บาท/คืน)
@@ -102,15 +103,24 @@ export const initialSettings: ResortSettings = {
   bankAccountName: 'สวอนฮิลล์ รีสอร์ท',
   promptPayNo: '081-234-5678',
 
-  // Staff & Authorized PIN Access
-  staffList: [],
+  // Staff & Authorized Access (linked 1:1 with Firebase Auth emails; passwords stored ONLY in Firebase Auth backend)
+  staffList: AUTHORIZED_ACCOUNTS.map(account => ({
+    id: account.id,
+    name: account.name,
+    email: account.email,
+    phone: account.phone,
+    role: account.role,
+    isActive: true,
+    notes: account.notes,
+    createdAt: '2026-09-07T12:35:24.430Z',
+  })),
 
   // External Mookata Supplier
   mookataSupplierName: 'ร้านหมูกระทะ',
   mookataSupplierPhone: '081-234-5678',
 
-  // Google & Email Whitelist Control
-  allowedEmails: [],
+  // Google & Email Whitelist Control (strictly limited to these 3 Firebase Auth emails)
+  allowedEmails: [...AUTHORIZED_EMAILS],
   allowGoogleLogin: true,
 };
 

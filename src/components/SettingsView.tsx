@@ -14,8 +14,6 @@ import {
   Lock,
   Plus,
   Trash2,
-  Eye,
-  EyeOff,
   ShieldCheck,
   UserCheck,
   X,
@@ -52,23 +50,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }));
   }
 
-  // Staff & Login Credentials Access Control
+  // Staff & Authorized Accounts (passwords are managed ONLY in Firebase Auth backend — never stored or shown here)
   const currentStaffList: StaffMember[] = formData.staffList || [];
   const [isAddingStaff, setIsAddingStaff] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
-  const [newStaffPassword, setNewStaffPassword] = useState('');
-  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
+  const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<StaffRole>('reception');
-  const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
 
   // Email / Gmail Whitelist
   const [newAllowedEmail, setNewAllowedEmail] = useState('');
   const currentAllowedEmails: string[] = formData.allowedEmails || [];
-
-  const handleTogglePassword = (id: string) => {
-    setShowPasswords(prev => ({ ...prev, [id]: !prev[id] }));
-  };
 
   const handleAddAllowedEmail = () => {
     const clean = newAllowedEmail.trim().toLowerCase();
@@ -92,18 +84,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleAddStaff = () => {
     const cleanPhone = newStaffPhone.replace(/[^0-9]/g, '');
-    const cleanPassword = newStaffPassword.trim();
+    const cleanEmail = newStaffEmail.trim().toLowerCase();
 
     if (!newStaffName.trim()) {
-      alert('กรุณากรอกชื่อพนักงาน');
+      alert('กรุณากรอกชื่อผู้ดูแล / พนักงาน');
       return;
     }
     if (cleanPhone.length < 9) {
       alert('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (9-10 หลัก)');
-      return;
-    }
-    if (cleanPassword.length < 4) {
-      alert('กรุณากำหนดรหัสผ่านอย่างน้อย 4 ตัวอักษรเพื่อความปลอดภัย');
       return;
     }
 
@@ -111,8 +99,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       id: 'staff-' + Date.now(),
       name: newStaffName.trim(),
       phone: cleanPhone,
-      pin: cleanPassword,
-      password: cleanPassword,
+      email: cleanEmail || undefined,
       role: newStaffRole,
       isActive: true,
       createdAt: new Date().toISOString(),
@@ -121,11 +108,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const updatedList = [...currentStaffList, newStaff];
     const updatedFormData = { ...formData, staffList: updatedList };
     setFormData(updatedFormData);
-    // Auto-save ทันที ไม่ต้องรอกดปุ่มบันทึกหลัก
     onSaveSettings(updatedFormData);
     setNewStaffName('');
     setNewStaffPhone('');
-    setNewStaffPassword('');
+    setNewStaffEmail('');
     setNewStaffRole('reception');
     setIsAddingStaff(false);
   };
@@ -138,16 +124,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const updatedList = currentStaffList.filter(s => s.id !== id);
     const updatedFormData = { ...formData, staffList: updatedList };
     setFormData(updatedFormData);
-    // Auto-save ทันที
-    onSaveSettings(updatedFormData);
-  };
-
-  const handleUpdateStaffPassword = (id: string, newPassword: string) => {
-    const clean = newPassword.trim();
-    const updatedList = currentStaffList.map(s => s.id === id ? { ...s, pin: clean, password: clean } : s);
-    const updatedFormData = { ...formData, staffList: updatedList };
-    setFormData(updatedFormData);
-    // Auto-save ทันที
     onSaveSettings(updatedFormData);
   };
 
@@ -657,24 +633,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">กำหนดรหัสผ่าน (Password)</label>
-                <div className="relative">
-                  <input
-                    type={showNewStaffPassword ? "text" : "password"}
-                    value={newStaffPassword}
-                    onChange={(e) => setNewStaffPassword(e.target.value)}
-                    placeholder="ตั้งรหัสผ่านที่ปลอดภัย"
-                    className="w-full pl-3 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-emerald-600 focus:border-emerald-500 outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewStaffPassword(!showNewStaffPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                    title={showNewStaffPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
-                  >
-                    {showNewStaffPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">อีเมลที่ผูก (ถ้ามี)</label>
+                <input
+                  type="email"
+                  value={newStaffEmail}
+                  onChange={(e) => setNewStaffEmail(e.target.value)}
+                  placeholder="name@gmail.com"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-purple-800 focus:border-emerald-500 outline-none"
+                />
               </div>
 
               <div>
@@ -723,7 +689,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             const roleInfo = roleLabels[staff.role] || roleLabels.reception;
             const RoleIcon = roleInfo.icon;
-            const isPasswordVisible = showPasswords[staff.id];
 
             return (
               <div 
@@ -743,33 +708,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <span>{roleInfo.label}</span>
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-mono mt-0.5">
-                      <Phone className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{staff.phone}</span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                      <span className="flex items-center gap-1 font-mono">
+                        <Phone className="w-3.5 h-3.5 text-slate-400" />
+                        <span>{staff.phone}</span>
+                      </span>
+                      {staff.email && (
+                        <span className="flex items-center gap-1 text-purple-700 font-medium">
+                          <Mail className="w-3.5 h-3.5 text-purple-500" />
+                          <span>{staff.email}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Password Control & Actions */}
+                {/* Security Badge & Actions (No passwords exposed on frontend) */}
                 <div className="flex items-center gap-2 sm:self-center">
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-xl text-xs">
-                    <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-[11px] font-medium text-slate-500">รหัสผ่าน:</span>
-                    <input
-                      type={isPasswordVisible ? "text" : "password"}
-                      value={staff.password || staff.pin}
-                      onChange={(e) => handleUpdateStaffPassword(staff.id, e.target.value)}
-                      className="w-24 bg-transparent font-mono font-bold text-xs text-slate-900 outline-none text-center"
-                      title="กดเพื่อแก้ไขรหัสผ่านได้ทันที"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePassword(staff.id)}
-                      className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title={isPasswordVisible ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
-                    >
-                      {isPasswordVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200/80 rounded-xl text-[11px] font-bold text-emerald-800">
+                    <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>เก็บรหัสผ่านไว้ที่หลังบ้าน (Firebase Auth)</span>
                   </div>
 
                   {!isOwner && (
@@ -792,7 +750,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="p-3 bg-emerald-50/60 border border-emerald-100 rounded-2xl flex items-start gap-2.5 text-xs text-emerald-800">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <strong>คำแนะนำสำหรับผู้ดูแล:</strong> พนักงานสามารถล็อกอินด้วยเบอร์โทรศัพท์และรหัสผ่านข้างต้นได้ทันที และหากติ๊ก <strong>"จดจำการเข้าสู่ระบบไว้ในเครื่องนี้"</strong> ตัวเครื่องจะจำการเข้าสู่ระบบไว้ตลอด ไม่ต้องเสียเวลากรอกซ้ำทุกวัน
+            <strong>ความปลอดภัยระดับสูงสุด:</strong> รหัสผ่านทั้งหมดถูกเข้ารหัสและจัดเก็บไว้บนระบบหลังบ้าน <strong>Firebase Authentication</strong> เท่านั้น ไม่มีการบันทึกหรือแสดงรหัสผ่านบนหน้าเว็บหรือฐานข้อมูล Firestore สามารถเข้าสู่ระบบได้ด้วยเบอร์โทรที่ผูกไว้, อีเมล หรือ Google
           </div>
         </div>
 

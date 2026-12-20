@@ -1,9 +1,20 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Resort Management System Collections
+    // Strict whitelist: only verified Firebase Auth accounts for Swan HILL owners
+    function isAuthorizedUser() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email in [
+          'mrkoonking@gmail.com',
+          'eidonuma@gmail.com',
+          'sayanmira@gmail.com'
+        ];
+    }
+
+    // Resort Management System Collections (bookings, rooms, settings, logs)
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if isAuthorizedUser();
     }
   }
 }
