@@ -10,11 +10,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Lock,
   Pencil,
   Plus,
   Receipt,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   TrendingUp,
   Users,
@@ -37,17 +40,21 @@ import {
   deletePosCashTransfer,
   deletePosExpense,
   fetchMonthTopSellers,
+  hashPosPin,
   recalculatePosStoreWallet,
   recordCapitalLoanTransaction,
   resetPosTestData,
   round2,
+  savePosSecurityPin,
   subscribeToMonthDailySummaries,
   subscribeToPosCapitalLoans,
   subscribeToPosCashTransfers,
   subscribeToPosDailySummary,
   subscribeToPosExpenses,
+  subscribeToPosSecurityPin,
   subscribeToPosStoreWallet,
   updatePosExpense,
+  type PosSecurityPinConfig,
   type PosTopSellerItem,
 } from '../services/posFirestore';
 import {
@@ -134,6 +141,24 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   const [topSellerSort, setTopSellerSort] = useState<'qty' | 'profit'>('qty');
   const [isLoadingTopSellers, setIsLoadingTopSellers] = useState(false);
 
+  // Optional Owner PIN Lock (OFF by default — protects Finance when non-family staff help)
+  const [pinConfig, setPinConfig] = useState<PosSecurityPinConfig>({
+    enabled: false,
+    pinHash: '',
+  });
+  const [isPinUnlocked, setIsPinUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('swanhill_pos_finance_unlocked') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [pinEntryInput, setPinEntryInput] = useState('');
+  const [pinEntryError, setPinEntryError] = useState<string | null>(null);
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [newPinInput, setNewPinInput] = useState('');
+  const [isSavingPin, setIsSavingPin] = useState(false);
+
   // Reset test data modal
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [resetKeepProducts, setResetKeepProducts] = useState(true);
@@ -196,11 +221,13 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     const unsubLoans = subscribeToPosCapitalLoans(setLoans);
     const unsubExpenses = subscribeToPosExpenses(setExpenses, 100);
     const unsubTransfers = subscribeToPosCashTransfers(setCashTransfers, 100);
+    const unsubPin = subscribeToPosSecurityPin(setPinConfig);
     return () => {
       unsubWallet();
       unsubLoans();
       unsubExpenses();
       unsubTransfers();
+      unsubPin();
     };
   }, []);
 
@@ -694,6 +721,198 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     </div>
   );
 
+  const downloadCsvFile = (filename: string, rows: string[][]) => {
+    const csvBody = rows
+      .map((r) =>
+        r
+          .map((cell) =>
+            cell.includes(',') || cell.includes('"') || cell.includes('\n')
+              ? `"${cell.replace(/"/g, '""')}"`
+              : cell
+          )
+          .join(',')
+      )
+      .join('\r\n');
+    const blob = new Blob(['\uFEFF' + csvBody], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExportMonthSalesCsv = () => {
+    const sorted = [...monthSummaries].sort((a, b) =>
+      a.dateKey.localeCompare(b.dateKey)
+    );
+    const rows: string[][] = [
+      [
+        'วันที่',
+        'จำนวนบิล',
+        'ยอดขายรวม',
+        'ขายเงินสด',
+        'ขายโอน',
+        'ลงบิล/ลูกหนี้',
+        'ต้นทุนของที่ขาย',
+        'ค่าใช้จ่ายร้าน',
+        'ของเสีย/เบิกใช้เอง',
+        'กำไรสุทธิ',
+      ],
+      ...sorted.map((s) => {
+        const cashNet = round2(s.cashSales || 0);
+        const gross = round2((s.totalSales || 0) - (s.totalCogs || 0));
+        const net = round2(gross - (s.totalExpenses || 0) - (s.totalWriteOffCost || 0));
+        return [
+          s.dateKey,
+          String(s.salesCount || 0),
+          String(round2(s.totalSales || 0)),
+          String(cashNet),
+          String(round2(s.transferSales || 0)),
+          String(round2(s.creditSales || 0)),
+          String(round2(s.totalCogs || 0)),
+          String(round2(s.totalExpenses || 0)),
+          String(round2(s.totalWriteOffCost || 0)),
+          String(net),
+        ];
+      }),
+    ];
+    downloadCsvFile(`swanhill-sales-${selectedMonth}.csv`, rows);
+    showToast('ok', `ส่งออกสรุปยอดขายเดือน ${formatMonthLabel(selectedMonth)} แล้ว`);
+  };
+
+  const handleExportMonthExpensesCsv = () => {
+    const filtered = expenses
+      .filter((e) => e.dateKey.startsWith(selectedMonth))
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    const rows: string[][] = [
+      ['วันที่', 'หมวดหมู่', 'รายการ', 'วิธีจ่าย', 'จำนวนเงิน', 'หมายเหตุ', 'ผู้บันทึก'],
+      ...filtered.map((e) => [
+        e.dateKey,
+        e.category,
+        e.title,
+        e.paymentMethod === 'cash'
+          ? 'เงินสด'
+          : e.paymentMethod === 'transfer'
+          ? 'บัญชีร้าน'
+          : 'หักค่าแรง',
+        String(round2(e.amount)),
+        e.note || '',
+        e.createdBy || '',
+      ]),
+    ];
+    downloadCsvFile(`swanhill-expenses-${selectedMonth}.csv`, rows);
+    showToast(
+      'ok',
+      `ส่งออกค่าใช้จ่ายเดือน ${formatMonthLabel(selectedMonth)} (${filtered.length} รายการ) แล้ว`
+    );
+  };
+
+  const handleUnlockPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinEntryError(null);
+    const hashed = await hashPosPin(pinEntryInput);
+    if (hashed === pinConfig.pinHash) {
+      setIsPinUnlocked(true);
+      setPinEntryInput('');
+      try {
+        sessionStorage.setItem('swanhill_pos_finance_unlocked', '1');
+      } catch {
+        // Ignore
+      }
+    } else {
+      setPinEntryError('รหัส PIN ไม่ถูกต้อง กรุณาลองใหม่');
+      setPinEntryInput('');
+    }
+  };
+
+  const handleLockFinanceNow = () => {
+    setIsPinUnlocked(false);
+    try {
+      sessionStorage.removeItem('swanhill_pos_finance_unlocked');
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSavePinSetting = async (enable: boolean) => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline กรุณาต่อเน็ตก่อนตั้งค่า PIN');
+      return;
+    }
+    setIsSavingPin(true);
+    try {
+      await savePosSecurityPin(enable, enable ? newPinInput : null, userName);
+      if (enable) {
+        setIsPinUnlocked(true);
+        try {
+          sessionStorage.setItem('swanhill_pos_finance_unlocked', '1');
+        } catch {
+          // Ignore
+        }
+        showToast('ok', 'เปิดใช้งานรหัส PIN ล็อกหน้าเงินทุนเรียบร้อย');
+      } else {
+        showToast('ok', 'ปิดรหัส PIN ล็อกหน้าเงินทุนแล้ว');
+      }
+      setNewPinInput('');
+      setIsPinModalOpen(false);
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกการตั้งค่า PIN ไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingPin(false);
+    }
+  };
+
+  if (pinConfig.enabled && !isPinUnlocked) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center p-4 font-['Prompt']">
+        <form
+          onSubmit={(e) => void handleUnlockPin(e)}
+          className="w-full max-w-xs bg-white rounded-[28px] border border-black/[0.08] p-6 shadow-xl space-y-4 text-center"
+        >
+          <div className="w-12 h-12 rounded-full bg-[#EEF5FF] text-[#2563EB] flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#1d1d1f]">
+              หน้าเงินทุน & กำไร ถูกล็อกด้วย PIN
+            </h2>
+            <p className="text-xs text-[#667085] mt-1">
+              กรอกรหัส PIN 4 หลักของเจ้าของร้านเพื่อดูข้อมูลการเงิน
+            </p>
+          </div>
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            autoFocus
+            value={pinEntryInput}
+            onChange={(e) =>
+              setPinEntryInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+            }
+            placeholder="••••"
+            className="w-full h-14 px-4 rounded-2xl bg-[#F2F4F7] focus:bg-white border-2 border-transparent focus:border-[#2563EB] text-center text-2xl font-extrabold tracking-[0.5em] text-[#1d1d1f] outline-none"
+          />
+          {pinEntryError && (
+            <p className="text-xs font-medium text-[#b4232c]">{pinEntryError}</p>
+          )}
+          <button
+            type="submit"
+            disabled={pinEntryInput.length !== 4}
+            className="w-full h-11 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer disabled:opacity-40"
+          >
+            ปลดล็อก
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Sub Tabs */}
@@ -728,6 +947,51 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
 
         {subTab === 'dashboard' && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportMonthSalesCsv}
+              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              title="ส่งออกสรุปยอดขายรายวันของเดือนที่เลือกเป็น Excel/CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-[#16A34A]" />
+              <span>ส่งออกยอดขาย CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMonthExpensesCsv}
+              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              title="ส่งออกรายการค่าใช้จ่ายของเดือนที่เลือกเป็น Excel/CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-[#D97706]" />
+              <span>ส่งออกค่าใช้จ่าย CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewPinInput('');
+                setIsPinModalOpen(true);
+              }}
+              className={`h-10 px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                pinConfig.enabled
+                  ? 'bg-[#EEF5FF] text-[#1D4ED8] border-[#93C5FD]'
+                  : 'bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border-black/[0.08]'
+              }`}
+              title="ตั้งค่ารหัส PIN 4 หลักล็อกหน้าเงินทุนเมื่อให้คนอื่นช่วยขาย"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{pinConfig.enabled ? 'PIN: เปิดอยู่' : 'ตั้งรหัส PIN'}</span>
+            </button>
+            {pinConfig.enabled && (
+              <button
+                type="button"
+                onClick={handleLockFinanceNow}
+                className="h-10 px-3 rounded-full bg-[#1d1d1f] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                title="ล็อกหน้าเงินทุนทันที"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>ล็อกทันที</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={!isOnline || isRecalculating}
@@ -1945,6 +2209,88 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               >
                 {isDeletingExpense ? 'กำลังลบ...' : 'ยืนยันลบ'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Owner PIN Settings Modal */}
+      {isPinModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isSavingPin) setIsPinModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#1d1d1f]">
+                รหัส PIN ล็อกหน้าเงินทุน & กำไร
+              </h3>
+              <button
+                type="button"
+                disabled={isSavingPin}
+                onClick={() => setIsPinModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#667085] leading-relaxed">
+              เหมาะเวลาให้คนช่วยขาย (เช่น แม่บ้าน/พนักงานชั่วคราว) ใช้มือถือหรือ iPad คิดเงินหน้าร้าน แต่ไม่ให้เปิดดูยอดกำไรและเงินทุนของร้าน
+            </p>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#6e6e73]">
+                {pinConfig.enabled
+                  ? 'ตั้งรหัส PIN 4 หลักใหม่ (ถ้าต้องการเปลี่ยน)'
+                  : 'ตั้งรหัส PIN 4 หลัก (ตัวเลขเท่านั้น)'}
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={newPinInput}
+                onChange={(e) =>
+                  setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+                }
+                placeholder="เช่น 1234"
+                className="w-full h-12 px-4 rounded-2xl bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-[#2563EB] text-center text-xl font-bold tracking-[0.4em] outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {pinConfig.enabled ? (
+                <button
+                  type="button"
+                  disabled={isSavingPin || !isOnline}
+                  onClick={() => void handleSavePinSetting(false)}
+                  className="h-10 px-4 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  ปิดรหัส PIN
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingPin}
+                  onClick={() => setIsPinModalOpen(false)}
+                  className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingPin || !isOnline || newPinInput.length !== 4}
+                  onClick={() => void handleSavePinSetting(true)}
+                  className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                >
+                  {isSavingPin ? 'กำลังบันทึก...' : 'บันทึกรหัส PIN'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

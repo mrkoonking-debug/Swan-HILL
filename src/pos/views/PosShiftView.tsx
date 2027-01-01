@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calculator,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
   Copy,
   Lock,
+  Minus,
   Pencil,
   Play,
+  Plus,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -41,6 +45,20 @@ const formatTime = (iso?: string): string => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
+const THAI_DENOMS = [1000, 500, 100, 50, 20, 10, 5, 2, 1] as const;
+
+const createEmptyDenoms = (): Record<number, number> => ({
+  1000: 0,
+  500: 0,
+  100: 0,
+  50: 0,
+  20: 0,
+  10: 0,
+  5: 0,
+  2: 0,
+  1: 0,
+});
+
 export const PosShiftView: React.FC<PosShiftViewProps> = ({
   todaySales,
   userName,
@@ -53,6 +71,35 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
   const [isOpening, setIsOpening] = useState(false);
 
   const [countedCashInput, setCountedCashInput] = useState('');
+  const [showDenomCounter, setShowDenomCounter] = useState(false);
+  const [denomCounts, setDenomCounts] = useState<Record<number, number>>(
+    createEmptyDenoms
+  );
+
+  const denomTotal = useMemo(
+    () =>
+      round2(
+        THAI_DENOMS.reduce((sum, d) => sum + d * (denomCounts[d] || 0), 0)
+      ),
+    [denomCounts]
+  );
+
+  const updateDenomCount = (denom: number, nextCount: number) => {
+    const clean = Math.max(0, Math.floor(Number.isNaN(nextCount) ? 0 : nextCount));
+    setDenomCounts((prev) => {
+      const updated = { ...prev, [denom]: clean };
+      const sum = round2(
+        THAI_DENOMS.reduce((acc, d) => acc + d * (updated[d] || 0), 0)
+      );
+      setCountedCashInput(String(sum));
+      return updated;
+    });
+  };
+
+  const resetDenomCounts = () => {
+    setDenomCounts(createEmptyDenoms());
+    setCountedCashInput('');
+  };
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 
@@ -367,6 +414,8 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
       });
       setConfirmCloseOpen(false);
       setCountedCashInput('');
+      setDenomCounts(createEmptyDenoms());
+      setShowDenomCounter(false);
       showToast('ok', 'ปิดกะและบันทึกยอดเรียบร้อย');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ปิดกะไม่สำเร็จ';
@@ -629,20 +678,106 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
             </div>
           </div>
 
-          {/* Counted Cash Input */}
-          <div className="space-y-2">
+          {/* Counted Cash Input + Built-in Thai Cash Denomination Counter */}
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium text-[#6e6e73]">
                 เงินสดที่นับได้จริงตอนปิดกะ (บาท) *
               </label>
-              <button
-                type="button"
-                onClick={() => setCountedCashInput(String(calc.expectedCash))}
-                className="h-7 px-3 rounded-full bg-[#EBF8F6] hover:bg-[#D4F0EB] text-[#0F766E] text-[11px] font-semibold cursor-pointer transition-colors tabular-nums"
-              >
-                เติมยอดตรงตามที่ควรมี (฿{formatMoney(calc.expectedCash)})
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowDenomCounter((v) => !v)}
+                  className={`h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    showDenomCounter
+                      ? 'bg-[#0D9488] text-white'
+                      : 'bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f]'
+                  }`}
+                >
+                  <Calculator className="w-3.5 h-3.5" />
+                  <span>{showDenomCounter ? 'ซ่อนตัวนับแบงก์' : 'ช่วยนับแบงก์/เหรียญ'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCountedCashInput(String(calc.expectedCash))}
+                  className="h-7 px-3 rounded-full bg-[#EBF8F6] hover:bg-[#D4F0EB] text-[#0F766E] text-[11px] font-semibold cursor-pointer transition-colors tabular-nums"
+                >
+                  เติมยอดตรง (฿{formatMoney(calc.expectedCash)})
+                </button>
+              </div>
             </div>
+
+            {showDenomCounter && (
+              <div className="rounded-2xl bg-[#F8FAFC] border border-black/[0.08] p-3.5 space-y-2.5 tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#0F766E]">
+                    ใส่จำนวนใบ/เหรียญ ระบบคูณรวมให้อัตโนมัติ
+                  </p>
+                  <button
+                    type="button"
+                    onClick={resetDenomCounts}
+                    className="h-7 px-2.5 rounded-full bg-white border border-black/[0.08] text-[11px] font-medium text-[#6e6e73] hover:text-[#1d1d1f] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>ล้าง</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {THAI_DENOMS.map((d) => {
+                    const count = denomCounts[d] || 0;
+                    const subtotal = d * count;
+                    return (
+                      <div
+                        key={d}
+                        className="flex items-center justify-between gap-2 bg-white rounded-xl border border-black/[0.06] px-2.5 py-1.5"
+                      >
+                        <span className="text-xs font-bold text-[#1d1d1f] min-w-[3.6rem]">
+                          {d >= 20 ? `แบงก์ ${d}` : `เหรียญ ${d}`}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateDenomCount(d, count - 1)}
+                            className="w-7 h-7 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={count === 0 ? '' : count}
+                            placeholder="0"
+                            onChange={(e) =>
+                              updateDenomCount(d, Number(e.target.value))
+                            }
+                            className="w-12 h-7 rounded-lg bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#0D9488] text-center text-xs font-bold text-[#1d1d1f] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateDenomCount(d, count + 1)}
+                            className="w-7 h-7 rounded-full bg-[#0D9488] text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F766E] min-w-[3.8rem] text-right">
+                          ฿{subtotal.toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between pt-1.5 border-t border-black/[0.06] text-xs font-bold">
+                  <span className="text-[#475467]">รวมเงินสดที่นับได้จากตัวช่วย</span>
+                  <span className="text-base text-[#0F766E]">
+                    ฿{formatMoney(denomTotal)}
+                  </span>
+                </div>
+              </div>
+            )}
             <input
               type="number"
               min="0"

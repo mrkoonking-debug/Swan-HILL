@@ -22,10 +22,13 @@ interface CartEntry {
   qty: number;
 }
 
+type LensTier = 'ultrawide' | 'main' | 'tele' | 'other' | 'front';
+
 interface CameraOption {
   id: string;
   label: string;
   shortLabel: string;
+  tier: LensTier;
 }
 
 interface ExtendedTrackCapabilities extends MediaTrackCapabilities {
@@ -50,7 +53,7 @@ interface PosCameraScannerProps {
 
 const COOLDOWN_MS = 1500;
 const SCANNER_ELEMENT_ID = 'pos-html5-qrcode-reader';
-const PREFERRED_CAMERA_KEY = 'swanhill_pos_preferred_camera_v1';
+const PREFERRED_CAMERA_KEY = 'swanhill_pos_preferred_camera_v2';
 
 const playScanBeep = (
   ok: boolean,
@@ -90,96 +93,119 @@ const isFrontCameraLabel = (label: string): boolean =>
 const isSensorOnlyLabel = (label: string): boolean =>
   /truedepth|depth|tof|infrared|\bir\b/i.test(label);
 
-const buildCleanCameraOptions = (
+const classifyRearLens = (
+  label: string,
+  idx: number,
+  totalRear: number
+): { tier: LensTier; shortLabel: string; opticalOrder: number } => {
+  const lower = label.toLowerCase();
+
+  if (/ultra[\s-]?wide|0\.5|0\.6/.test(lower)) {
+    return { tier: 'ultrawide', shortLabel: '0.5x กว้าง', opticalOrder: 0 };
+  }
+  if (/telephoto|tele|zoom|3x|5x|2x/.test(lower)) {
+    const match = lower.match(/(2x|3x|5x)/);
+    return {
+      tier: 'tele',
+      shortLabel: match ? `${match[1]} ซูม` : 'ซูม/เทเล',
+      opticalOrder: 2,
+    };
+  }
+  if (/macro/.test(lower)) {
+    return { tier: 'other', shortLabel: 'มาโคร', opticalOrder: 3 };
+  }
+  if (
+    /triple|dual|main|camera2\s+0/.test(lower) ||
+    (/(^|\s)(back\s+)?wide(\s+angle)?(\s+camera)?/.test(lower) &&
+      !/ultra/.test(lower))
+  ) {
+    return { tier: 'main', shortLabel: '1x หลัก', opticalOrder: 1 };
+  }
+
+  // Generic Android Camera2 labels (e.g. "camera2 0, facing back" vs "camera2 2, facing back")
+  if (idx === 0) {
+    return { tier: 'main', shortLabel: '1x หลัก', opticalOrder: 1 };
+  }
+  if (totalRear === 3 && idx === 1) {
+    return { tier: 'ultrawide', shortLabel: 'เลนส์ 2 (กว้าง)', opticalOrder: 0 };
+  }
+  if (totalRear === 3 && idx === 2) {
+    return { tier: 'tele', shortLabel: 'เลนส์ 3 (ซูม)', opticalOrder: 2 };
+  }
+  return {
+    tier: 'other',
+    shortLabel: `เลนส์ ${idx + 1}`,
+    opticalOrder: 3 + idx,
+  };
+};
+
+const buildCleanCameraLists = (
   rawList: Array<{ id: string; label?: string }>
-): CameraOption[] => {
+): { rearCameras: CameraOption[]; frontCamera: CameraOption | null } => {
   const usable = rawList.filter((cam) => !isSensorOnlyLabel(cam.label || ''));
   const source = usable.length > 0 ? usable : rawList;
 
   const rearRaw = source.filter((cam) => !isFrontCameraLabel(cam.label || ''));
   const frontRaw = source.filter((cam) => isFrontCameraLabel(cam.label || ''));
 
-  const rearOptions: CameraOption[] = [];
   const usedLabels = new Map<string, number>();
-
   const makeUniqueLabel = (base: string): string => {
     const count = (usedLabels.get(base) || 0) + 1;
     usedLabels.set(base, count);
-    return count === 1 ? base : `${base} ${count}`;
+    return count === 1 ? base : `${base} (${count})`;
   };
 
-  rearRaw.forEach((cam, idx) => {
+  const classified = rearRaw.map((cam, idx) => {
     const label = cam.label || `Back Camera ${idx + 1}`;
-    const lower = label.toLowerCase();
-    let base = `กล้องหลัง ${idx + 1}`;
-    if (/ultra[\s-]?wide|0\.5|0\.6/.test(lower)) {
-      base = 'มุมกว้าง 0.5x';
-    } else if (/telephoto|tele|zoom|3x|5x|2x/.test(lower)) {
-      base = 'ซูม/เทเล';
-    } else if (/macro/.test(lower)) {
-      base = 'มาโคร';
-    } else if (/triple|dual/.test(lower)) {
-      base = 'กล้องหลัก (ออโต้)';
-    } else if (/(^|\s)(back\s+)?wide(\s+angle)?(\s+camera)?/.test(lower) && !/ultra/.test(lower)) {
-      base = 'กล้องหลัก 1x';
-    }
-    rearOptions.push({
+    const info = classifyRearLens(label, idx, rearRaw.length);
+    return {
       id: cam.id,
       label,
-      shortLabel: makeUniqueLabel(base),
-    });
+      shortLabel: makeUniqueLabel(info.shortLabel),
+      tier: info.tier,
+      opticalOrder: info.opticalOrder,
+    };
   });
 
-  // Sort rear lenses so best barcode lens (main 1x) appears first
-  rearOptions.sort(
-    (a, b) => scoreCameraForBarcode(b.label) - scoreCameraForBarcode(a.label)
+  // Sort left-to-right like native phone camera: 0.5x -> 1x (main) -> 2x/3x -> other
+  classified.sort((a, b) => a.opticalOrder - b.opticalOrder);
+
+  const rearCameras: CameraOption[] = classified.map(
+    ({ id, label, shortLabel, tier }) => ({
+      id,
+      label,
+      shortLabel,
+      tier,
+    })
   );
 
-  // Include at most 1 front camera (deduplicates virtual/secondary front lenses)
-  const frontOption: CameraOption[] =
+  const frontCamera: CameraOption | null =
     frontRaw.length > 0
-      ? [
-          {
-            id: frontRaw[0].id,
-            label: frontRaw[0].label || 'Front Camera',
-            shortLabel: 'กล้องหน้า',
-          },
-        ]
-      : [];
+      ? {
+          id: frontRaw[0].id,
+          label: frontRaw[0].label || 'Front Camera',
+          shortLabel: 'กล้องหน้า',
+          tier: 'front',
+        }
+      : null;
 
-  return [...rearOptions, ...frontOption];
+  return { rearCameras, frontCamera };
 };
 
-const scoreCameraForBarcode = (label: string): number => {
-  const lower = label.toLowerCase();
-  let score = 0;
-
-  if (/front|user|selfie|facetime|truedepth/.test(lower)) score -= 120;
-  if (/back|rear|environment/.test(lower)) score += 60;
-  // Avoid ultra-wide (0.5x / 0.6x) as default since it struggles to focus close-up on barcodes
-  if (/ultra[\s-]?wide|0\.5|0\.6|depth|tof|infrared|ir\b/.test(lower)) score -= 50;
-  // Prefer main wide / triple / dual / camera2 0
-  if (/(^|\s)(back\s+)?wide(\s+angle)?(\s+camera)?/.test(lower) && !/ultra/.test(lower)) {
-    score += 35;
-  }
-  if (/triple|dual\s+wide|main|camera2\s+0|facing\s+back/.test(lower)) score += 25;
-  if (/back\s+camera/.test(lower) && !/ultra/.test(lower)) score += 20;
-
-  return score;
-};
-
-const pickBestCameraId = (
-  cameras: CameraOption[],
+const pickDefaultRearCameraId = (
+  rearCameras: CameraOption[],
+  frontCamera: CameraOption | null,
   savedId: string | null
 ): string | null => {
-  if (cameras.length === 0) return null;
-  if (savedId && cameras.some((c) => c.id === savedId)) {
+  if (savedId && rearCameras.some((c) => c.id === savedId)) {
     return savedId;
   }
-  const ranked = [...cameras].sort(
-    (a, b) => scoreCameraForBarcode(b.label) - scoreCameraForBarcode(a.label)
-  );
-  return ranked[0]?.id || cameras[0].id;
+  // Always prefer main 1x rear lens first — never default to 0.5x/0.6x ultrawide or 3x tele
+  const main = rearCameras.find((c) => c.tier === 'main');
+  if (main) return main.id;
+  const nonUltra = rearCameras.find((c) => c.tier !== 'ultrawide');
+  if (nonUltra) return nonUltra.id;
+  return rearCameras[0]?.id || frontCamera?.id || null;
 };
 
 export const PosCameraScanner: React.FC<PosCameraScannerProps> = (props) => {
@@ -209,8 +235,10 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   const lastScanMapRef = useRef<Map<string, number>>(new Map());
   const feedbackTimerRef = useRef<number | null>(null);
   const activeTrackRef = useRef<MediaStreamTrack | null>(null);
+  const lastRearIdRef = useRef<string | null>(null);
 
-  const [cameras, setCameras] = useState<CameraOption[]>([]);
+  const [rearCameras, setRearCameras] = useState<CameraOption[]>([]);
+  const [frontCamera, setFrontCamera] = useState<CameraOption | null>(null);
   const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
   const [isSwitchingCamera, setIsSwitchingCamera] = useState(false);
 
@@ -240,6 +268,8 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+
+  const isUsingFront = Boolean(frontCamera && selectedCameraId === frontCamera.id);
 
   const applyZoom = useCallback(async (nextZoom: number) => {
     const track = activeTrackRef.current;
@@ -276,8 +306,10 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
       try {
         const list = await Html5Qrcode.getCameras();
         if (cancelled) return;
-        const mapped = buildCleanCameraOptions(list);
-        setCameras(mapped);
+        const { rearCameras: rear, frontCamera: front } =
+          buildCleanCameraLists(list);
+        setRearCameras(rear);
+        setFrontCamera(front);
 
         let savedId: string | null = null;
         try {
@@ -285,7 +317,10 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
         } catch {
           savedId = null;
         }
-        const bestId = pickBestCameraId(mapped, savedId);
+        const bestId = pickDefaultRearCameraId(rear, front, savedId);
+        if (bestId && rear.some((c) => c.id === bestId)) {
+          lastRearIdRef.current = bestId;
+        }
         setSelectedCameraId(bestId || '__env__');
       } catch {
         if (!cancelled) {
@@ -335,17 +370,19 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           cameraConfig,
           {
             fps: 15,
+            // Large balanced square scan box so portrait & landscape barcodes scan effortlessly without tilting the phone
             qrbox: (viewfinderWidth, viewfinderHeight) => {
-              const w = Math.min(300, Math.floor(viewfinderWidth * 0.84));
-              const h = Math.min(170, Math.floor(viewfinderHeight * 0.48));
-              return { width: Math.max(180, w), height: Math.max(110, h) };
+              const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+              const boxSize = Math.max(
+                210,
+                Math.min(310, Math.floor(minEdge * 0.78))
+              );
+              return { width: boxSize, height: boxSize };
             },
             videoConstraints: {
               ...(selectedCameraId === '__env__'
                 ? { facingMode: 'environment' }
                 : { deviceId: { exact: selectedCameraId } }),
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
             },
           },
           (decodedText) => {
@@ -412,7 +449,10 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           try {
             const list = await Html5Qrcode.getCameras();
             if (!cancelled && list.length > 0) {
-              setCameras(buildCleanCameraOptions(list));
+              const { rearCameras: rear, frontCamera: front } =
+                buildCleanCameraLists(list);
+              setRearCameras(rear);
+              setFrontCamera(front);
             }
           } catch {
             // Ignore re-enumeration failures
@@ -422,10 +462,15 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           const caps = track.getCapabilities() as ExtendedTrackCapabilities;
 
           // Request continuous autofocus when supported
-          if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+          if (
+            Array.isArray(caps.focusMode) &&
+            caps.focusMode.includes('continuous')
+          ) {
             try {
               await track.applyConstraints({
-                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+                advanced: [
+                  { focusMode: 'continuous' } as MediaTrackConstraintSet,
+                ],
               });
             } catch {
               // Ignore
@@ -446,7 +491,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
               zoom?: number;
             };
             const currentZ = settings.zoom ?? minZ;
-            // If phone opened at 0.5x/0.6x ultra-wide digital zoom, automatically zoom to 1x (or 1.5x if min is 1)!
+            // Always start at 1x instead of ultra-wide 0.5x/0.6x
             if (currentZ < 1 && maxZ >= 1) {
               await applyZoom(1);
             } else {
@@ -489,12 +534,15 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
     };
   }, [mode, selectedCameraId, applyZoom]);
 
-  const handleSelectCamera = (cameraId: string) => {
+  const handleSelectCamera = (cameraId: string, persistRear = true) => {
     if (cameraId === selectedCameraId) return;
-    try {
-      localStorage.setItem(PREFERRED_CAMERA_KEY, cameraId);
-    } catch {
-      // Ignore storage errors
+    if (persistRear && rearCameras.some((c) => c.id === cameraId)) {
+      lastRearIdRef.current = cameraId;
+      try {
+        localStorage.setItem(PREFERRED_CAMERA_KEY, cameraId);
+      } catch {
+        // Ignore storage errors
+      }
     }
     setCameraError(null);
     setZoomRange(null);
@@ -504,15 +552,22 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
     setSelectedCameraId(cameraId);
   };
 
-  const handleCycleCamera = () => {
-    if (cameras.length <= 1) return;
-    const currentIdx = cameras.findIndex((c) => c.id === selectedCameraId);
-    const nextIdx = (currentIdx + 1) % cameras.length;
-    handleSelectCamera(cameras[nextIdx].id);
+  const handleToggleFrontRear = () => {
+    if (!frontCamera) return;
+    if (isUsingFront) {
+      const targetRear =
+        lastRearIdRef.current ||
+        pickDefaultRearCameraId(rearCameras, null, null) ||
+        '__env__';
+      handleSelectCamera(targetRear, false);
+    } else {
+      handleSelectCamera(frontCamera.id, false);
+    }
   };
 
+  // Match native iPhone/Android camera zoom presets (0.5x | 1x | 2x | 3x)
   const zoomPresets = zoomRange
-    ? [1, 1.5, 2, 3].filter(
+    ? [0.5, 1, 2, 3].filter(
         (z) => z >= zoomRange.min - 0.05 && z <= zoomRange.max + 0.05
       )
     : [];
@@ -540,13 +595,11 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           </p>
           <p className="text-[11px] text-white/70 truncate">
             {subtitle ||
-              (mode === 'single'
-                ? 'ถ้าภาพกว้าง/เบลอ กดสลับเลนส์หรือซูมด้านล่างได้เลย'
-                : 'Cooldown 1.5 วิ • สลับเลนส์/ซูมได้ด้านล่าง')}
+              'ถือแนวตั้งสแกนได้เลย (อ่านได้ทั้งแนวตั้งและแนวนอน)'}
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {torchSupported && (
+          {torchSupported && !isUsingFront && (
             <button
               type="button"
               onClick={() => void toggleTorch()}
@@ -564,15 +617,19 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
               )}
             </button>
           )}
-          {cameras.length > 1 && (
+          {frontCamera && (
             <button
               type="button"
-              onClick={handleCycleCamera}
-              className="h-9 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-              title="สลับเลนส์กล้อง"
+              onClick={handleToggleFrontRear}
+              className={`h-9 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                isUsingFront
+                  ? 'bg-[#2563EB] text-white'
+                  : 'bg-white/15 hover:bg-white/25 text-white'
+              }`}
+              title={isUsingFront ? 'กลับไปใช้กล้องหลัง' : 'สลับไปกล้องหน้า'}
             >
               <SwitchCamera className="w-4 h-4" />
-              <span className="hidden sm:inline">สลับกล้อง</span>
+              <span>{isUsingFront ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
             </button>
           )}
           <button
@@ -598,9 +655,12 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
         </div>
       </div>
 
-      {/* Camera Viewport */}
+      {/* Camera Viewport — full portrait-friendly framing */}
       <div className="flex-1 relative flex items-center justify-center overflow-hidden bg-black">
-        <div id={SCANNER_ELEMENT_ID} className="w-full max-w-lg" />
+        <div
+          id={SCANNER_ELEMENT_ID}
+          className="w-full h-full flex items-center justify-center [&_video]:w-full [&_video]:h-full [&_video]:object-cover"
+        />
 
         {isSwitchingCamera && !cameraError && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/50 pointer-events-none">
@@ -618,10 +678,16 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
               <p className="text-xs text-white/70 leading-relaxed">
                 {cameraError}
               </p>
-              {cameras.length > 1 && (
+              {rearCameras.length > 1 && (
                 <button
                   type="button"
-                  onClick={handleCycleCamera}
+                  onClick={() => {
+                    const idx = rearCameras.findIndex(
+                      (c) => c.id === selectedCameraId
+                    );
+                    const next = rearCameras[(idx + 1) % rearCameras.length];
+                    if (next) handleSelectCamera(next.id);
+                  }}
                   className="mt-2 h-9 px-4 rounded-full bg-white text-black text-xs font-semibold cursor-pointer"
                 >
                   ลองสลับไปเลนส์อื่น
@@ -645,8 +711,8 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           </div>
         )}
 
-        {/* Bottom Camera Controls Overlay: Zoom + Multi-Lens Selector */}
-        {!cameraError && (cameras.length > 1 || zoomRange) && (
+        {/* Bottom Camera Controls Overlay (Rear lenses & zoom ONLY — no duplicate front camera button) */}
+        {!cameraError && !isUsingFront && (rearCameras.length > 1 || zoomRange) && (
           <div className="absolute bottom-3 inset-x-3 z-10 flex flex-col items-center gap-2">
             {/* Hardware Zoom Controls */}
             {zoomRange && (
@@ -689,10 +755,10 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
               </div>
             )}
 
-            {/* Multi-Lens Picker Pills */}
-            {cameras.length > 1 && (
+            {/* Rear Multi-Lens Picker Pills (ordered 0.5x -> 1x -> 2x/3x like phone camera) */}
+            {rearCameras.length > 1 && (
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full bg-black/70 backdrop-blur-md p-1 rounded-full border border-white/15">
-                {cameras.map((cam) => {
+                {rearCameras.map((cam) => {
                   const active = cam.id === selectedCameraId;
                   return (
                     <button

@@ -22,6 +22,7 @@ import {
   EyeOff,
   Loader2,
   Copy,
+  Download,
   ShoppingBag,
 } from 'lucide-react';
 import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
@@ -98,8 +99,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
+  const [packBarcodeInput, setPackBarcodeInput] = useState('');
+  const [packSizeInput, setPackSizeInput] = useState('');
+  const [packPriceInput, setPackPriceInput] = useState('');
   const [scannerContext, setScannerContext] = useState<
-    null | 'search' | 'form' | 'stock_in'
+    null | 'search' | 'form' | 'pack_form' | 'stock_in'
   >(null);
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
@@ -421,6 +425,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setFormDefaults({ barcode: prefillBarcode, name: '', price: '', minStock: '5' });
     setBarcodeQuery(prefillBarcode.trim());
     setNameDraft('');
+    setPackBarcodeInput('');
+    setPackSizeInput('');
+    setPackPriceInput('');
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(POS_CATEGORIES[0]);
@@ -443,6 +450,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     });
     setBarcodeQuery((product.barcode || '').trim());
     setNameDraft(product.name);
+    setPackBarcodeInput(product.packBarcode || '');
+    setPackSizeInput(product.packSize ? String(product.packSize) : '');
+    setPackPriceInput(product.packPrice ? String(product.packPrice) : '');
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(product.category || POS_CATEGORIES[0]);
@@ -455,6 +465,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const handleCameraBarcodeScanned = (rawCode: string) => {
     const code = rawCode.trim();
     if (!code) return;
+
+    if (scannerContext === 'pack_form') {
+      setPackBarcodeInput(code);
+      if (!packSizeInput) setPackSizeInput('6');
+      showToast('ok', `สแกนบาร์โค้ดแพ็ก: ${code}`);
+      return;
+    }
 
     if (scannerContext === 'form') {
       if (barcodeInputRef.current) {
@@ -469,7 +486,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       return;
     }
 
-    const found = products.find((p) => p.barcode === code || p.id === code);
+    const found = products.find(
+      (p) => p.barcode === code || p.packBarcode === code || p.id === code
+    );
     if (scannerContext === 'search') {
       // Stay in Product List tab when checking/searching products — do NOT jump to Stock In unexpectedly
       if (found) {
@@ -545,11 +564,31 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         return;
       }
     }
+    const cleanPackBarcode = packBarcodeInput.trim();
+    if (cleanPackBarcode) {
+      const dupPack = products.find(
+        (p) =>
+          p.id !== editingId &&
+          (p.barcode === cleanPackBarcode ||
+            p.packBarcode === cleanPackBarcode ||
+            p.id === sanitizeDocId(cleanPackBarcode))
+      );
+      if (dupPack) {
+        showToast(
+          'err',
+          `บาร์โค้ดแพ็กนี้ถูกใช้กับ "${dupPack.name}" อยู่แล้ว`
+        );
+        return;
+      }
+    }
     setIsSavingProduct(true);
     try {
       await savePosProduct({
         existingId: editingId,
         barcode: rawBarcode || undefined,
+        packBarcode: cleanPackBarcode,
+        packSize: cleanPackBarcode ? Math.max(2, Math.floor(Number(packSizeInput) || 6)) : 0,
+        packPrice: cleanPackBarcode ? Math.max(0, Number(packPriceInput) || 0) : 0,
         name: rawName,
         category,
         price: priceNum,
@@ -593,7 +632,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     e.preventDefault();
     const code = stockBarcodeInput.trim();
     if (!code) return;
-    const found = products.find((p) => p.barcode === code || p.id === code);
+    const found = products.find(
+      (p) => p.barcode === code || p.packBarcode === code || p.id === code
+    );
     if (found) {
       setSelectedProductId(found.id);
       setStockBarcodeInput('');
@@ -698,6 +739,57 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   };
 
+  const handleExportProductsCsv = () => {
+    const headers = [
+      'บาร์โค้ด',
+      'ชื่อสินค้า',
+      'หมวดหมู่',
+      'หน่วยนับ',
+      'ราคาขาย',
+      'ต้นทุนเฉลี่ย',
+      'สต็อกตั้งต้น',
+      'บาร์โค้ดแพ็ก',
+      'ชิ้นต่อแพ็ก',
+      'ราคาแพ็ก',
+    ];
+    const rows = [
+      headers,
+      ...activeProducts.map((p) => [
+        p.barcode || '',
+        p.name,
+        p.category,
+        p.unit,
+        String(p.price),
+        String(p.costAvg),
+        String(p.stockQty),
+        p.packBarcode || '',
+        p.packSize ? String(p.packSize) : '',
+        p.packPrice ? String(p.packPrice) : '',
+      ]),
+    ];
+    const csvBody = rows
+      .map((r) =>
+        r
+          .map((cell) =>
+            cell.includes(',') || cell.includes('"') || cell.includes('\n')
+              ? `"${cell.replace(/"/g, '""')}"`
+              : cell
+          )
+          .join(',')
+      )
+      .join('\r\n');
+    const blob = new Blob(['\uFEFF' + csvBody], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `swanhill-products-backup-${formatLocalDate(new Date())}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('ok', `ส่งออกสำรองสินค้า ${activeProducts.length} รายการเป็น CSV แล้ว`);
+  };
+
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Top Sub-Tab Switcher */}
@@ -713,7 +805,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         />
 
         {subTab === 'list' && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportProductsCsv}
+              className="h-11 px-3.5 rounded-full bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              title="ส่งออกรายการสินค้าทั้งหมดเป็น CSV สำรองข้อมูล"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">สำรอง CSV</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsCsvOpen(true)}
@@ -1088,6 +1189,61 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   />
                 </div>
 
+                {/* Optional Pack / Case Barcode (cuts single-unit stock automatically when scanned) */}
+                <div className="sm:col-span-2 rounded-2xl bg-[#F8FAFC] border border-black/[0.07] p-3.5 space-y-2.5">
+                  <p className="text-xs font-semibold text-[#1d1d1f]">
+                    บาร์โค้ดแพ็ก / ยกลัง (ไม่บังคับ — ยิงแล้วตัดสต็อกขวดเดี่ยวอัตโนมัติ)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="sm:col-span-3 flex gap-2">
+                      <input
+                        type="text"
+                        value={packBarcodeInput}
+                        onChange={(e) => setPackBarcodeInput(e.target.value)}
+                        placeholder="บาร์โค้ดหน้าแพ็ก/ลัง (เช่น แพ็ก 6 ขวด)"
+                        className="flex-1 min-w-0 h-10 px-4 rounded-full bg-white border border-black/[0.08] text-sm font-mono text-[#1d1d1f] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setScannerContext('pack_form')}
+                        className="h-10 px-3.5 rounded-full bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>สแกนแพ็ก</span>
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#6e6e73] mb-0.5">
+                        จำนวนชิ้นต่อแพ็ก
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="2"
+                        value={packSizeInput}
+                        onChange={(e) => setPackSizeInput(e.target.value)}
+                        placeholder="เช่น 6 หรือ 12"
+                        className="w-full h-9 px-3.5 rounded-full bg-white border border-black/[0.08] text-xs font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] text-[#6e6e73] mb-0.5">
+                        ราคาขายยกแพ็ก (บาท — เว้นว่างจะคิดราคาชิ้น × จำนวน)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.5"
+                        value={packPriceInput}
+                        onChange={(e) => setPackPriceInput(e.target.value)}
+                        placeholder="เช่น 55"
+                        className="w-full h-9 px-3.5 rounded-full bg-white border border-black/[0.08] text-xs font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-[#6e6e73] mb-1">
                     จุดเตือนของใกล้หมด (ใส่ 0 = ไม่ต้องเตือน)
@@ -1184,6 +1340,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f7] text-[#6e6e73]">
                             {p.category}
                           </span>
+                          {p.packBarcode && p.packSize && p.packSize >= 2 && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF5FF] text-[#1D4ED8]">
+                              แพ็ก x{p.packSize}
+                              {p.packPrice ? ` • ฿${p.packPrice}` : ''}
+                            </span>
+                          )}
                           {isArchived && (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-black/[0.08] text-[#6e6e73]">
                               ปิดการขาย
@@ -1778,7 +1940,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           className: 'bg-[#D97706] text-white',
         }}
         title={
-          scannerContext === 'form'
+          scannerContext === 'pack_form'
+            ? 'สแกนบาร์โค้ดหน้าแพ็ก/ลัง'
+            : scannerContext === 'form'
             ? 'สแกนบาร์โค้ดเพื่อกรอกสินค้า'
             : scannerContext === 'stock_in'
             ? 'สแกนบาร์โค้ดเพื่อรับของเข้า'

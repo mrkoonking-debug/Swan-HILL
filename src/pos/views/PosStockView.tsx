@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
+  ClipboardCheck,
   History,
   PackageMinus,
   Pencil,
@@ -15,6 +16,7 @@ import { PosSelect } from '../components/PosSelect';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
+  applyStockTakeBatch,
   deleteStockAdjustment,
   recordStockAdjustment,
   reverseStockInMovement,
@@ -22,10 +24,11 @@ import {
   subscribeToPosStockMovements,
   updateStockAdjustment,
 } from '../services/posFirestore';
-import type {
-  PosProduct,
-  PosStockMovement,
-  PosStockMovementType,
+import {
+  POS_CATEGORIES,
+  type PosProduct,
+  type PosStockMovement,
+  type PosStockMovementType,
 } from '../types';
 
 interface PosStockViewProps {
@@ -76,8 +79,17 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   products,
   userName,
 }) => {
-  const [subTab, setSubTab] = useState<'writeoff' | 'history'>('writeoff');
+  const [subTab, setSubTab] = useState<'writeoff' | 'stocktake' | 'history'>('writeoff');
   const [movements, setMovements] = useState<PosStockMovement[]>([]);
+
+  // Stock Take (Cycle Count) state
+  const [stCategory, setStCategory] = useState<string>('all');
+  const [stSearch, setStSearch] = useState('');
+  const [stCounts, setStCounts] = useState<Record<string, string>>({});
+  const [stNote, setStNote] = useState('');
+  const [isApplyingStockTake, setIsApplyingStockTake] = useState(false);
+  const [isStScannerOpen, setIsStScannerOpen] = useState(false);
+  const [stHighlightId, setStHighlightId] = useState<string | null>(null);
 
   // Write-off form state
   const [barcodeScan, setBarcodeScan] = useState('');
@@ -132,6 +144,100 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
     () => products.filter((p) => p.isActive !== false),
     [products]
   );
+
+  const stockTakeProducts = useMemo(() => {
+    const term = stSearch.trim().toLowerCase();
+    return activeProducts.filter((p) => {
+      if (stCategory !== 'all' && p.category !== stCategory) return false;
+      if (!term) return true;
+      return (
+        p.name.toLowerCase().includes(term) ||
+        (p.barcode || '').toLowerCase().includes(term)
+      );
+    });
+  }, [activeProducts, stCategory, stSearch]);
+
+  const stockTakeSummary = useMemo(() => {
+    let countedItems = 0;
+    let changedItems = 0;
+    let totalShortageQty = 0;
+    let totalSurplusQty = 0;
+    let netCostDelta = 0;
+    const entries: { product: PosProduct; countedQty: number; diff: number }[] = [];
+
+    activeProducts.forEach((p) => {
+      const raw = stCounts[p.id];
+      if (raw === undefined || raw.trim() === '') return;
+      const num = Number(raw);
+      if (Number.isNaN(num) || num < 0) return;
+      countedItems += 1;
+      const diff = round2(num - (p.stockQty || 0));
+      if (diff !== 0) {
+        changedItems += 1;
+        if (diff < 0) totalShortageQty = round2(totalShortageQty + Math.abs(diff));
+        else totalSurplusQty = round2(totalSurplusQty + diff);
+        netCostDelta = round2(netCostDelta + diff * Math.max(0, p.costAvg || 0));
+        entries.push({ product: p, countedQty: num, diff });
+      }
+    });
+
+    return {
+      countedItems,
+      changedItems,
+      totalShortageQty,
+      totalSurplusQty,
+      netCostDelta,
+      entries,
+    };
+  }, [activeProducts, stCounts]);
+
+  const handleStockTakeScan = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    const found = activeProducts.find(
+      (p) => p.barcode === code || p.packBarcode === code || p.id === code
+    );
+    if (!found) {
+      showToast('err', `ไม่พบบาร์โค้ด ${code} ในรายการสินค้า`);
+      return;
+    }
+    setStCategory('all');
+    setStSearch(found.name);
+    setStHighlightId(found.id);
+    showToast('ok', `พบสินค้า: ${found.name} (ในระบบ ${found.stockQty} ${found.unit})`);
+  };
+
+  const handleApplyStockTake = async () => {
+    if (stockTakeSummary.entries.length === 0) {
+      showToast('ok', 'ยอดนับจริงตรงกับในระบบทุกตัวแล้ว');
+      return;
+    }
+    setIsApplyingStockTake(true);
+    try {
+      const res = await applyStockTakeBatch(
+        stockTakeSummary.entries.map((e) => ({
+          product: e.product,
+          countedQty: e.countedQty,
+        })),
+        stNote || 'ตรวจนับสต็อกจริง',
+        userName
+      );
+      setStCounts({});
+      setStNote('');
+      setStHighlightId(null);
+      showToast(
+        'ok',
+        `ปรับสต็อกตามยอดนับจริงแล้ว ${res.adjustedCount} รายการ`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'บันทึกตรวจนับสต็อกไม่สำเร็จ'
+      );
+    } finally {
+      setIsApplyingStockTake(false);
+    }
+  };
 
   const selectedProduct = useMemo(
     () => activeProducts.find((p) => p.id === selectedProductId) || null,
@@ -303,7 +409,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PosSegmentedControl<'writeoff' | 'history'>
+        <PosSegmentedControl<'writeoff' | 'stocktake' | 'history'>
           options={[
             {
               value: 'writeoff',
@@ -311,8 +417,13 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
               icon: <PackageMinus className="w-4 h-4" />,
             },
             {
+              value: 'stocktake',
+              label: 'ตรวจนับสต็อก',
+              icon: <ClipboardCheck className="w-4 h-4" />,
+            },
+            {
               value: 'history',
-              label: `ประวัติเคลื่อนไหว (${movements.length})`,
+              label: `ประวัติ (${movements.length})`,
               icon: <History className="w-4 h-4" />,
             },
           ]}
@@ -820,6 +931,237 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
         </div>
       )}
 
+      {/* STOCK TAKE (CYCLE COUNT) TAB */}
+      {subTab === 'stocktake' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-[26px] border border-[#D5D9E0] p-4 sm:p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-[#1d1d1f]">
+                  ตรวจนับสต็อกจริง (Cycle Count)
+                </h2>
+                <p className="text-xs text-[#667085] mt-0.5">
+                  เดินนับของจริงบนชั้น/ตู้แช่แล้วกรอกเฉพาะตัวที่นับ — ระบบคำนวณส่วนต่างและปรับยอดรวดเดียว
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsStScannerOpen(true)}
+                className="h-10 px-4 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+              >
+                <Camera className="w-4 h-4" />
+                <span>สแกนหาของเพื่อนับ</span>
+              </button>
+            </div>
+
+            {/* Category filter pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <button
+                type="button"
+                onClick={() => setStCategory('all')}
+                className={`h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  stCategory === 'all'
+                    ? 'bg-[#7C3AED] text-white'
+                    : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                }`}
+              >
+                ทั้งหมด ({activeProducts.length})
+              </button>
+              {POS_CATEGORIES.map((cat) => {
+                const count = activeProducts.filter((p) => p.category === cat).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setStCategory(cat)}
+                    className={`h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      stCategory === cat
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search */}
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={stSearch}
+                onChange={(e) => setStSearch(e.target.value)}
+                placeholder="ค้นหาชื่อสินค้า (ไทย/อังกฤษ) หรือบาร์โค้ด..."
+                className="w-full h-10 pl-10 pr-9 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#7C3AED]/40 text-sm text-[#1d1d1f] outline-none"
+              />
+              {stSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStSearch('');
+                    setStHighlightId(null);
+                  }}
+                  className="w-7 h-7 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Summary & Submit Bar when user started counting */}
+            {stockTakeSummary.countedItems > 0 && (
+              <div className="rounded-2xl bg-[#F5F3FF] border border-[#C4B5FD] p-3.5 space-y-2.5 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-[#5B21B6]">
+                      นับแล้ว {stockTakeSummary.countedItems} รายการ
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white text-[#5B21B6] font-semibold">
+                      ต่างจากระบบ {stockTakeSummary.changedItems} ตัว
+                    </span>
+                    {stockTakeSummary.totalShortageQty > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#B91C1C] font-semibold">
+                        ขาด -{stockTakeSummary.totalShortageQty}
+                      </span>
+                    )}
+                    {stockTakeSummary.totalSurplusQty > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] font-semibold">
+                        เกิน +{stockTakeSummary.totalSurplusQty}
+                      </span>
+                    )}
+                    {stockTakeSummary.netCostDelta !== 0 && (
+                      <span className="text-[#5B21B6] font-semibold">
+                        (มูลค่าทุน {stockTakeSummary.netCostDelta > 0 ? '+' : ''}฿
+                        {formatMoney(stockTakeSummary.netCostDelta)})
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStCounts({})}
+                    className="text-[11px] font-semibold text-[#6D28D9] underline cursor-pointer"
+                  >
+                    ล้างตัวเลขที่กรอก
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={stNote}
+                    onChange={(e) => setStNote(e.target.value)}
+                    placeholder="หมายเหตุรอบนับ (เช่น นับตู้แช่ประจำสัปดาห์)"
+                    className="flex-1 h-10 px-4 rounded-full bg-white border border-[#C4B5FD] text-xs text-[#1d1d1f] outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      isApplyingStockTake || stockTakeSummary.changedItems === 0
+                    }
+                    onClick={() => void handleApplyStockTake()}
+                    className="h-10 px-5 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-45 shrink-0 shadow-xs"
+                  >
+                    {isApplyingStockTake
+                      ? 'กำลังปรับสต็อก...'
+                      : `บันทึกปรับสต็อก (${stockTakeSummary.changedItems} รายการ)`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Product List for Counting */}
+            <div className="divide-y divide-black/[0.06] border border-black/[0.06] rounded-2xl overflow-hidden bg-white max-h-[58vh] overflow-y-auto tabular-nums">
+              {stockTakeProducts.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#86868b]">
+                  ไม่พบสินค้าที่ตรงกับคำค้นหา
+                </div>
+              ) : (
+                stockTakeProducts.map((p) => {
+                  const raw = stCounts[p.id] ?? '';
+                  const hasVal = raw.trim() !== '' && !Number.isNaN(Number(raw));
+                  const diff = hasVal ? round2(Number(raw) - (p.stockQty || 0)) : null;
+                  const isHighlighted = stHighlightId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${
+                        isHighlighted
+                          ? 'bg-[#F5F3FF]'
+                          : diff !== null && diff !== 0
+                          ? 'bg-[#FFFBEB]'
+                          : ''
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs sm:text-sm font-semibold text-[#1d1d1f] truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-[#667085]">
+                          ในระบบ:{' '}
+                          <strong className="text-[#1d1d1f]">
+                            {p.stockQty} {p.unit}
+                          </strong>
+                          {diff !== null && (
+                            <span
+                              className={`ml-2 font-bold ${
+                                diff === 0
+                                  ? 'text-[#15803D]'
+                                  : diff > 0
+                                  ? 'text-[#2563EB]'
+                                  : 'text-[#B91C1C]'
+                              }`}
+                            >
+                              {diff === 0
+                                ? '✓ ตรง'
+                                : diff > 0
+                                ? `เกิน +${diff}`
+                                : `หาย ${diff}`}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStCounts((prev) => ({
+                              ...prev,
+                              [p.id]: String(Math.max(0, p.stockQty || 0)),
+                            }))
+                          }
+                          className="h-9 px-2.5 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[11px] font-semibold text-[#475467] cursor-pointer"
+                          title="กดถ้านับแล้วตรงกับในระบบ"
+                        >
+                          ตรง
+                        </button>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="1"
+                          value={raw}
+                          onChange={(e) =>
+                            setStCounts((prev) => ({
+                              ...prev,
+                              [p.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="นับจริง"
+                          className="w-20 h-9 px-2.5 rounded-xl bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#7C3AED] text-center text-sm font-bold text-[#1d1d1f] outline-none"
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Camera Scanner (Single Mode) */}
       <PosCameraScanner
         isOpen={isScannerOpen}
@@ -828,6 +1170,16 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
         title="สแกนหาสินค้าที่จะตัดสต็อก"
         onClose={() => setIsScannerOpen(false)}
         onScanSingle={handleSelectBarcode}
+      />
+
+      {/* Stock Take Camera Scanner */}
+      <PosCameraScanner
+        isOpen={isStScannerOpen}
+        mode="single"
+        modeBadge={{ label: 'โหมดตรวจนับสต็อก', className: 'bg-[#7C3AED] text-white' }}
+        title="สแกนสินค้าเพื่อนับสต็อกจริง"
+        onClose={() => setIsStScannerOpen(false)}
+        onScanSingle={handleStockTakeScan}
       />
 
       {/* Toast */}

@@ -14,6 +14,10 @@ export type PosStockMovementType =
 export interface PosProduct {
   id: string;
   barcode?: string;
+  /** Optional outer pack/case barcode that deducts `packSize` single units when scanned */
+  packBarcode?: string;
+  packSize?: number;
+  packPrice?: number;
   name: string;
   category: string;
   price: number;

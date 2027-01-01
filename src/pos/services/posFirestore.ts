@@ -124,6 +124,9 @@ export const lookupOpenFoodFacts = async (
 export interface SavePosProductInput {
   existingId?: string;
   barcode?: string;
+  packBarcode?: string;
+  packSize?: number;
+  packPrice?: number;
   name: string;
   category: string;
   price: number;
@@ -138,6 +141,15 @@ export const savePosProduct = async (
 ): Promise<PosProduct> => {
   const now = new Date().toISOString();
   const cleanBarcode = input.barcode?.trim() || undefined;
+  const cleanPackBarcode = input.packBarcode?.trim() || '';
+  const cleanPackSize =
+    cleanPackBarcode && input.packSize && input.packSize >= 2
+      ? Math.floor(input.packSize)
+      : 0;
+  const cleanPackPrice =
+    cleanPackBarcode && input.packPrice && input.packPrice > 0
+      ? round2(input.packPrice)
+      : 0;
   const cleanMinStock =
     input.minStock !== undefined && !Number.isNaN(input.minStock)
       ? Math.max(0, Math.floor(input.minStock))
@@ -160,12 +172,26 @@ export const savePosProduct = async (
       isActive: input.isActive !== false,
       updatedAt: now,
       ...(cleanBarcode !== undefined ? { barcode: cleanBarcode } : {}),
+      ...(input.packBarcode !== undefined
+        ? {
+            packBarcode: cleanPackBarcode,
+            packSize: cleanPackSize,
+            packPrice: cleanPackPrice,
+          }
+        : {}),
       ...(cleanMinStock !== undefined ? { minStock: cleanMinStock } : {}),
     };
     await setDoc(ref, patch, { merge: true });
     return {
       id: docId,
       barcode: cleanBarcode,
+      ...(cleanPackBarcode
+        ? {
+            packBarcode: cleanPackBarcode,
+            packSize: cleanPackSize,
+            packPrice: cleanPackPrice,
+          }
+        : {}),
       name: patch.name!,
       category: patch.category!,
       price: patch.price!,
@@ -183,6 +209,13 @@ export const savePosProduct = async (
   const product: PosProduct = {
     id: docId,
     ...(cleanBarcode ? { barcode: cleanBarcode } : {}),
+    ...(cleanPackBarcode
+      ? {
+          packBarcode: cleanPackBarcode,
+          packSize: cleanPackSize,
+          packPrice: cleanPackPrice,
+        }
+      : {}),
     name: input.name.trim(),
     category: input.category,
     price: round2(Math.max(0, input.price)),
@@ -1509,6 +1542,95 @@ export const recordStockAdjustment = async (
   }
 
   await commitBatchOfflineSafe(batch);
+};
+
+export interface StockTakeEntryInput {
+  product: PosProduct;
+  countedQty: number;
+}
+
+/**
+ * Atomic Stock Take (Cycle Count) adjustment for multiple products at once.
+ * Only adjusts items whose countedQty differs from current stockQty.
+ */
+export const applyStockTakeBatch = async (
+  entries: StockTakeEntryInput[],
+  note: string,
+  userName: string
+): Promise<{ adjustedCount: number; netCostDelta: number }> => {
+  const diffs = entries
+    .map((e) => {
+      const targetQty = round2(e.countedQty);
+      const currentQty = round2(e.product.stockQty || 0);
+      const qtyDelta = round2(targetQty - currentQty);
+      return { product: e.product, targetQty, currentQty, qtyDelta };
+    })
+    .filter((d) => !Number.isNaN(d.targetQty) && d.qtyDelta !== 0);
+
+  if (diffs.length === 0) {
+    return { adjustedCount: 0, netCostDelta: 0 };
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const dateKey = formatLocalDate(nowDate);
+  const cleanNote = note.trim() || 'ตรวจนับสต็อกจริง';
+  const CHUNK_SIZE = 150;
+  let totalCostDeltaAll = 0;
+
+  for (let i = 0; i < diffs.length; i += CHUNK_SIZE) {
+    const chunk = diffs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    let chunkCostDelta = 0;
+
+    chunk.forEach((item, idx) => {
+      const unitCost = round2(Math.max(0, item.product.costAvg || 0));
+      const costDelta = round2(item.qtyDelta * unitCost);
+      chunkCostDelta = round2(chunkCostDelta + costDelta);
+
+      batch.set(
+        doc(db, POS_COL.products, item.product.id),
+        {
+          stockQty: increment(item.qtyDelta),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      const moveId = `mv-st-${Date.now()}-${i + idx}-${Math.random()
+        .toString(36)
+        .slice(2, 5)}`;
+      const moveDoc: PosStockMovement = {
+        id: moveId,
+        dateKey,
+        productId: item.product.id,
+        productName: item.product.name,
+        type: 'adjust',
+        qtyDelta: item.qtyDelta,
+        unitCost,
+        note: `${cleanNote} (ระบบ ${item.currentQty} → นับจริง ${item.targetQty})`,
+        createdBy: userName,
+        createdAt: now,
+      };
+      batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+    });
+
+    if (chunkCostDelta !== 0) {
+      batch.set(
+        doc(db, POS_COL.storeWallet, 'main'),
+        {
+          totalInventoryCostValue: increment(chunkCostDelta),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      totalCostDeltaAll = round2(totalCostDeltaAll + chunkCostDelta);
+    }
+
+    await commitBatchOfflineSafe(batch);
+  }
+
+  return { adjustedCount: diffs.length, netCostDelta: totalCostDeltaAll };
 };
 
 export interface UpdateStockAdjustmentInput {
@@ -3208,4 +3330,69 @@ export const resetPosTestData = async (options: {
   await flush(true);
 
   return { clearedDocs, resetProducts };
+};
+
+export interface PosSecurityPinConfig {
+  enabled: boolean;
+  pinHash: string;
+}
+
+export const hashPosPin = async (pin: string): Promise<string> => {
+  const clean = pin.trim();
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(`swanhill-pos-pin:${clean}`);
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `fb:${clean}`;
+};
+
+export const subscribeToPosSecurityPin = (
+  cb: (cfg: PosSecurityPinConfig) => void
+) => {
+  const ref = doc(db, 'pos_settings', 'security');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        cb({ enabled: false, pinHash: '' });
+        return;
+      }
+      const d = snap.data() as Partial<PosSecurityPinConfig>;
+      cb({
+        enabled: Boolean(d.enabled && d.pinHash),
+        pinHash: d.pinHash || '',
+      });
+    },
+    () => cb({ enabled: false, pinHash: '' })
+  );
+};
+
+export const savePosSecurityPin = async (
+  enabled: boolean,
+  pinPlain: string | null,
+  userName: string
+): Promise<void> => {
+  const ref = doc(db, 'pos_settings', 'security');
+  const now = new Date().toISOString();
+  if (!enabled) {
+    await setDoc(
+      ref,
+      { enabled: false, pinHash: '', updatedBy: userName, updatedAt: now },
+      { merge: true }
+    );
+    return;
+  }
+  const clean = (pinPlain || '').trim();
+  if (!/^\d{4}$/.test(clean)) {
+    throw new Error('กรุณาตั้งรหัส PIN เป็นตัวเลข 4 หลัก');
+  }
+  const pinHash = await hashPosPin(clean);
+  await setDoc(
+    ref,
+    { enabled: true, pinHash, updatedBy: userName, updatedAt: now },
+    { merge: true }
+  );
 };

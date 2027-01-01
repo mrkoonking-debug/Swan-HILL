@@ -255,10 +255,35 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     [products]
   );
 
+  const [quickCategoryFilter, setQuickCategoryFilter] = useState<string>('all');
+  const [quickSearch, setQuickSearch] = useState('');
+
   const quickProducts = useMemo(
     () => activeProducts.filter((p) => p.isQuickItem),
     [activeProducts]
   );
+
+  const quickCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    quickProducts.forEach((p) => {
+      counts.set(p.category, (counts.get(p.category) || 0) + 1);
+    });
+    return Array.from(counts.entries());
+  }, [quickProducts]);
+
+  const filteredQuickProducts = useMemo(() => {
+    const term = quickSearch.trim().toLowerCase();
+    return quickProducts.filter((p) => {
+      if (quickCategoryFilter !== 'all' && p.category !== quickCategoryFilter) {
+        return false;
+      }
+      if (!term) return true;
+      return (
+        p.name.toLowerCase().includes(term) ||
+        (p.barcode || '').toLowerCase().includes(term)
+      );
+    });
+  }, [quickProducts, quickCategoryFilter, quickSearch]);
 
   const unlinkedBarcodeProducts = useMemo(() => {
     const base = activeProducts.filter((p) => !p.barcode);
@@ -507,6 +532,19 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     );
   };
 
+  const setCartQtyDirect = (productId: string, nextQty: number) => {
+    if (Number.isNaN(nextQty)) return;
+    if (nextQty <= 0) {
+      removeFromCart(productId);
+      return;
+    }
+    setCart((prev) =>
+      prev.map((e) =>
+        e.product.id === productId ? { ...e, qty: round2(nextQty) } : e
+      )
+    );
+  };
+
   const removeFromCart = (productId: string) => {
     setCart((prev) => prev.filter((e) => e.product.id !== productId));
   };
@@ -618,11 +656,42 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     }
   };
 
+  const addPackProductToCart = (product: PosProduct): string => {
+    const packSize = Math.max(2, Math.floor(product.packSize || 6));
+    addProductToCart(product, packSize);
+    if (
+      product.packPrice &&
+      product.packPrice > 0 &&
+      product.price * packSize > product.packPrice
+    ) {
+      const packDiscount = round2(product.price * packSize - product.packPrice);
+      setDiscountInput((prev) => {
+        const cur = Number(prev) || 0;
+        return String(round2(cur + packDiscount));
+      });
+      return `${product.name} ยกแพ็ก x${packSize} (ลดแพ็ก ฿${formatMoney(packDiscount)})`;
+    }
+    return `${product.name} ยกแพ็ก x${packSize}`;
+  };
+
   const handleBarcodeLookupAndAdd = (
     rawCode: string
   ): { found: boolean; label: string } => {
     const code = rawCode.trim();
     if (!code) return { found: false, label: '-' };
+
+    const packMatch = activeProducts.find(
+      (p) => p.packBarcode && p.packBarcode === code
+    );
+    if (packMatch) {
+      if (packMatch.price <= 0) {
+        openQuickSetPrice(packMatch, true);
+        return { found: true, label: `ตั้งราคาครั้งแรก: ${packMatch.name}` };
+      }
+      const label = addPackProductToCart(packMatch);
+      return { found: true, label };
+    }
+
     const matched = activeProducts.find(
       (p) => p.barcode === code || p.id === code
     );
@@ -643,6 +712,20 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     e.preventDefault();
     const raw = scanInput.trim();
     if (!raw) return;
+
+    const packMatch = activeProducts.find(
+      (p) => p.packBarcode && p.packBarcode === raw
+    );
+    if (packMatch) {
+      setScanInput('');
+      if (packMatch.price <= 0) {
+        openQuickSetPrice(packMatch, false);
+        return;
+      }
+      const label = addPackProductToCart(packMatch);
+      showToast('ok', `เพิ่มแล้ว: ${label}`);
+      return;
+    }
 
     const exact = activeProducts.find(
       (p) => p.barcode === raw || p.id === raw
@@ -1138,17 +1221,73 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   <span>ปุ่มลัดสินค้าขายดี / ไม่มีบาร์โค้ด</span>
                 </span>
                 <span className="text-xs font-semibold text-[#667085] tabular-nums">
-                  {quickProducts.length} รายการ
+                  {filteredQuickProducts.length} / {quickProducts.length} รายการ
                 </span>
               </div>
+
+              {/* Category Filter + Quick Search when there are many quick items */}
+              {quickProducts.length > 6 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setQuickCategoryFilter('all')}
+                      className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        quickCategoryFilter === 'all'
+                          ? 'bg-[#1d1d1f] text-white'
+                          : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                      }`}
+                    >
+                      ทั้งหมด ({quickProducts.length})
+                    </button>
+                    {quickCategories.map(([catName, cnt]) => (
+                      <button
+                        key={catName}
+                        type="button"
+                        onClick={() => setQuickCategoryFilter(catName)}
+                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                          quickCategoryFilter === catName
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                        }`}
+                      >
+                        {catName} ({cnt})
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={quickSearch}
+                      onChange={(e) => setQuickSearch(e.target.value)}
+                      placeholder="กรองปุ่มลัดเร็ว เช่น leo, coke, spy, โออิชิ..."
+                      className="w-full h-9 pl-9 pr-8 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-xs text-[#1d1d1f] outline-none"
+                    />
+                    {quickSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickSearch('')}
+                        className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {quickProducts.length === 0 ? (
                 <div className="py-8 text-center text-sm text-[#667085]">
                   ยังไม่มีปุ่มลัด • ไปที่เมนู "สินค้า & รับเข้า" แล้วกดรูปดาวเพื่อปักหมุด
                 </div>
+              ) : filteredQuickProducts.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#667085]">
+                  ไม่พบปุ่มลัดที่ตรงกับคำค้นหา
+                </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {quickProducts.map((p) => {
+                  {filteredQuickProducts.map((p) => {
                     const cat = getCategoryStyle(p.category);
                     return (
                       <button
@@ -1294,9 +1433,21 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="w-7 text-center text-xs font-semibold">
-                        {qty}
-                      </span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        step="1"
+                        value={qty}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isNaN(v) && v > 0) {
+                            setCartQtyDirect(product.id, v);
+                          }
+                        }}
+                        aria-label={`จำนวน ${product.name}`}
+                        className="w-11 h-7 rounded-lg bg-white border border-black/[0.1] text-center text-xs font-bold text-[#1d1d1f] outline-none focus:border-[#2563EB]"
+                      />
                       <button
                         type="button"
                         onClick={() => updateCartQty(product.id, 1)}
