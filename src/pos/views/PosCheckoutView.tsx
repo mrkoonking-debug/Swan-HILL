@@ -867,7 +867,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer shadow-xs transition-all"
           >
             <Camera className="w-4.5 h-4.5" />
-            <span>สแกนกล้อง</span>
+            <span>สแกนขายให้ลูกค้า</span>
           </button>
         )}
       </div>
@@ -1901,6 +1901,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       <PosCameraScanner
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
+        title="สแกนขายให้ลูกค้า"
+        modeBadge={{ label: 'โหมดขายให้ลูกค้า', className: 'bg-[#2563EB] text-white' }}
         onScanBarcode={handleBarcodeLookupAndAdd}
         cart={liveCart}
         onUpdateQty={updateCartQty}

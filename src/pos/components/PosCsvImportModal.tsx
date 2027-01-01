@@ -7,7 +7,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
+  Sparkles,
 } from 'lucide-react';
+import { SWAN_HILL_FRIDGE_CATALOG_78 } from '../data/fridgeCatalog78';
 import {
   importPosProductsBatch,
   round2,
@@ -367,6 +369,48 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     }
   };
 
+  const handleImportFridgePreset = async () => {
+    if (!isOnline) {
+      setParseError('กำลัง Offline ไม่สามารถลงชุดสินค้า 78 รายการได้');
+      return;
+    }
+    const existingNames = new Set(
+      existingProducts.map((p) => p.name.trim().toLowerCase())
+    );
+    const toImport = SWAN_HILL_FRIDGE_CATALOG_78.filter(
+      (item) => !existingNames.has(item.name.trim().toLowerCase())
+    );
+    if (toImport.length === 0) {
+      onImported('ชุดสินค้าตู้แช่ทั้ง 78 รายการมีอยู่ในระบบครบแล้ว');
+      onClose();
+      return;
+    }
+
+    setIsImporting(true);
+    setParseError(null);
+    try {
+      const res = await importPosProductsBatch(
+        toImport,
+        existingProducts,
+        'skip',
+        userName
+      );
+      const skippedByName = SWAN_HILL_FRIDGE_CATALOG_78.length - toImport.length;
+      onImported(
+        `ลงชุดสินค้าตู้แช่สำเร็จ ${res.importedCount} รายการ (ตั้งเป็นปุ่มลัดแล้ว • ข้ามซ้ำ ${
+          res.skippedCount + skippedByName
+        })`
+      );
+      onClose();
+    } catch (err) {
+      setParseError(
+        err instanceof Error ? err.message : 'ลงชุดสินค้าตู้แช่ไม่สำเร็จ'
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
@@ -396,6 +440,27 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
             className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer"
           >
             <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 1-Tap Import Preset: 78 Fridge Products as Quick Items */}
+        <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[#9a5b00] inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>ชุดสินค้าจากรูปตู้แช่ทั้ง 3 ตู้ (78 รายการ • ตั้งเป็นปุ่มลัดให้ครบ)</span>
+            </p>
+            <p className="text-[11px] text-[#9a5b00]/80 mt-0.5">
+              ลงเฉพาะชื่อ หมวดหมู่ หน่วยนับ (ราคา/สต็อกเป็น 0 • เว้นบาร์โค้ดไว้ให้กดดินสอสแกนผูกเองทีหลัง)
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || isImporting}
+            onClick={() => void handleImportFridgePreset()}
+            className="h-9 px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-45 shadow-2xs"
+          >
+            {isImporting ? 'กำลังลงรายการ...' : 'ลงสินค้า 78 รายการทันที'}
           </button>
         </div>
 

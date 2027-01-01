@@ -47,9 +47,40 @@ const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: strin
   { id: 'finance', label: 'เงินทุน & กำไร', icon: Wallet, ready: true },
 ];
 
+const POS_LAST_TAB_KEY = 'swanhill_pos_last_tab_v1';
+const VALID_POS_TABS: PosTab[] = [
+  'checkout',
+  'products',
+  'stock',
+  'debtors',
+  'shift',
+  'finance',
+];
+
 export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const isOnline = useOnlineStatus();
-  const [activeTab, setActiveTab] = useState<PosTab>('checkout');
+  const [activeTab, setActiveTabState] = useState<PosTab>('checkout');
+  const [resumePromptTab, setResumePromptTab] = useState<PosTab | null>(() => {
+    try {
+      const saved = localStorage.getItem(POS_LAST_TAB_KEY) as PosTab | null;
+      if (saved && saved !== 'checkout' && VALID_POS_TABS.includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  const setActiveTab = (next: PosTab) => {
+    setActiveTabState(next);
+    setResumePromptTab(null);
+    try {
+      localStorage.setItem(POS_LAST_TAB_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [products, setProducts] = useState<PosProduct[]>([]);
@@ -221,6 +252,48 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         </header>
 
         <main className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 sm:p-5 md:p-6 pb-28 md:pb-8 max-w-6xl mx-auto">
+          {resumePromptTab && activeTab === 'checkout' && (() => {
+            const targetNav = NAV_ITEMS.find((i) => i.id === resumePromptTab);
+            if (!targetNav) return null;
+            const TargetIcon = targetNav.icon;
+            const targetTheme = POS_NAV_THEME[resumePromptTab];
+            return (
+              <div className="mb-3.5 rounded-2xl bg-white border border-black/[0.08] px-4 py-3 shadow-[0_4px_18px_-8px_rgba(15,23,42,0.12)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${targetTheme.iconBg}`}
+                  >
+                    <TargetIcon className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-[#1d1d1f] truncate">
+                      เมื่อกี้ค้างอยู่ที่หน้า "{targetNav.label}"
+                    </p>
+                    <p className="text-[11px] text-[#6e6e73]">
+                      ต้องการกลับไปทำต่อหน้าเดิม หรือเริ่มขายหน้าร้านใหม่?
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(resumePromptTab)}
+                    className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-semibold cursor-pointer"
+                  >
+                    ทำต่อหน้าเดิม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('checkout')}
+                    className="h-9 px-3.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {activeTab === 'checkout' ? (
             <PosCheckoutView
               products={products}

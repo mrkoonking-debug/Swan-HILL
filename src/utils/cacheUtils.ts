@@ -6,7 +6,7 @@ export const clearAppCacheAndReload = async (): Promise<void> => {
     }
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((reg) => reg.update().catch(() => {})));
+      await Promise.all(regs.map((reg) => reg.unregister().catch(() => {})));
     }
     const savedSession = sessionStorage.getItem('swanhill_staff_session');
     sessionStorage.clear();

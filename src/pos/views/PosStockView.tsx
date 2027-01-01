@@ -354,11 +354,11 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsScannerOpen(true)}
-                  className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                  className="h-11 px-4 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
                   title="สแกนบาร์โค้ดด้วยกล้อง"
                 >
                   <Camera className="w-4 h-4" />
-                  <span className="hidden sm:inline">สแกน</span>
+                  <span className="hidden sm:inline">สแกนตัดสต็อก</span>
                 </button>
               </div>
             </div>
@@ -824,6 +824,7 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
       <PosCameraScanner
         isOpen={isScannerOpen}
         mode="single"
+        modeBadge={{ label: 'โหมดตัดสต็อก', className: 'bg-[#7C3AED] text-white' }}
         title="สแกนหาสินค้าที่จะตัดสต็อก"
         onClose={() => setIsScannerOpen(false)}
         onScanSingle={handleSelectBarcode}

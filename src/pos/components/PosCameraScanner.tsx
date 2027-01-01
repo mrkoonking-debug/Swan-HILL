@@ -40,6 +40,7 @@ interface PosCameraScannerProps {
   mode?: 'continuous' | 'single';
   title?: string;
   subtitle?: string;
+  modeBadge?: { label: string; className: string };
   onScanSingle?: (code: string) => void;
   onScanBarcode?: (code: string) => { found: boolean; label: string };
   cart?: CartEntry[];
@@ -191,6 +192,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   mode = 'continuous',
   title,
   subtitle,
+  modeBadge,
   onScanSingle,
   onScanBarcode,
   cart = [],
@@ -522,7 +524,14 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
     <div className="fixed inset-0 z-50 bg-black flex flex-col font-['Prompt']">
       {/* Top Overlay Header */}
       <div className="px-4 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 to-transparent z-10">
-        <div className="text-white min-w-0">
+        <div className="text-white min-w-0 space-y-0.5">
+          {modeBadge && (
+            <span
+              className={`inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full ${modeBadge.className}`}
+            >
+              {modeBadge.label}
+            </span>
+          )}
           <p className="text-sm font-semibold truncate">
             {title ||
               (mode === 'single'

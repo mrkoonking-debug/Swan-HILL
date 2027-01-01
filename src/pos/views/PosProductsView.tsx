@@ -29,8 +29,10 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
+import { SWAN_HILL_FRIDGE_CATALOG_78 } from '../data/fridgeCatalog78';
 import {
   deleteOrArchivePosProduct,
+  importPosProductsBatch,
   receiveStockIn,
   round2,
   sanitizeDocId,
@@ -223,6 +225,48 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     [products, selectedProductId]
   );
 
+  const [isImportingFridgePreset, setIsImportingFridgePreset] = useState(false);
+
+  const remainingFridgeItems = useMemo(() => {
+    const existingNames = new Set(
+      products.map((p) => p.name.trim().toLowerCase())
+    );
+    return SWAN_HILL_FRIDGE_CATALOG_78.filter(
+      (item) => !existingNames.has(item.name.trim().toLowerCase())
+    );
+  }, [products]);
+
+  const handleImportFridgePresetDirect = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถลงชุดสินค้าได้ กรุณาต่อเน็ตก่อน');
+      return;
+    }
+    if (remainingFridgeItems.length === 0) {
+      showToast('ok', 'ลงสินค้าตู้แช่ทั้ง 78 รายการครบแล้ว');
+      return;
+    }
+    setIsImportingFridgePreset(true);
+    try {
+      const res = await importPosProductsBatch(
+        remainingFridgeItems,
+        products,
+        'skip',
+        userName
+      );
+      showToast(
+        'ok',
+        `ลงชุดสินค้าตู้แช่สำเร็จ ${res.importedCount} รายการ (ตั้งเป็นปุ่มลัดหน้าขายให้ครบแล้ว)`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลงชุดสินค้าตู้แช่ไม่สำเร็จ'
+      );
+    } finally {
+      setIsImportingFridgePreset(false);
+    }
+  };
+
   // Multi-source free barcode lookup (Open Food / Beauty / Products Facts)
   const handleLookupBarcode = async (codeOverride?: string) => {
     const targetCode = (codeOverride ?? barcodeInputRef.current?.value ?? '').trim();
@@ -399,6 +443,18 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
 
     const found = products.find((p) => p.barcode === code || p.id === code);
+    if (scannerContext === 'search') {
+      // Stay in Product List tab when checking/searching products — do NOT jump to Stock In unexpectedly
+      if (found) {
+        setSearch(found.barcode || found.name);
+        showToast('ok', `พบสินค้า: ${found.name} (คงเหลือ ${found.stockQty} ${found.unit})`);
+      } else {
+        openNewForm(code);
+        showToast('ok', `ไม่พบบาร์โค้ด ${code} • เปิดฟอร์มเพิ่มสินค้าใหม่ให้แล้ว`);
+      }
+      return;
+    }
+
     if (found) {
       setSelectedProductId(found.id);
       setSubTab('stock_in');
@@ -419,8 +475,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       (p) => p.barcode === raw || p.id === raw
     );
     if (found) {
-      setSelectedProductId(found.id);
-      setSubTab('stock_in');
+      showToast('ok', `พบสินค้า: ${found.name} (คงเหลือ ${found.stockQty} ${found.unit})`);
     } else {
       openNewForm(raw);
     }
@@ -446,17 +501,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       priceInputRef.current?.focus();
       return;
     }
-    if (!editingId && rawBarcode) {
+    if (rawBarcode) {
       const sanitized = sanitizeDocId(rawBarcode);
       const duplicate = products.find(
-        (p) => p.barcode === rawBarcode || p.id === sanitized
+        (p) =>
+          p.id !== editingId &&
+          (p.barcode === rawBarcode || p.id === sanitized)
       );
       if (duplicate) {
         showToast(
           'err',
           duplicate.isActive === false
             ? 'บาร์โค้ดนี้ถูกปิดการขายอยู่ สามารถกด "แสดงสินค้าที่ปิดขาย" เพื่อเปิดขายอีกครั้ง'
-            : 'บาร์โค้ดนี้มีในระบบแล้ว กรุณาแก้ไขรายการเดิม'
+            : `บาร์โค้ดนี้ถูกใช้กับ "${duplicate.name}" อยู่แล้ว`
         );
         return;
       }
@@ -653,6 +710,36 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {/* LIST SUB-TAB */}
       {subTab === 'list' && (
         <div className="space-y-4">
+          {/* 1-Tap Fridge 78 Catalog Import Card (auto-hides once all 78 items exist) */}
+          {remainingFridgeItems.length > 0 && (
+            <div className="rounded-2xl bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5] border border-[#FDBA74] p-4 shadow-[0_2px_12px_-4px_rgba(217,119,6,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#9A3412] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0 text-[#EA580C]" />
+                  <span>ชุดสินค้าจากรูปตู้แช่ ({remainingFridgeItems.length} รายการ)</span>
+                </p>
+                <p className="text-xs text-[#9A3412]/80 mt-0.5">
+                  กดปุ่มเดียวลงชื่อ หมวดหมู่ หน่วยนับ + ตั้งเป็นปุ่มลัดหน้าขายให้ครบ (ราคา/สต็อก 0 • สแกนบาร์โค้ดผูกทีหลังได้)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isOnline || isImportingFridgePreset}
+                onClick={() => void handleImportFridgePresetDirect()}
+                className="h-11 px-5 rounded-full bg-[#EA580C] hover:bg-[#C2410C] active:scale-[0.98] text-white text-sm font-bold shrink-0 cursor-pointer disabled:opacity-45 shadow-sm inline-flex items-center justify-center gap-1.5"
+              >
+                {isImportingFridgePreset ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>กำลังลงสินค้า...</span>
+                  </>
+                ) : (
+                  <span>ลงสินค้า {remainingFridgeItems.length} รายการทันที</span>
+                )}
+              </button>
+            </div>
+          )}
+
           {/* Search / Barcode Scan Bar */}
           <div className="bg-white rounded-2xl border border-black/[0.04] p-3.5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -670,11 +757,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setScannerContext('search')}
-                className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-                title="สแกนบาร์โค้ดด้วยกล้อง"
+                className="h-11 px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                title="สแกนบาร์โค้ดเพื่อเช็กสินค้าหรือเพิ่มสินค้าใหม่"
               >
                 <Camera className="w-4 h-4" />
-                <span>สแกนกล้อง</span>
+                <span>สแกนเช็กของ</span>
               </button>
             </div>
 
@@ -735,13 +822,20 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             </div>
           )}
 
-          {/* Add / Edit Product Card */}
+          {/* Add / Edit Product Popup Modal */}
           {isFormOpen && (
-            <form
-              key={formKey}
-              onSubmit={handleSaveProduct}
-              className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-5 shadow-[0_12px_40px_-16px_rgba(0,0,0,0.1)] space-y-4"
+            <div
+              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={() => {
+                if (!isSavingProduct) setIsFormOpen(false);
+              }}
             >
+              <form
+                key={formKey}
+                onSubmit={handleSaveProduct}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full sm:max-w-xl bg-[#fbfbfd] rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] p-5 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+              >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#1d1d1f]">
                   {editingId ? 'แก้ไขข้อมูลสินค้า' : 'เพิ่มสินค้าใหม่'}
@@ -779,21 +873,18 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           nameInputRef.current?.focus();
                         }
                       }}
-                      disabled={!!editingId}
                       placeholder="เช่น 8851959132012"
-                      className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none disabled:opacity-60"
+                      className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono text-[#1d1d1f] outline-none"
                     />
-                    {!editingId && (
-                      <button
-                        type="button"
-                        onClick={() => setScannerContext('form')}
-                        className="h-10 px-3.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-                        title="สแกนบาร์โค้ดด้วยกล้อง"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">สแกน</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setScannerContext('form')}
+                      className="h-10 px-3.5 rounded-full bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                      title="สแกนบาร์โค้ดด้วยกล้อง"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">สแกน</span>
+                    </button>
                     <button
                       type="button"
                       disabled={isLookingUp || !hasBarcodeInput}
@@ -1002,7 +1093,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   </button>
                 </div>
               </div>
-            </form>
+              </form>
+            </div>
           )}
 
           {/* Product List */}
@@ -1120,10 +1212,21 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openEditForm(p)}
-                          className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                          className="w-9 h-9 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] flex items-center justify-center cursor-pointer"
                           title="แก้ไขสินค้า"
+                          aria-label="แก้ไขสินค้า"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(p)}
+                          className="w-9 h-9 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                          title="ลบหรือปิดการขายสินค้า"
+                          aria-label="ลบสินค้า"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -1168,11 +1271,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setScannerContext('stock_in')}
-                  className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-                  title="สแกนบาร์โค้ดด้วยกล้อง"
+                  className="h-11 px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                  title="สแกนบาร์โค้ดเพื่อรับของเข้า"
                 >
                   <Camera className="w-4 h-4" />
-                  <span className="hidden sm:inline">สแกน</span>
+                  <span className="hidden sm:inline">สแกนรับเข้า</span>
                 </button>
               </div>
             </div>
@@ -1610,10 +1713,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       <PosCameraScanner
         isOpen={scannerContext !== null}
         mode="single"
+        modeBadge={{
+          label:
+            scannerContext === 'stock_in'
+              ? 'โหมดรับของเข้า'
+              : 'โหมดสินค้า & เช็กของ',
+          className: 'bg-[#D97706] text-white',
+        }}
         title={
           scannerContext === 'form'
             ? 'สแกนบาร์โค้ดเพื่อกรอกสินค้า'
-            : 'สแกนบาร์โค้ดเพื่อรับเข้า / เพิ่มใหม่'
+            : scannerContext === 'stock_in'
+            ? 'สแกนบาร์โค้ดเพื่อรับของเข้า'
+            : 'สแกนเช็กสินค้า / เพิ่มสินค้าใหม่'
         }
         onClose={() => setScannerContext(null)}
         onScanSingle={handleCameraBarcodeScanned}
