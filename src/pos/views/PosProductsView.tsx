@@ -29,8 +29,12 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
-import { SWAN_HILL_FRIDGE_CATALOG_78 } from '../data/fridgeCatalog78';
 import {
+  FRIDGE_LEGACY_TO_BILINGUAL,
+  SWAN_HILL_FRIDGE_CATALOG_78,
+} from '../data/fridgeCatalog78';
+import {
+  batchRenamePosProducts,
   deleteOrArchivePosProduct,
   importPosProductsBatch,
   receiveStockIn,
@@ -226,15 +230,53 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   );
 
   const [isImportingFridgePreset, setIsImportingFridgePreset] = useState(false);
+  const [isRenamingBilingual, setIsRenamingBilingual] = useState(false);
 
   const remainingFridgeItems = useMemo(() => {
     const existingNames = new Set(
       products.map((p) => p.name.trim().toLowerCase())
     );
     return SWAN_HILL_FRIDGE_CATALOG_78.filter(
-      (item) => !existingNames.has(item.name.trim().toLowerCase())
+      (item) =>
+        !existingNames.has(item.name.trim().toLowerCase()) &&
+        !existingNames.has(item.legacyName.trim().toLowerCase())
     );
   }, [products]);
+
+  const legacyRenameTargets = useMemo(() => {
+    const targets: { id: string; name: string }[] = [];
+    products.forEach((p) => {
+      const upgraded =
+        FRIDGE_LEGACY_TO_BILINGUAL[p.name.trim().toLowerCase()];
+      if (upgraded && upgraded !== p.name) {
+        targets.push({ id: p.id, name: upgraded });
+      }
+    });
+    return targets;
+  }, [products]);
+
+  const handleUpgradeBilingualNames = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline กรุณาต่อเน็ตก่อนอัปเดตชื่อสินค้า');
+      return;
+    }
+    if (legacyRenameTargets.length === 0) return;
+    setIsRenamingBilingual(true);
+    try {
+      const count = await batchRenamePosProducts(legacyRenameTargets);
+      showToast(
+        'ok',
+        `เพิ่มชื่อภาษาอังกฤษกำกับให้แล้ว ${count} รายการ (บาร์โค้ด/ราคาเดิมยังอยู่ครบ)`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'อัปเดตชื่อสินค้าไม่สำเร็จ'
+      );
+    } finally {
+      setIsRenamingBilingual(false);
+    }
+  };
 
   const handleImportFridgePresetDirect = async () => {
     if (!isOnline) {
@@ -710,6 +752,36 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {/* LIST SUB-TAB */}
       {subTab === 'list' && (
         <div className="space-y-4">
+          {/* 1-Tap Upgrade Legacy Thai-Only Names to Bilingual Thai + English */}
+          {legacyRenameTargets.length > 0 && (
+            <div className="rounded-2xl bg-gradient-to-r from-[#EFF6FF] to-[#DBEAFE] border border-[#93C5FD] p-4 shadow-[0_2px_12px_-4px_rgba(37,99,235,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1E3A8A] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                  <span>เพิ่มชื่อภาษาอังกฤษกำกับให้สินค้าเดิม ({legacyRenameTargets.length} รายการ)</span>
+                </p>
+                <p className="text-xs text-[#1E3A8A]/80 mt-0.5">
+                  เช่น Coca-Cola, LEO, Chang, Schweppes, SPY, Oishi — ค้นหาได้ทั้งไทยและอังกฤษ (ไม่ทับบาร์โค้ด/ราคาที่ลงไว้แล้ว)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isOnline || isRenamingBilingual}
+                onClick={() => void handleUpgradeBilingualNames()}
+                className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-bold shrink-0 cursor-pointer disabled:opacity-45 shadow-sm inline-flex items-center justify-center gap-1.5"
+              >
+                {isRenamingBilingual ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>กำลังอัปเดตชื่อ...</span>
+                  </>
+                ) : (
+                  <span>เพิ่มชื่ออังกฤษทันที ({legacyRenameTargets.length})</span>
+                )}
+              </button>
+            </div>
+          )}
+
           {/* 1-Tap Fridge 78 Catalog Import Card (auto-hides once all 78 items exist) */}
           {remainingFridgeItems.length > 0 && (
             <div className="rounded-2xl bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5] border border-[#FDBA74] p-4 shadow-[0_2px_12px_-4px_rgba(217,119,6,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">

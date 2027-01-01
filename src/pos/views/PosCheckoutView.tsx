@@ -29,6 +29,7 @@ import {
   completePosSale,
   createQuickPosDebtor,
   round2,
+  savePosProduct,
   subscribeToTodayPosSales,
   updatePosSale,
   voidPosSale,
@@ -86,6 +87,20 @@ interface PosCheckoutViewProps {
   isOnline: boolean;
   userName: string;
 }
+
+const QUICK_PRICE_PRESETS = [10, 12, 15, 20, 25, 30, 35, 40, 50, 60, 65, 70];
+
+type QuickEntryState =
+  | {
+      mode: 'new_barcode';
+      barcode: string;
+      fromCamera: boolean;
+    }
+  | {
+      mode: 'set_price';
+      product: PosProduct;
+      fromCamera: boolean;
+    };
 
 interface CartEntry {
   product: PosProduct;
@@ -186,6 +201,16 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const [voidReason, setVoidReason] = useState('');
   const [isVoiding, setIsVoiding] = useState(false);
 
+  // Instant Scan-to-Sell / Quick First-Price modal state
+  const [quickEntry, setQuickEntry] = useState<QuickEntryState | null>(null);
+  const [quickPriceInput, setQuickPriceInput] = useState('');
+  const [quickNameInput, setQuickNameInput] = useState('');
+  const [quickLinkSearch, setQuickLinkSearch] = useState('');
+  const [quickLinkedProduct, setQuickLinkedProduct] =
+    useState<PosProduct | null>(null);
+  const [isSavingQuickEntry, setIsSavingQuickEntry] = useState(false);
+  const quickPriceRef = useRef<HTMLInputElement>(null);
+
   // Edit sale modal state
   const [editTarget, setEditTarget] = useState<PosSale | null>(null);
   const [editItems, setEditItems] = useState<UpdatePosSaleItemInput[]>([]);
@@ -234,6 +259,15 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     () => activeProducts.filter((p) => p.isQuickItem),
     [activeProducts]
   );
+
+  const unlinkedBarcodeProducts = useMemo(() => {
+    const base = activeProducts.filter((p) => !p.barcode);
+    const term = quickLinkSearch.trim().toLowerCase();
+    if (!term) return base.slice(0, 12);
+    return base
+      .filter((p) => p.name.toLowerCase().includes(term))
+      .slice(0, 12);
+  }, [activeProducts, quickLinkSearch]);
 
   const searchMatches = useMemo(() => {
     const term = scanInput.trim().toLowerCase();
@@ -477,6 +511,113 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     setCart((prev) => prev.filter((e) => e.product.id !== productId));
   };
 
+  const openQuickNewBarcode = (barcode: string, fromCamera: boolean) => {
+    if (fromCamera) setIsScannerOpen(false);
+    setQuickEntry({ mode: 'new_barcode', barcode, fromCamera });
+    setQuickPriceInput('');
+    setQuickNameInput('');
+    setQuickLinkSearch('');
+    setQuickLinkedProduct(null);
+    window.setTimeout(() => quickPriceRef.current?.focus(), 120);
+  };
+
+  const openQuickSetPrice = (product: PosProduct, fromCamera: boolean) => {
+    if (fromCamera) setIsScannerOpen(false);
+    setQuickEntry({ mode: 'set_price', product, fromCamera });
+    setQuickPriceInput('');
+    setQuickNameInput(product.name);
+    setQuickLinkSearch('');
+    setQuickLinkedProduct(null);
+    window.setTimeout(() => quickPriceRef.current?.focus(), 120);
+  };
+
+  const addOrPromptPrice = (product: PosProduct, fromCamera = false): boolean => {
+    if (product.price <= 0) {
+      openQuickSetPrice(product, fromCamera);
+      return false;
+    }
+    addProductToCart(product, 1);
+    return true;
+  };
+
+  const handleSaveQuickEntry = async (reopenCamera: boolean) => {
+    if (!quickEntry) return;
+    const priceNum = Number(quickPriceInput);
+    if (quickPriceInput.trim() === '' || Number.isNaN(priceNum) || priceNum <= 0) {
+      showToast('err', 'กรุณากรอกราคาขาย (มากกว่า 0 บาท)');
+      quickPriceRef.current?.focus();
+      return;
+    }
+
+    setIsSavingQuickEntry(true);
+    try {
+      if (quickEntry.mode === 'set_price') {
+        const target = quickEntry.product;
+        await savePosProduct({
+          existingId: target.id,
+          barcode: target.barcode,
+          name: target.name,
+          category: target.category,
+          price: priceNum,
+          minStock: target.minStock,
+          unit: target.unit,
+          isQuickItem: target.isQuickItem,
+          isActive: true,
+        });
+        addProductToCart({ ...target, price: priceNum }, 1);
+        showToast('ok', `ตั้งราคา ฿${formatMoney(priceNum)} + ใส่ตะกร้าแล้ว: ${target.name}`);
+      } else if (quickLinkedProduct) {
+        const target = quickLinkedProduct;
+        await savePosProduct({
+          existingId: target.id,
+          barcode: quickEntry.barcode,
+          name: target.name,
+          category: target.category,
+          price: priceNum,
+          minStock: target.minStock,
+          unit: target.unit,
+          isQuickItem: target.isQuickItem,
+          isActive: true,
+        });
+        addProductToCart(
+          { ...target, barcode: quickEntry.barcode, price: priceNum },
+          1
+        );
+        showToast(
+          'ok',
+          `ผูกบาร์โค้ด + ใส่ตะกร้าแล้ว: ${target.name} (฿${formatMoney(priceNum)})`
+        );
+      } else {
+        const suffix = quickEntry.barcode.slice(-4);
+        const finalName =
+          quickNameInput.trim() || `สินค้าใหม่ #${suffix || quickEntry.barcode}`;
+        const saved = await savePosProduct({
+          barcode: quickEntry.barcode,
+          name: finalName,
+          category: 'เครื่องดื่ม',
+          price: priceNum,
+          unit: 'ชิ้น',
+          isQuickItem: false,
+        });
+        addProductToCart(saved, 1);
+        showToast(
+          'ok',
+          `บันทึกบาร์โค้ด + ใส่ตะกร้าแล้ว: ${saved.name} (฿${formatMoney(priceNum)})`
+        );
+      }
+
+      setQuickEntry(null);
+      if (reopenCamera) {
+        setIsScannerOpen(true);
+      }
+    } catch (err) {
+      console.error('[POS] quick entry error:', err);
+      showToast('err', 'บันทึกสินค้าไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsSavingQuickEntry(false);
+    }
+  };
+
   const handleBarcodeLookupAndAdd = (
     rawCode: string
   ): { found: boolean; label: string } => {
@@ -486,7 +627,12 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       (p) => p.barcode === code || p.id === code
     );
     if (!matched) {
-      return { found: false, label: code };
+      openQuickNewBarcode(code, true);
+      return { found: true, label: `ตั้งราคาด่วน: ${code}` };
+    }
+    if (matched.price <= 0) {
+      openQuickSetPrice(matched, true);
+      return { found: true, label: `ตั้งราคาครั้งแรก: ${matched.name}` };
     }
     addProductToCart(matched, 1);
     return { found: true, label: matched.name };
@@ -498,17 +644,28 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     const raw = scanInput.trim();
     if (!raw) return;
 
-    const res = handleBarcodeLookupAndAdd(raw);
-    if (res.found) {
+    const exact = activeProducts.find(
+      (p) => p.barcode === raw || p.id === raw
+    );
+    if (exact) {
       setScanInput('');
-      showToast('ok', `เพิ่มแล้ว: ${res.label}`);
+      if (addOrPromptPrice(exact, false)) {
+        showToast('ok', `เพิ่มแล้ว: ${exact.name}`);
+      }
       return;
     }
 
     if (searchMatches.length === 1) {
-      addProductToCart(searchMatches[0], 1);
       setScanInput('');
-      showToast('ok', `เพิ่มแล้ว: ${searchMatches[0].name}`);
+      if (addOrPromptPrice(searchMatches[0], false)) {
+        showToast('ok', `เพิ่มแล้ว: ${searchMatches[0].name}`);
+      }
+      return;
+    }
+
+    if (/^[0-9A-Za-z-]{4,}$/.test(raw)) {
+      setScanInput('');
+      openQuickNewBarcode(raw, false);
       return;
     }
 
@@ -949,9 +1106,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => {
-                        addProductToCart(p, 1);
                         setScanInput('');
-                        showToast('ok', `เพิ่มแล้ว: ${p.name}`);
+                        if (addOrPromptPrice(p, false)) {
+                          showToast('ok', `เพิ่มแล้ว: ${p.name}`);
+                        }
                       }}
                       className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#f5f5f7] cursor-pointer"
                     >
@@ -996,7 +1154,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => addProductToCart(p, 1)}
+                        onClick={() => {
+                          addOrPromptPrice(p, false);
+                        }}
                         className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
                       >
                         <div className="space-y-1.5">
@@ -1891,6 +2051,191 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {isSavingPromptPay ? 'กำลังบันทึก...' : 'บันทึกพร้อมเพย์'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Instant Scan-to-Sell / Quick First-Price Modal */}
+      {quickEntry && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!isSavingQuickEntry) setQuickEntry(null);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-md bg-[#fbfbfd] rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-black/[0.06] bg-white flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#1d1d1f]">
+                  {quickEntry.mode === 'set_price'
+                    ? 'ตั้งราคาขายครั้งแรก'
+                    : 'สแกนเจอสินค้าใหม่ — ตั้งราคาขายทันที'}
+                </h3>
+                <p className="text-xs text-[#667085] truncate font-mono mt-0.5">
+                  {quickEntry.mode === 'set_price'
+                    ? quickEntry.product.name
+                    : `บาร์โค้ด: ${quickEntry.barcode}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingQuickEntry}
+                onClick={() => setQuickEntry(null)}
+                className="w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Big Price Input + Quick Price Chips */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-[#1d1d1f]">
+                  ราคาขาย (บาท) *
+                </label>
+                <input
+                  ref={quickPriceRef}
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.5"
+                  value={quickPriceInput}
+                  onChange={(e) => setQuickPriceInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveQuickEntry(false);
+                    }
+                  }}
+                  placeholder="พิมพ์ราคา เช่น 20"
+                  className="w-full h-14 px-5 rounded-2xl bg-white border-2 border-[#2563EB]/40 focus:border-[#2563EB] text-2xl font-extrabold text-center text-[#1d1d1f] tabular-nums outline-none shadow-2xs"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {QUICK_PRICE_PRESETS.map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setQuickPriceInput(String(amt))}
+                      className={`h-8 px-3 rounded-full text-xs font-bold tabular-nums cursor-pointer transition-colors ${
+                        quickPriceInput === String(amt)
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#EEF2F6] hover:bg-[#E2E8F0] text-[#1d1d1f]'
+                      }`}
+                    >
+                      ฿{amt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* For unknown barcode: optional name OR link to existing no-barcode product */}
+              {quickEntry.mode === 'new_barcode' && (
+                <div className="space-y-3 pt-1">
+                  {quickLinkedProduct ? (
+                    <div className="rounded-2xl bg-[#EEF5FF] border border-[#93C5FD] p-3.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-[#1D4ED8]">
+                          จะผูกบาร์โค้ดนี้เข้ากับรายการเดิม:
+                        </p>
+                        <p className="text-sm font-bold text-[#1d1d1f] truncate">
+                          {quickLinkedProduct.name}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQuickLinkedProduct(null)}
+                        className="h-8 px-3 rounded-full bg-white text-xs font-semibold text-[#475467] border border-black/[0.08] cursor-pointer shrink-0"
+                      >
+                        เปลี่ยน
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#475467] mb-1">
+                          ชื่อสินค้า (ไม่บังคับ — ปล่อยว่างไว้มาแก้ทีหลังได้)
+                        </label>
+                        <input
+                          type="text"
+                          value={quickNameInput}
+                          onChange={(e) => setQuickNameInput(e.target.value)}
+                          placeholder={`ปล่อยว่างจะตั้งเป็น "สินค้าใหม่ #${quickEntry.barcode.slice(-4)}"`}
+                          className="w-full h-11 px-4 rounded-full bg-white border border-black/[0.1] text-sm text-[#1d1d1f] outline-none"
+                        />
+                      </div>
+
+                      {unlinkedBarcodeProducts.length > 0 && (
+                        <div className="rounded-2xl bg-white border border-black/[0.08] p-3 space-y-2">
+                          <p className="text-[11px] font-semibold text-[#667085]">
+                            หรือแตะผูกกับรายการในตู้แช่ที่ยังไม่มีบาร์โค้ด (ค้นหาไทย/อังกฤษได้):
+                          </p>
+                          <input
+                            type="text"
+                            value={quickLinkSearch}
+                            onChange={(e) => setQuickLinkSearch(e.target.value)}
+                            placeholder="พิมพ์ค้นหา เช่น leo, coke, spy, โออิชิ..."
+                            className="w-full h-9 px-3.5 rounded-full bg-[#F2F4F7] text-xs text-[#1d1d1f] outline-none"
+                          />
+                          <div className="max-h-36 overflow-y-auto divide-y divide-black/[0.05]">
+                            {unlinkedBarcodeProducts.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setQuickLinkedProduct(p);
+                                  if (p.price > 0 && !quickPriceInput) {
+                                    setQuickPriceInput(String(p.price));
+                                  }
+                                }}
+                                className="w-full py-2 px-2 text-left text-xs font-medium text-[#1d1d1f] hover:bg-[#F2F4F7] rounded-lg flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <span className="truncate">{p.name}</span>
+                                <span className="text-[11px] text-[#2563EB] font-semibold shrink-0">
+                                  เลือกผูก
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#667085] leading-relaxed">
+                บันทึกแล้วครั้งหน้าสแกนขวดเดิมจะขึ้นราคาให้อัตโนมัติทันที (แก้ไขชื่อ/สต็อกทีหลังได้ที่เมนู สินค้า)
+              </p>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 border-t border-black/[0.06] bg-white flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0">
+              {quickEntry.fromCamera && (
+                <button
+                  type="button"
+                  disabled={isSavingQuickEntry}
+                  onClick={() => void handleSaveQuickEntry(true)}
+                  className="h-11 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingQuickEntry ? 'กำลังบันทึก...' : 'บันทึก + สแกนชิ้นต่อไป'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isSavingQuickEntry}
+                onClick={() => void handleSaveQuickEntry(false)}
+                className="h-11 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                {isSavingQuickEntry
+                  ? 'กำลังบันทึก...'
+                  : 'บันทึก + ใส่ตะกร้าทันที'}
               </button>
             </div>
           </div>

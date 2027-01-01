@@ -199,6 +199,28 @@ export const savePosProduct = async (
   return product;
 };
 
+/** Batch-rename product display names only (preserves barcodes, prices, stock, cost). */
+export const batchRenamePosProducts = async (
+  updates: { id: string; name: string }[]
+): Promise<number> => {
+  if (updates.length === 0) return 0;
+  const now = new Date().toISOString();
+  const CHUNK_SIZE = 400;
+  let updated = 0;
+
+  for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+    const chunk = updates.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((u) => {
+      const ref = doc(db, POS_COL.products, u.id);
+      batch.set(ref, { name: u.name.trim(), updatedAt: now }, { merge: true });
+      updated += 1;
+    });
+    await batch.commit();
+  }
+  return updated;
+};
+
 export const updatePosProductFlags = async (
   productId: string,
   patch: Partial<Pick<PosProduct, 'isQuickItem' | 'isActive'>>

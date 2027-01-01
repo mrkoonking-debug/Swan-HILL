@@ -378,7 +378,9 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       existingProducts.map((p) => p.name.trim().toLowerCase())
     );
     const toImport = SWAN_HILL_FRIDGE_CATALOG_78.filter(
-      (item) => !existingNames.has(item.name.trim().toLowerCase())
+      (item) =>
+        !existingNames.has(item.name.trim().toLowerCase()) &&
+        !existingNames.has(item.legacyName.trim().toLowerCase())
     );
     if (toImport.length === 0) {
       onImported('ชุดสินค้าตู้แช่ทั้ง 78 รายการมีอยู่ในระบบครบแล้ว');
