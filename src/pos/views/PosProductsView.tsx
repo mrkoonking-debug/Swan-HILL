@@ -29,14 +29,10 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
-import {
-  FRIDGE_LEGACY_TO_BILINGUAL,
-  SWAN_HILL_FRIDGE_CATALOG_78,
-} from '../data/fridgeCatalog78';
+import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
   deleteOrArchivePosProduct,
-  importPosProductsBatch,
   receiveStockIn,
   round2,
   sanitizeDocId,
@@ -229,19 +225,28 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     [products, selectedProductId]
   );
 
-  const [isImportingFridgePreset, setIsImportingFridgePreset] = useState(false);
   const [isRenamingBilingual, setIsRenamingBilingual] = useState(false);
+  const [hideBilingualBanner, setHideBilingualBanner] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('swanhill_pos_hide_bilingual_banner_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [nameDraft, setNameDraft] = useState('');
 
-  const remainingFridgeItems = useMemo(() => {
-    const existingNames = new Set(
-      products.map((p) => p.name.trim().toLowerCase())
-    );
-    return SWAN_HILL_FRIDGE_CATALOG_78.filter(
-      (item) =>
-        !existingNames.has(item.name.trim().toLowerCase()) &&
-        !existingNames.has(item.legacyName.trim().toLowerCase())
-    );
-  }, [products]);
+  const similarNameMatches = useMemo(() => {
+    if (editingId) return [];
+    const term = nameDraft.trim().toLowerCase();
+    if (term.length < 2) return [];
+    return products
+      .filter(
+        (p) =>
+          p.isActive !== false &&
+          p.name.toLowerCase().includes(term)
+      )
+      .slice(0, 3);
+  }, [editingId, nameDraft, products]);
 
   const legacyRenameTargets = useMemo(() => {
     const targets: { id: string; name: string }[] = [];
@@ -254,6 +259,15 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     });
     return targets;
   }, [products]);
+
+  const handleDismissBilingualBanner = () => {
+    setHideBilingualBanner(true);
+    try {
+      localStorage.setItem('swanhill_pos_hide_bilingual_banner_v1', '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const handleUpgradeBilingualNames = async () => {
     if (!isOnline) {
@@ -275,37 +289,6 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       );
     } finally {
       setIsRenamingBilingual(false);
-    }
-  };
-
-  const handleImportFridgePresetDirect = async () => {
-    if (!isOnline) {
-      showToast('err', 'กำลัง Offline ไม่สามารถลงชุดสินค้าได้ กรุณาต่อเน็ตก่อน');
-      return;
-    }
-    if (remainingFridgeItems.length === 0) {
-      showToast('ok', 'ลงสินค้าตู้แช่ทั้ง 78 รายการครบแล้ว');
-      return;
-    }
-    setIsImportingFridgePreset(true);
-    try {
-      const res = await importPosProductsBatch(
-        remainingFridgeItems,
-        products,
-        'skip',
-        userName
-      );
-      showToast(
-        'ok',
-        `ลงชุดสินค้าตู้แช่สำเร็จ ${res.importedCount} รายการ (ตั้งเป็นปุ่มลัดหน้าขายให้ครบแล้ว)`
-      );
-    } catch (err) {
-      showToast(
-        'err',
-        err instanceof Error ? err.message : 'ลงชุดสินค้าตู้แช่ไม่สำเร็จ'
-      );
-    } finally {
-      setIsImportingFridgePreset(false);
     }
   };
 
@@ -437,6 +420,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setEditingId(undefined);
     setFormDefaults({ barcode: prefillBarcode, name: '', price: '', minStock: '5' });
     setBarcodeQuery(prefillBarcode.trim());
+    setNameDraft('');
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(POS_CATEGORIES[0]);
@@ -458,6 +442,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       minStock: String(product.minStock ?? 5),
     });
     setBarcodeQuery((product.barcode || '').trim());
+    setNameDraft(product.name);
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(product.category || POS_CATEGORIES[0]);
@@ -753,7 +738,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {subTab === 'list' && (
         <div className="space-y-4">
           {/* 1-Tap Upgrade Legacy Thai-Only Names to Bilingual Thai + English */}
-          {legacyRenameTargets.length > 0 && (
+          {!hideBilingualBanner && legacyRenameTargets.length > 0 && (
             <div className="rounded-2xl bg-gradient-to-r from-[#EFF6FF] to-[#DBEAFE] border border-[#93C5FD] p-4 shadow-[0_2px_12px_-4px_rgba(37,99,235,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-[#1E3A8A] inline-flex items-center gap-1.5">
@@ -764,51 +749,31 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   เช่น Coca-Cola, LEO, Chang, Schweppes, SPY, Oishi — ค้นหาได้ทั้งไทยและอังกฤษ (ไม่ทับบาร์โค้ด/ราคาที่ลงไว้แล้ว)
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={!isOnline || isRenamingBilingual}
-                onClick={() => void handleUpgradeBilingualNames()}
-                className="h-11 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-sm font-bold shrink-0 cursor-pointer disabled:opacity-45 shadow-sm inline-flex items-center justify-center gap-1.5"
-              >
-                {isRenamingBilingual ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>กำลังอัปเดตชื่อ...</span>
-                  </>
-                ) : (
-                  <span>เพิ่มชื่ออังกฤษทันที ({legacyRenameTargets.length})</span>
-                )}
-              </button>
-            </div>
-          )}
-
-          {/* 1-Tap Fridge 78 Catalog Import Card (auto-hides once all 78 items exist) */}
-          {remainingFridgeItems.length > 0 && (
-            <div className="rounded-2xl bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5] border border-[#FDBA74] p-4 shadow-[0_2px_12px_-4px_rgba(217,119,6,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-[#9A3412] inline-flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 shrink-0 text-[#EA580C]" />
-                  <span>ชุดสินค้าจากรูปตู้แช่ ({remainingFridgeItems.length} รายการ)</span>
-                </p>
-                <p className="text-xs text-[#9A3412]/80 mt-0.5">
-                  กดปุ่มเดียวลงชื่อ หมวดหมู่ หน่วยนับ + ตั้งเป็นปุ่มลัดหน้าขายให้ครบ (ราคา/สต็อก 0 • สแกนบาร์โค้ดผูกทีหลังได้)
-                </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={!isOnline || isRenamingBilingual}
+                  onClick={() => void handleUpgradeBilingualNames()}
+                  className="h-10 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-45 shadow-sm inline-flex items-center justify-center gap-1.5"
+                >
+                  {isRenamingBilingual ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>กำลังอัปเดต...</span>
+                    </>
+                  ) : (
+                    <span>เพิ่มชื่ออังกฤษ ({legacyRenameTargets.length})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissBilingualBanner}
+                  title="ซ่อนกล่องนี้"
+                  className="w-9 h-9 rounded-full bg-white/80 hover:bg-white text-[#1E3A8A] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={!isOnline || isImportingFridgePreset}
-                onClick={() => void handleImportFridgePresetDirect()}
-                className="h-11 px-5 rounded-full bg-[#EA580C] hover:bg-[#C2410C] active:scale-[0.98] text-white text-sm font-bold shrink-0 cursor-pointer disabled:opacity-45 shadow-sm inline-flex items-center justify-center gap-1.5"
-              >
-                {isImportingFridgePreset ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>กำลังลงสินค้า...</span>
-                  </>
-                ) : (
-                  <span>ลงสินค้า {remainingFridgeItems.length} รายการทันที</span>
-                )}
-              </button>
             </div>
           )}
 
@@ -1063,9 +1028,29 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     type="text"
                     required
                     defaultValue={formDefaults.name}
-                    placeholder="เช่น โค้ก 325 มล."
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder="เช่น โค้ก 325 มล. (Coca-Cola)"
                     className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm text-[#1d1d1f] outline-none"
                   />
+                  {similarNameMatches.length > 0 && (
+                    <div className="mt-2 rounded-2xl bg-[#FFF7ED] border border-[#FDBA74] px-3 py-2 space-y-1.5">
+                      <p className="text-[11px] font-semibold text-[#9A3412]">
+                        พบสินค้าชื่อคล้ายกันในร้านแล้ว (แตะเพื่อแก้ไขแทนการสร้างซ้ำ):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {similarNameMatches.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => openEditForm(m)}
+                            className="px-2.5 py-1 rounded-full bg-white hover:bg-[#FFEDD5] border border-[#FDBA74] text-[11px] font-medium text-[#9A3412] cursor-pointer text-left"
+                          >
+                            {m.name} {m.price > 0 ? `(฿${m.price})` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
