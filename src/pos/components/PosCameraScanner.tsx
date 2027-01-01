@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   X,
@@ -10,12 +10,28 @@ import {
   ChevronUp,
   ChevronDown,
   CameraOff,
+  SwitchCamera,
+  Flashlight,
+  FlashlightOff,
+  ZoomIn,
 } from 'lucide-react';
 import type { PosProduct } from '../types';
 
 interface CartEntry {
   product: PosProduct;
   qty: number;
+}
+
+interface CameraOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+}
+
+interface ExtendedTrackCapabilities extends MediaTrackCapabilities {
+  zoom?: { min: number; max: number; step?: number };
+  torch?: boolean;
+  focusMode?: string[];
 }
 
 interface PosCameraScannerProps {
@@ -33,8 +49,12 @@ interface PosCameraScannerProps {
 
 const COOLDOWN_MS = 1500;
 const SCANNER_ELEMENT_ID = 'pos-html5-qrcode-reader';
+const PREFERRED_CAMERA_KEY = 'swanhill_pos_preferred_camera_v1';
 
-const playScanBeep = (ok: boolean, audioCtxRef: React.MutableRefObject<AudioContext | null>) => {
+const playScanBeep = (
+  ok: boolean,
+  audioCtxRef: React.MutableRefObject<AudioContext | null>
+) => {
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -63,6 +83,61 @@ const playScanBeep = (ok: boolean, audioCtxRef: React.MutableRefObject<AudioCont
   }
 };
 
+const formatCameraShortLabel = (rawLabel: string, index: number): string => {
+  const lower = rawLabel.toLowerCase();
+  if (/front|user|selfie|facetime|truedepth/.test(lower)) {
+    return 'กล้องหน้า';
+  }
+  if (/ultra[\s-]?wide|0\.5|0\.6/.test(lower)) {
+    return 'มุมกว้าง 0.5x';
+  }
+  if (/telephoto|tele|zoom|3x|5x|2x/.test(lower)) {
+    return 'ซูม/เทเล';
+  }
+  if (/macro/.test(lower)) {
+    return 'มาโคร';
+  }
+  if (/triple|dual/.test(lower)) {
+    return 'กล้องหลัก (ออโต้)';
+  }
+  if (/back|rear|environment|wide/.test(lower)) {
+    return `กล้องหลัง ${index + 1}`;
+  }
+  return rawLabel.trim() ? rawLabel.slice(0, 16) : `กล้อง ${index + 1}`;
+};
+
+const scoreCameraForBarcode = (label: string): number => {
+  const lower = label.toLowerCase();
+  let score = 0;
+
+  if (/front|user|selfie|facetime|truedepth/.test(lower)) score -= 120;
+  if (/back|rear|environment/.test(lower)) score += 60;
+  // Avoid ultra-wide (0.5x / 0.6x) as default since it struggles to focus close-up on barcodes
+  if (/ultra[\s-]?wide|0\.5|0\.6|depth|tof|infrared|ir\b/.test(lower)) score -= 50;
+  // Prefer main wide / triple / dual / camera2 0
+  if (/(^|\s)(back\s+)?wide(\s+angle)?(\s+camera)?/.test(lower) && !/ultra/.test(lower)) {
+    score += 35;
+  }
+  if (/triple|dual\s+wide|main|camera2\s+0|facing\s+back/.test(lower)) score += 25;
+  if (/back\s+camera/.test(lower) && !/ultra/.test(lower)) score += 20;
+
+  return score;
+};
+
+const pickBestCameraId = (
+  cameras: CameraOption[],
+  savedId: string | null
+): string | null => {
+  if (cameras.length === 0) return null;
+  if (savedId && cameras.some((c) => c.id === savedId)) {
+    return savedId;
+  }
+  const ranked = [...cameras].sort(
+    (a, b) => scoreCameraForBarcode(b.label) - scoreCameraForBarcode(a.label)
+  );
+  return ranked[0]?.id || cameras[0].id;
+};
+
 export const PosCameraScanner: React.FC<PosCameraScannerProps> = (props) => {
   if (!props.isOpen) return null;
   return <PosCameraScannerOverlay {...props} />;
@@ -88,6 +163,21 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastScanMapRef = useRef<Map<string, number>>(new Map());
   const feedbackTimerRef = useRef<number | null>(null);
+  const activeTrackRef = useRef<MediaStreamTrack | null>(null);
+
+  const [cameras, setCameras] = useState<CameraOption[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
+  const [isSwitchingCamera, setIsSwitchingCamera] = useState(false);
+
+  // Zoom & Torch capabilities
+  const [zoomRange, setZoomRange] = useState<{
+    min: number;
+    max: number;
+    step: number;
+  } | null>(null);
+  const [zoomValue, setZoomValue] = useState<number>(1);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [lastFeedback, setLastFeedback] = useState<{
@@ -106,10 +196,81 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
+  const applyZoom = useCallback(async (nextZoom: number) => {
+    const track = activeTrackRef.current;
+    if (!track) return;
+    try {
+      await track.applyConstraints({
+        advanced: [{ zoom: nextZoom } as MediaTrackConstraintSet],
+      });
+      setZoomValue(nextZoom);
+    } catch {
+      // Ignore unsupported zoom constraint errors
+    }
+  }, []);
+
+  const toggleTorch = useCallback(async () => {
+    const track = activeTrackRef.current;
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      // Ignore unsupported torch errors
+    }
+  }, [torchOn, torchSupported]);
+
+  // Discover cameras on mount
   useEffect(() => {
     let cancelled = false;
+
+    const loadCameras = async () => {
+      try {
+        const list = await Html5Qrcode.getCameras();
+        if (cancelled) return;
+        const mapped: CameraOption[] = list.map((cam, idx) => ({
+          id: cam.id,
+          label: cam.label || `Camera ${idx + 1}`,
+          shortLabel: formatCameraShortLabel(cam.label || '', idx),
+        }));
+        setCameras(mapped);
+
+        let savedId: string | null = null;
+        try {
+          savedId = localStorage.getItem(PREFERRED_CAMERA_KEY);
+        } catch {
+          savedId = null;
+        }
+        const bestId = pickBestCameraId(mapped, savedId);
+        setSelectedCameraId(bestId || '__env__');
+      } catch {
+        if (!cancelled) {
+          setSelectedCameraId('__env__');
+        }
+      }
+    };
+
+    void loadCameras();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Start / restart scanner whenever selectedCameraId changes
+  useEffect(() => {
+    if (!selectedCameraId) return;
+
+    let cancelled = false;
+    activeTrackRef.current = null;
+
     const scanner = new Html5Qrcode(SCANNER_ELEMENT_ID, {
       verbose: false,
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true,
+      },
       formatsToSupport: [
         Html5QrcodeSupportedFormats.EAN_13,
         Html5QrcodeSupportedFormats.EAN_8,
@@ -123,17 +284,28 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
     });
 
     const startCamera = async () => {
+      const cameraConfig: string | MediaTrackConstraints =
+        selectedCameraId === '__env__'
+          ? { facingMode: 'environment' }
+          : selectedCameraId;
+
       try {
         await scanner.start(
-          { facingMode: 'environment' },
+          cameraConfig,
           {
-            fps: 10,
+            fps: 15,
             qrbox: (viewfinderWidth, viewfinderHeight) => {
-              const w = Math.min(280, Math.floor(viewfinderWidth * 0.82));
-              const h = Math.min(160, Math.floor(viewfinderHeight * 0.48));
-              return { width: Math.max(180, w), height: Math.max(100, h) };
+              const w = Math.min(300, Math.floor(viewfinderWidth * 0.84));
+              const h = Math.min(170, Math.floor(viewfinderHeight * 0.48));
+              return { width: Math.max(180, w), height: Math.max(110, h) };
             },
-            aspectRatio: 1.333,
+            videoConstraints: {
+              ...(selectedCameraId === '__env__'
+                ? { facingMode: 'environment' }
+                : { deviceId: { exact: selectedCameraId } }),
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
           },
           (decodedText) => {
             if (cancelled) return;
@@ -182,8 +354,73 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
             // Ignore frame decode misses
           }
         );
+
+        if (cancelled) return;
+        setIsSwitchingCamera(false);
+
+        // Inspect active video track for hardware zoom, torch, and continuous autofocus
+        window.setTimeout(async () => {
+          if (cancelled) return;
+          const container = document.getElementById(SCANNER_ELEMENT_ID);
+          const video = container?.querySelector('video');
+          const stream = video?.srcObject as MediaStream | null;
+          const track = stream?.getVideoTracks()?.[0] || null;
+          activeTrackRef.current = track;
+
+          // Refresh camera labels once permission is active (iOS hides labels until granted)
+          try {
+            const list = await Html5Qrcode.getCameras();
+            if (!cancelled && list.length > 0) {
+              const mapped: CameraOption[] = list.map((cam, idx) => ({
+                id: cam.id,
+                label: cam.label || `Camera ${idx + 1}`,
+                shortLabel: formatCameraShortLabel(cam.label || '', idx),
+              }));
+              setCameras(mapped);
+            }
+          } catch {
+            // Ignore re-enumeration failures
+          }
+
+          if (!track || typeof track.getCapabilities !== 'function') return;
+          const caps = track.getCapabilities() as ExtendedTrackCapabilities;
+
+          // Request continuous autofocus when supported
+          if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+            try {
+              await track.applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+              });
+            } catch {
+              // Ignore
+            }
+          }
+
+          if (caps.torch) {
+            setTorchSupported(true);
+          }
+
+          if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+            const minZ = Math.max(0.5, Number(caps.zoom.min) || 1);
+            const maxZ = Math.min(6, Number(caps.zoom.max) || 1);
+            const stepZ = Number(caps.zoom.step) || 0.1;
+            setZoomRange({ min: minZ, max: maxZ, step: stepZ });
+
+            const settings = track.getSettings() as MediaTrackSettings & {
+              zoom?: number;
+            };
+            const currentZ = settings.zoom ?? minZ;
+            // If phone opened at 0.5x/0.6x ultra-wide digital zoom, automatically zoom to 1x (or 1.5x if min is 1)!
+            if (currentZ < 1 && maxZ >= 1) {
+              await applyZoom(1);
+            } else {
+              setZoomValue(currentZ);
+            }
+          }
+        }, 250);
       } catch (err) {
         if (!cancelled) {
+          setIsSwitchingCamera(false);
           const msg =
             err instanceof Error
               ? err.message
@@ -197,6 +434,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
 
     return () => {
       cancelled = true;
+      activeTrackRef.current = null;
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
       }
@@ -213,7 +451,35 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           }
         });
     };
-  }, [mode]);
+  }, [mode, selectedCameraId, applyZoom]);
+
+  const handleSelectCamera = (cameraId: string) => {
+    if (cameraId === selectedCameraId) return;
+    try {
+      localStorage.setItem(PREFERRED_CAMERA_KEY, cameraId);
+    } catch {
+      // Ignore storage errors
+    }
+    setCameraError(null);
+    setZoomRange(null);
+    setTorchSupported(false);
+    setTorchOn(false);
+    setIsSwitchingCamera(true);
+    setSelectedCameraId(cameraId);
+  };
+
+  const handleCycleCamera = () => {
+    if (cameras.length <= 1) return;
+    const currentIdx = cameras.findIndex((c) => c.id === selectedCameraId);
+    const nextIdx = (currentIdx + 1) % cameras.length;
+    handleSelectCamera(cameras[nextIdx].id);
+  };
+
+  const zoomPresets = zoomRange
+    ? [1, 1.5, 2, 3].filter(
+        (z) => z >= zoomRange.min - 0.05 && z <= zoomRange.max + 0.05
+      )
+    : [];
 
   const totalItems = cart.reduce((sum, e) => sum + e.qty, 0);
   const totalAmount = cart.reduce((sum, e) => sum + e.product.price * e.qty, 0);
@@ -221,19 +487,51 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col font-['Prompt']">
       {/* Top Overlay Header */}
-      <div className="px-4 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent z-10">
+      <div className="px-4 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 to-transparent z-10">
         <div className="text-white min-w-0">
           <p className="text-sm font-semibold truncate">
-            {title || (mode === 'single' ? 'สแกนบาร์โค้ดด้วยกล้อง' : 'สแกนบาร์โค้ดต่อเนื่อง')}
+            {title ||
+              (mode === 'single'
+                ? 'สแกนบาร์โค้ดด้วยกล้อง'
+                : 'สแกนบาร์โค้ดต่อเนื่อง')}
           </p>
-          <p className="text-[11px] text-white/70">
+          <p className="text-[11px] text-white/70 truncate">
             {subtitle ||
               (mode === 'single'
-                ? 'เล็งกล้องไปที่บาร์โค้ดเพื่ออ่านค่าอัตโนมัติ'
-                : 'Cooldown 1.5 วิ กันสแกนเบิ้ล')}
+                ? 'ถ้าภาพกว้าง/เบลอ กดสลับเลนส์หรือซูมด้านล่างได้เลย'
+                : 'Cooldown 1.5 วิ • สลับเลนส์/ซูมได้ด้านล่าง')}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {torchSupported && (
+            <button
+              type="button"
+              onClick={() => void toggleTorch()}
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                torchOn
+                  ? 'bg-[#facc15] text-black'
+                  : 'bg-white/15 hover:bg-white/25 text-white'
+              }`}
+              title={torchOn ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย'}
+            >
+              {torchOn ? (
+                <Flashlight className="w-4 h-4" />
+              ) : (
+                <FlashlightOff className="w-4 h-4" />
+              )}
+            </button>
+          )}
+          {cameras.length > 1 && (
+            <button
+              type="button"
+              onClick={handleCycleCamera}
+              className="h-9 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              title="สลับเลนส์กล้อง"
+            >
+              <SwitchCamera className="w-4 h-4" />
+              <span className="hidden sm:inline">สลับกล้อง</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSoundEnabled((v) => !v)}
@@ -261,6 +559,14 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
       <div className="flex-1 relative flex items-center justify-center overflow-hidden bg-black">
         <div id={SCANNER_ELEMENT_ID} className="w-full max-w-lg" />
 
+        {isSwitchingCamera && !cameraError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/50 pointer-events-none">
+            <span className="px-4 py-2 rounded-full bg-black/75 text-white text-xs font-medium">
+              กำลังเปิดเลนส์กล้อง...
+            </span>
+          </div>
+        )}
+
         {cameraError && (
           <div className="absolute inset-0 flex items-center justify-center p-6 bg-black/85">
             <div className="max-w-xs text-center space-y-2.5 text-white">
@@ -269,6 +575,15 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
               <p className="text-xs text-white/70 leading-relaxed">
                 {cameraError}
               </p>
+              {cameras.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleCycleCamera}
+                  className="mt-2 h-9 px-4 rounded-full bg-white text-black text-xs font-semibold cursor-pointer"
+                >
+                  ลองสลับไปเลนส์อื่น
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -284,6 +599,75 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           >
             {lastFeedback.found ? '✓ เพิ่มแล้ว: ' : 'ไม่พบสินค้า: '}
             {lastFeedback.label}
+          </div>
+        )}
+
+        {/* Bottom Camera Controls Overlay: Zoom + Multi-Lens Selector */}
+        {!cameraError && (cameras.length > 1 || zoomRange) && (
+          <div className="absolute bottom-3 inset-x-3 z-10 flex flex-col items-center gap-2">
+            {/* Hardware Zoom Controls */}
+            {zoomRange && (
+              <div className="flex items-center gap-2 bg-black/70 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/15 max-w-full">
+                <ZoomIn className="w-3.5 h-3.5 text-white/80 shrink-0" />
+                {zoomPresets.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    {zoomPresets.map((preset) => {
+                      const active = Math.abs(zoomValue - preset) < 0.15;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => void applyZoom(preset)}
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#facc15] text-black'
+                              : 'bg-white/15 text-white hover:bg-white/25'
+                          }`}
+                        >
+                          {preset}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <input
+                  type="range"
+                  min={zoomRange.min}
+                  max={zoomRange.max}
+                  step={zoomRange.step}
+                  value={zoomValue}
+                  onChange={(e) => void applyZoom(Number(e.target.value))}
+                  className="w-20 sm:w-28 accent-[#facc15] cursor-pointer"
+                  aria-label="ปรับระยะซูมกล้อง"
+                />
+                <span className="text-[11px] text-white font-semibold tabular-nums min-w-[2.2rem] text-right">
+                  {zoomValue.toFixed(1)}x
+                </span>
+              </div>
+            )}
+
+            {/* Multi-Lens Picker Pills */}
+            {cameras.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full bg-black/70 backdrop-blur-md p-1 rounded-full border border-white/15">
+                {cameras.map((cam) => {
+                  const active = cam.id === selectedCameraId;
+                  return (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      onClick={() => handleSelectCamera(cam.id)}
+                      className={`h-7 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                        active
+                          ? 'bg-white text-black'
+                          : 'text-white/85 hover:bg-white/15'
+                      }`}
+                    >
+                      {cam.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
