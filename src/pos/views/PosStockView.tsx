@@ -17,6 +17,7 @@ import { formatThaiDate } from '../../utils/dateUtils';
 import {
   deleteStockAdjustment,
   recordStockAdjustment,
+  reverseStockInMovement,
   round2,
   subscribeToPosStockMovements,
   updateStockAdjustment,
@@ -102,6 +103,10 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
 
   const [deleteMvTarget, setDeleteMvTarget] = useState<PosStockMovement | null>(null);
   const [isDeletingMv, setIsDeletingMv] = useState(false);
+
+  const [reverseStockInTarget, setReverseStockInTarget] =
+    useState<PosStockMovement | null>(null);
+  const [isReversingStockIn, setIsReversingStockIn] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -241,6 +246,23 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
       );
     } finally {
       setIsDeletingMv(false);
+    }
+  };
+
+  const handleConfirmReverseStockIn = async () => {
+    if (!reverseStockInTarget) return;
+    setIsReversingStockIn(true);
+    try {
+      await reverseStockInMovement(reverseStockInTarget);
+      setReverseStockInTarget(null);
+      showToast('ok', 'ยกเลิกรับของเข้าและคืนสต็อก/ทุน/กระเป๋าเงินร้านเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ยกเลิกรับของเข้าไม่สำเร็จ'
+      );
+    } finally {
+      setIsReversingStockIn(false);
     }
   };
 
@@ -581,6 +603,17 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                             </button>
                           </div>
                         )}
+                        {m.type === 'stock_in' && (
+                          <button
+                            type="button"
+                            onClick={() => setReverseStockInTarget(m)}
+                            className="h-8 px-3 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-medium inline-flex items-center gap-1 cursor-pointer ml-1"
+                            title="ยกเลิกรับของเข้าและคืนยอดเงิน/ทุนเฉลี่ย"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ยกเลิกรับเข้า</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -732,6 +765,55 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {isDeletingMv ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reverse Stock-In Confirm Modal */}
+      {reverseStockInTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isReversingStockIn) setReverseStockInTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันยกเลิกรับของเข้า?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ยกเลิกรับเข้า <strong>{reverseStockInTarget.productName}</strong> (+
+              {reverseStockInTarget.qtyDelta} ชิ้น • ทุน ฿
+              {formatMoney(reverseStockInTarget.unitCost || 0)}/ชิ้น)
+              ระบบจะหักสต็อกออก คำนวณทุนเฉลี่ยกลับ และคืนยอดเงิน
+              {reverseStockInTarget.paymentSource === 'cash'
+                ? 'สดในเก๊ะ'
+                : reverseStockInTarget.paymentSource === 'unpaid_capital'
+                ? 'ยืมลงทุนคงค้าง'
+                : 'ในบัญชีร้าน'}{' '}
+              ให้อัตโนมัติ (ต้องเชื่อมต่อเน็ต)
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isReversingStockIn}
+                onClick={() => setReverseStockInTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isReversingStockIn}
+                onClick={() => void handleConfirmReverseStockIn()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isReversingStockIn ? 'กำลังยกเลิก...' : 'ยืนยันยกเลิกรับเข้า'}
               </button>
             </div>
           </div>

@@ -19,6 +19,7 @@ export interface PosProduct {
   price: number;
   costAvg: number;
   stockQty: number;
+  minStock?: number;
   unit: string;
   isQuickItem: boolean;
   isActive: boolean;
@@ -45,6 +46,7 @@ export interface PosSale {
   cashierName: string;
   items: PosSaleItem[];
   totalItems: number;
+  discountAmount?: number;
   totalAmount: number;
   totalCost: number;
   paymentMethod: PosPaymentMethod;
@@ -71,6 +73,8 @@ export interface PosStockMovement {
   qtyDelta: number;
   unitCost?: number;
   paymentSource?: 'cash' | 'transfer' | 'unpaid_capital';
+  capitalLoanId?: string;
+  capitalLoanTxId?: string;
   packNote?: string;
   note?: string;
   createdBy: string;

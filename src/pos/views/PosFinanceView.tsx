@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Award,
   Calendar,
   Check,
   ChevronLeft,
@@ -12,6 +14,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Trash2,
   TrendingUp,
   Users,
@@ -33,8 +36,10 @@ import {
   deleteCapitalLoanTransaction,
   deletePosCashTransfer,
   deletePosExpense,
+  fetchMonthTopSellers,
   recalculatePosStoreWallet,
   recordCapitalLoanTransaction,
+  resetPosTestData,
   round2,
   subscribeToMonthDailySummaries,
   subscribeToPosCapitalLoans,
@@ -43,6 +48,7 @@ import {
   subscribeToPosExpenses,
   subscribeToPosStoreWallet,
   updatePosExpense,
+  type PosTopSellerItem,
 } from '../services/posFirestore';
 import {
   POS_EXPENSE_CATEGORIES,
@@ -121,6 +127,18 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   const [isDeletingTransfer, setIsDeletingTransfer] = useState(false);
 
   const [isRecalculating, setIsRecalculating] = useState(false);
+
+  // Top sellers (on-demand per selectedMonth)
+  const [topSellers, setTopSellers] = useState<PosTopSellerItem[] | null>(null);
+  const [topSellersMonth, setTopSellersMonth] = useState<string>('');
+  const [topSellerSort, setTopSellerSort] = useState<'qty' | 'profit'>('qty');
+  const [isLoadingTopSellers, setIsLoadingTopSellers] = useState(false);
+
+  // Reset test data modal
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetKeepProducts, setResetKeepProducts] = useState(true);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [isResettingData, setIsResettingData] = useState(false);
 
   // Borrow form state
   const [borrowLenderName, setBorrowLenderName] = useState('');
@@ -292,6 +310,65 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
       remaining: round2(remaining),
     };
   }, [loans]);
+
+  const handleLoadTopSellers = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถโหลดสินค้าขายดีได้');
+      return;
+    }
+    setIsLoadingTopSellers(true);
+    try {
+      const list = await fetchMonthTopSellers(selectedMonth);
+      setTopSellers(list);
+      setTopSellersMonth(selectedMonth);
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'โหลดอันดับสินค้าขายดีไม่สำเร็จ'
+      );
+    } finally {
+      setIsLoadingTopSellers(false);
+    }
+  };
+
+  const sortedTopSellers = useMemo(() => {
+    if (!topSellers) return [];
+    const copy = [...topSellers];
+    if (topSellerSort === 'profit') {
+      copy.sort((a, b) => b.totalProfit - a.totalProfit);
+    } else {
+      copy.sort((a, b) => b.totalQty - a.totalQty);
+    }
+    return copy.slice(0, 10);
+  }, [topSellers, topSellerSort]);
+
+  const handleConfirmResetTestData = async () => {
+    const cleaned = resetConfirmText.trim().toUpperCase();
+    if (cleaned !== 'RESET' && cleaned !== 'ยืนยัน') {
+      showToast('err', 'กรุณาพิมพ์คำว่า RESET หรือ ยืนยัน ก่อนกดล้างข้อมูล');
+      return;
+    }
+    setIsResettingData(true);
+    try {
+      const res = await resetPosTestData({ keepProducts: resetKeepProducts });
+      setIsResetModalOpen(false);
+      setResetConfirmText('');
+      setTopSellers(null);
+      showToast(
+        'ok',
+        resetKeepProducts
+          ? `ล้างข้อมูลทดสอบเรียบร้อย (ลบ ${res.clearedDocs} รายการ • รีเซ็ตสต็อก ${res.resetProducts} สินค้าเป็น 0)`
+          : `ล้างข้อมูล POS ทั้งหมดเรียบร้อย (${res.clearedDocs} รายการ)`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ล้างข้อมูลทดสอบไม่สำเร็จ'
+      );
+    } finally {
+      setIsResettingData(false);
+    }
+  };
 
   const handleRecalculateWallet = async () => {
     if (!isOnline) {
@@ -650,20 +727,36 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
         />
 
         {subTab === 'dashboard' && (
-          <button
-            type="button"
-            disabled={!isOnline || isRecalculating}
-            onClick={() => void handleRecalculateWallet()}
-            className="h-10 px-4 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
-            title="คำนวณยอดสต็อก ลูกหนี้ และเงินยืมลงทุนใน Wallet ใหม่จากข้อมูลจริง"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isRecalculating ? 'animate-spin' : ''}`}
-            />
-            <span>
-              {isRecalculating ? 'กำลังคำนวณ...' : 'คำนวณยอด Wallet ใหม่'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!isOnline || isRecalculating}
+              onClick={() => void handleRecalculateWallet()}
+              className="h-10 px-4 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              title="คำนวณยอดสต็อก ลูกหนี้ และเงินยืมลงทุนใน Wallet ใหม่จากข้อมูลจริง"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isRecalculating ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {isRecalculating ? 'กำลังคำนวณ...' : 'คำนวณยอด Wallet ใหม่'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!isOnline}
+              onClick={() => {
+                setResetKeepProducts(true);
+                setResetConfirmText('');
+                setIsResetModalOpen(true);
+              }}
+              className="h-10 px-3.5 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] border border-[#d70015]/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              title="ล้างข้อมูลทดสอบทั้งหมดก่อนเปิดร้านจริง"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>ล้างข้อมูลทดสอบ</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -827,6 +920,112 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               'ยอดขาย & กำไรรายเดือน',
               formatMonthLabel(selectedMonth),
               monthPnl
+            )}
+          </div>
+
+          {/* Top Sellers (On-demand per selected month — 0 reads unless clicked) */}
+          <div className="bg-white rounded-[26px] border border-[#D5D9E0] p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-full bg-[#fff6e5] text-[#d97706] flex items-center justify-center shrink-0">
+                  <Award className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-[#1d1d1f]">
+                    อันดับสินค้าขายดี • {formatMonthLabel(selectedMonth)}
+                  </h3>
+                  <p className="text-[11px] text-[#86868b]">
+                    กดโหลดเมื่อต้องการดูเพื่อประหยัดโควตาอ่านข้อมูล
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {topSellers !== null && topSellersMonth === selectedMonth && (
+                  <PosSegmentedControl<'qty' | 'profit'>
+                    options={[
+                      { value: 'qty', label: 'ขายได้เยอะสุด' },
+                      { value: 'profit', label: 'กำไรสูงสุด' },
+                    ]}
+                    value={topSellerSort}
+                    onChange={setTopSellerSort}
+                    size="sm"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={!isOnline || isLoadingTopSellers}
+                  onClick={() => void handleLoadTopSellers()}
+                  className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isLoadingTopSellers ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isLoadingTopSellers
+                      ? 'กำลังวิเคราะห์...'
+                      : topSellersMonth === selectedMonth
+                      ? 'อัปเดตอันดับ'
+                      : 'ดูสินค้าขายดี'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {topSellers !== null && topSellersMonth === selectedMonth && (
+              sortedTopSellers.length === 0 ? (
+                <p className="text-xs text-[#86868b] text-center py-6">
+                  ยังไม่มีรายการขายสำเร็จในเดือน {formatMonthLabel(selectedMonth)}
+                </p>
+              ) : (
+                <div className="divide-y divide-black/[0.05] tabular-nums">
+                  {sortedTopSellers.map((item, idx) => (
+                    <div
+                      key={item.productId}
+                      className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                            idx === 0
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : idx === 1
+                              ? 'bg-[#F1F5F9] text-[#475569]'
+                              : idx === 2
+                              ? 'bg-[#FFEDD5] text-[#C2410C]'
+                              : 'bg-[#f2f2f7] text-[#6e6e73]'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#1d1d1f] truncate">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-[#86868b]">
+                            ขายไป {item.billCount} บิล • ยอดขาย ฿
+                            {formatMoney(item.totalRevenue)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-bold text-[#1d1d1f]">
+                          {item.totalQty} ชิ้น
+                        </p>
+                        <p
+                          className={`text-[11px] font-semibold ${
+                            item.totalProfit >= 0
+                              ? 'text-[#1d6f3a]'
+                              : 'text-[#b4232c]'
+                          }`}
+                        >
+                          กำไร ฿{formatMoney(item.totalProfit)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
             )}
           </div>
         </div>
@@ -1546,6 +1745,108 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#C92A2A] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {isDeletingTransfer ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Test Data Modal */}
+      {isResetModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isResettingData) setIsResetModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#fdeff0] text-[#b4232c] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-[#1d1d1f]">
+                  ล้างข้อมูลทดสอบ POS ก่อนเปิดร้านจริง
+                </h3>
+                <p className="text-xs text-[#6e6e73] mt-0.5">
+                  ลบยอดขาย บิล กะ สต็อกเข้า-ออก ลูกหนี้ เงินยืม ค่าใช้จ่าย และรีเซ็ต Wallet เป็น 0 (ไม่กระทบฝั่งบ้านพักและไม่ลบค่า AI/พร้อมเพย์)
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setResetKeepProducts(true)}
+                className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                  resetKeepProducts
+                    ? 'bg-[#edf8f0] border-[#16A34A]/40'
+                    : 'bg-white border-black/[0.08]'
+                }`}
+              >
+                <p className="text-xs font-semibold text-[#1d1d1f]">
+                  เก็บรายชื่อสินค้า + บาร์โค้ดไว้ (แนะนำ)
+                </p>
+                <p className="text-[11px] text-[#6e6e73] mt-0.5">
+                  ล้างยอดขาย/บัญชีทั้งหมด และรีเซ็ตจำนวนสต็อกกับทุนเฉลี่ยของสินค้าเป็น 0
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setResetKeepProducts(false)}
+                className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                  !resetKeepProducts
+                    ? 'bg-[#fdeff0] border-[#b4232c]/40'
+                    : 'bg-white border-black/[0.08]'
+                }`}
+              >
+                <p className="text-xs font-semibold text-[#b4232c]">
+                  ล้างข้อมูล POS ทั้งหมด (ลบรายชื่อสินค้าด้วย)
+                </p>
+                <p className="text-[11px] text-[#6e6e73] mt-0.5">
+                  เริ่มต้นมินิมาร์ทใหม่ว่างเปล่า 100%
+                </p>
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#6e6e73]">
+                พิมพ์คำว่า <strong className="text-[#b4232c]">RESET</strong> หรือ{' '}
+                <strong className="text-[#b4232c]">ยืนยัน</strong> เพื่อปลดล็อกปุ่มลบ
+              </label>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="พิมพ์ RESET หรือ ยืนยัน"
+                className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-[#b4232c]/40 text-sm font-semibold outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isResettingData}
+                onClick={() => setIsResetModalOpen(false)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isResettingData ||
+                  (resetConfirmText.trim().toUpperCase() !== 'RESET' &&
+                    resetConfirmText.trim() !== 'ยืนยัน')
+                }
+                onClick={() => void handleConfirmResetTestData()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-40"
+              >
+                {isResettingData ? 'กำลังล้างข้อมูล...' : 'ยืนยันล้างข้อมูลทดสอบ'}
               </button>
             </div>
           </div>

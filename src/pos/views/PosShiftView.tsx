@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Lock,
   Pencil,
   Play,
@@ -259,6 +260,77 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
     }
   };
 
+  const handleCopyShiftLineSummary = async (shift: PosShift) => {
+    const snap = shift.summarySnapshot;
+    const isClosed = shift.status === 'closed';
+    const totalSales = isClosed
+      ? round2(snap?.totalSales ?? 0)
+      : round2(
+          dailySummary?.totalSales ??
+            calc.netCashSales + calc.transferSales + calc.creditSales
+        );
+    const cashSales = isClosed ? round2(snap?.cashSales ?? 0) : calc.netCashSales;
+    const transferSales = isClosed
+      ? round2(snap?.transferSales ?? 0)
+      : calc.transferSales;
+    const creditSales = isClosed
+      ? round2(snap?.creditSales ?? 0)
+      : calc.creditSales;
+    const debtCash = isClosed
+      ? round2(snap?.debtRepaidCash ?? 0)
+      : calc.debtRepaidCash;
+    const debtTransfer = isClosed
+      ? round2(snap?.debtRepaidTransfer ?? 0)
+      : calc.debtRepaidTransfer;
+    const expected = isClosed ? round2(shift.expectedCash) : calc.expectedCash;
+    const counted = isClosed ? round2(shift.countedCash ?? 0) : null;
+    const diff = isClosed ? round2(shift.cashDiff ?? 0) : null;
+
+    const lines = [
+      `📊 สรุป${isClosed ? 'ปิดกะ' : 'ยอดระหว่างกะ'} Swan HILL มินิมาร์ท`,
+      `วันที่: ${formatThaiDate(shift.dateKey)} (${formatTime(shift.openedAt)}${
+        isClosed ? ` - ${formatTime(shift.closedAt)}` : ''
+      } น.)`,
+      '------------------------------',
+      `• ยอดขายรวม: ฿${formatMoney(totalSales)}`,
+      `  - เงินสด: ฿${formatMoney(cashSales)}`,
+      `  - โอนเข้าบัญชี: ฿${formatMoney(transferSales)}`,
+      `  - ลงบิลลูกหนี้: ฿${formatMoney(creditSales)}`,
+      `• รับชำระหนี้เก่า: ฿${formatMoney(round2(debtCash + debtTransfer))} (สด ฿${formatMoney(
+        debtCash
+      )} / โอน ฿${formatMoney(debtTransfer)})`,
+      '------------------------------',
+      `• เงินทอนตั้งต้น: ฿${formatMoney(shift.openingFloat)}`,
+      `• เงินสดควรมีในเก๊ะ: ฿${formatMoney(expected)}`,
+      ...(counted !== null && diff !== null
+        ? [
+            `• เงินสดนับได้จริง: ฿${formatMoney(counted)} (${
+              diff === 0
+                ? 'ตรงพอดี ฿0'
+                : diff > 0
+                ? `เกิน +฿${formatMoney(diff)}`
+                : `ขาด -฿${formatMoney(Math.abs(diff))}`
+            })`,
+          ]
+        : []),
+      `ผู้บันทึก: ${shift.closedBy || userName}`,
+    ];
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast('ok', 'คัดลอกสรุปยอดกะสำหรับส่ง LINE แล้ว');
+  };
+
   const handleConfirmCloseShift = async () => {
     if (!activeOpenShift) return;
     if (Number.isNaN(countedNum) || countedNum < 0) {
@@ -422,7 +494,16 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyShiftLineSummary(activeOpenShift)}
+                className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                title="คัดลอกสรุปยอดวันนี้ส่ง LINE"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>ส่ง LINE</span>
+              </button>
               <button
                 type="button"
                 onClick={() => openEditShiftModal(activeOpenShift)}
@@ -663,7 +744,16 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
                       </p>
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyShiftLineSummary(s)}
+                        className="h-8 px-3 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] text-[#1d6f3a] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        title="คัดลอกสรุปปิดกะส่ง LINE"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>ส่ง LINE</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>

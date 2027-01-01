@@ -21,7 +21,10 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Copy,
+  ShoppingBag,
 } from 'lucide-react';
+import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
@@ -67,9 +70,15 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [formKey, setFormKey] = useState(0);
-  const [formDefaults, setFormDefaults] = useState({ barcode: '', name: '', price: '' });
+  const [formDefaults, setFormDefaults] = useState({
+    barcode: '',
+    name: '',
+    price: '',
+    minStock: '5',
+  });
   const [barcodeQuery, setBarcodeQuery] = useState('');
   const hasBarcodeInput = Boolean(barcodeQuery.trim());
+  const [showLowStockOnly, setShowLowStockOnly] = useState(false);
   const [category, setCategory] = useState<string>(POS_CATEGORIES[0]);
   const [unit, setUnit] = useState<string>(POS_UNITS[0]);
   const [isQuickItem, setIsQuickItem] = useState(false);
@@ -94,6 +103,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
+  const minStockInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -150,8 +160,21 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     [editingId, products]
   );
 
+  const lowStockProducts = useMemo(() => {
+    return activeProducts
+      .filter((p) => {
+        const threshold = p.minStock ?? 5;
+        return threshold > 0 && p.stockQty <= threshold;
+      })
+      .sort((a, b) => a.stockQty - b.stockQty);
+  }, [activeProducts]);
+
   const filteredProducts = useMemo(() => {
-    const source = showArchived ? products : activeProducts;
+    const source = showLowStockOnly
+      ? lowStockProducts
+      : showArchived
+      ? products
+      : activeProducts;
     const term = search.trim().toLowerCase();
     if (!term) return source;
     return source.filter(
@@ -160,7 +183,40 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         (p.barcode || '').toLowerCase().includes(term) ||
         p.category.toLowerCase().includes(term)
     );
-  }, [products, activeProducts, showArchived, search]);
+  }, [products, activeProducts, lowStockProducts, showLowStockOnly, showArchived, search]);
+
+  const handleCopyShoppingList = async () => {
+    if (lowStockProducts.length === 0) {
+      showToast('ok', 'ตอนนี้ยังไม่มีสินค้าใกล้หมด');
+      return;
+    }
+    const todayLabel = formatThaiDate(formatLocalDate(new Date()));
+    const lines = [
+      '🛒 รายการของใกล้หมด Swan HILL มินิมาร์ท',
+      `วันที่ ${todayLabel}`,
+      '------------------------------',
+      ...lowStockProducts.map((p, idx) => {
+        const threshold = p.minStock ?? 5;
+        return `${idx + 1}. ${p.name} — เหลือ ${p.stockQty} ${p.unit} (จุดเตือน ≤ ${threshold})`;
+      }),
+      '------------------------------',
+      `รวม ${lowStockProducts.length} รายการ`,
+    ];
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast('ok', `คัดลอกลิสต์ซื้อของ ${lowStockProducts.length} รายการสำหรับส่ง LINE แล้ว`);
+  };
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === selectedProductId) || null,
@@ -293,7 +349,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
   const openNewForm = (prefillBarcode = '') => {
     setEditingId(undefined);
-    setFormDefaults({ barcode: prefillBarcode, name: '', price: '' });
+    setFormDefaults({ barcode: prefillBarcode, name: '', price: '', minStock: '5' });
     setBarcodeQuery(prefillBarcode.trim());
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
@@ -313,6 +369,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       barcode: product.barcode || '',
       name: product.name,
       price: String(product.price),
+      minStock: String(product.minStock ?? 5),
     });
     setBarcodeQuery((product.barcode || '').trim());
     setLookupNotFoundCode(null);
@@ -375,6 +432,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     const rawBarcode = (barcodeInputRef.current?.value ?? String(formData.get('barcode') ?? '')).trim();
     const rawName = (nameInputRef.current?.value ?? String(formData.get('name') ?? '')).trim();
     const rawPrice = (priceInputRef.current?.value ?? String(formData.get('price') ?? '')).trim();
+    const rawMinStock = (minStockInputRef.current?.value ?? String(formData.get('minStock') ?? '')).trim();
+    const minStockNum = rawMinStock === '' ? 5 : Math.max(0, Math.floor(Number(rawMinStock) || 0));
 
     if (!rawName) {
       showToast('err', 'กรุณากรอกชื่อสินค้า');
@@ -410,6 +469,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         name: rawName,
         category,
         price: priceNum,
+        minStock: minStockNum,
         unit,
         isQuickItem,
       });
@@ -621,7 +681,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             {archivedProducts.length > 0 && (
               <button
                 type="button"
-                onClick={() => setShowArchived((prev) => !prev)}
+                onClick={() => {
+                  setShowArchived((prev) => !prev);
+                  setShowLowStockOnly(false);
+                }}
                 className={`h-11 px-4 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
                   showArchived
                     ? 'bg-[#1d1d1f] text-[#fbfbfd]'
@@ -634,6 +697,43 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               </button>
             )}
           </div>
+
+          {/* Low Stock Alert & LINE Shopping List Bar */}
+          {lowStockProducts.length > 0 && (
+            <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-xs text-[#9a5b00]">
+                <ShoppingBag className="w-4 h-4 shrink-0" />
+                <span>
+                  มีสินค้าใกล้หมด / หมดแล้ว{' '}
+                  <strong className="font-bold">{lowStockProducts.length} รายการ</strong>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLowStockOnly((prev) => !prev);
+                    setShowArchived(false);
+                  }}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                    showLowStockOnly
+                      ? 'bg-[#9a5b00] text-white'
+                      : 'bg-white text-[#9a5b00] border border-[#d97706]/30 hover:bg-[#fefaf0]'
+                  }`}
+                >
+                  {showLowStockOnly ? 'แสดงสินค้าทั้งหมด' : 'ดูเฉพาะของใกล้หมด'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShoppingList()}
+                  className="h-8 px-3 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>คัดลอกลิสต์ซื้อของส่ง LINE</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Add / Edit Product Card */}
           {isFormOpen && (
@@ -837,6 +937,22 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     value={unit}
                     onChange={setUnit}
                     options={POS_UNITS.map((u) => ({ value: u, label: u }))}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    จุดเตือนของใกล้หมด (ใส่ 0 = ไม่ต้องเตือน)
+                  </label>
+                  <input
+                    ref={minStockInputRef}
+                    name="minStock"
+                    type="number"
+                    min="0"
+                    step="1"
+                    defaultValue={formDefaults.minStock}
+                    placeholder="5"
+                    className="w-full sm:w-44 h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-medium text-[#1d1d1f] outline-none tabular-nums"
                   />
                 </div>
               </div>

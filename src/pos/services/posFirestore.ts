@@ -127,6 +127,7 @@ export interface SavePosProductInput {
   name: string;
   category: string;
   price: number;
+  minStock?: number;
   unit: string;
   isQuickItem: boolean;
   isActive?: boolean;
@@ -137,6 +138,10 @@ export const savePosProduct = async (
 ): Promise<PosProduct> => {
   const now = new Date().toISOString();
   const cleanBarcode = input.barcode?.trim() || undefined;
+  const cleanMinStock =
+    input.minStock !== undefined && !Number.isNaN(input.minStock)
+      ? Math.max(0, Math.floor(input.minStock))
+      : undefined;
   const docId = input.existingId
     ? input.existingId
     : cleanBarcode
@@ -155,6 +160,7 @@ export const savePosProduct = async (
       isActive: input.isActive !== false,
       updatedAt: now,
       ...(cleanBarcode !== undefined ? { barcode: cleanBarcode } : {}),
+      ...(cleanMinStock !== undefined ? { minStock: cleanMinStock } : {}),
     };
     await setDoc(ref, patch, { merge: true });
     return {
@@ -165,6 +171,7 @@ export const savePosProduct = async (
       price: patch.price!,
       costAvg: 0,
       stockQty: 0,
+      ...(cleanMinStock !== undefined ? { minStock: cleanMinStock } : {}),
       unit: patch.unit!,
       isQuickItem: patch.isQuickItem!,
       isActive: patch.isActive!,
@@ -181,6 +188,7 @@ export const savePosProduct = async (
     price: round2(Math.max(0, input.price)),
     costAvg: 0,
     stockQty: 0,
+    ...(cleanMinStock !== undefined ? { minStock: cleanMinStock } : {}),
     unit: input.unit,
     isQuickItem: input.isQuickItem,
     isActive: input.isActive !== false,
@@ -267,6 +275,10 @@ export const receiveStockIn = async (
         : round2(input.unitCost);
 
     const addedCostValue = round2(input.addedQty * input.unitCost);
+    const loanTxId =
+      paymentSource === 'unpaid_capital' && addedCostValue > 0 && loanRef
+        ? `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        : undefined;
 
     tx.update(productRef, {
       stockQty: newStock,
@@ -283,6 +295,9 @@ export const receiveStockIn = async (
       qtyDelta: round2(input.addedQty),
       unitCost: round2(input.unitCost),
       paymentSource,
+      ...(loanTxId && loanDocId
+        ? { capitalLoanId: loanDocId, capitalLoanTxId: loanTxId }
+        : {}),
       ...(input.packNote ? { packNote: input.packNote } : {}),
       ...(input.note
         ? { note: input.note }
@@ -295,7 +310,7 @@ export const receiveStockIn = async (
     tx.set(moveRef, movement);
 
     // If unpaid_capital: record matching capital loan liability atomically so Net Worth stays balanced (+Inventory - Loan = 0)
-    if (paymentSource === 'unpaid_capital' && addedCostValue > 0 && loanRef) {
+    if (paymentSource === 'unpaid_capital' && addedCostValue > 0 && loanRef && loanTxId) {
       const existingLoan = loanSnap?.exists()
         ? (loanSnap.data() as PosCapitalLoan)
         : null;
@@ -303,7 +318,7 @@ export const receiveStockIn = async (
         prod.unit
       })${input.note ? ` • ${input.note}` : ''}`;
       const txItem: PosCapitalLoanTransaction = {
-        id: `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: loanTxId,
         type: 'borrow',
         amount: addedCostValue,
         method: 'stock_in',
@@ -581,6 +596,7 @@ export const updatePosDebtor = async (
 
 export interface CompletePosSaleInput {
   items: { product: PosProduct; qty: number }[];
+  discountAmount?: number;
   paymentMethod: PosPaymentMethod;
   cashReceived?: number;
   debtor?: PosDebtor;
@@ -619,7 +635,11 @@ export const completePosSale = async (
   });
 
   const totalItems = round2(saleItems.reduce((sum, i) => sum + i.qty, 0));
-  const totalAmount = round2(saleItems.reduce((sum, i) => sum + i.subtotal, 0));
+  const rawSubtotal = round2(saleItems.reduce((sum, i) => sum + i.subtotal, 0));
+  const discountAmount = round2(
+    Math.min(rawSubtotal, Math.max(0, input.discountAmount || 0))
+  );
+  const totalAmount = round2(rawSubtotal - discountAmount);
   const totalCost = round2(
     saleItems.reduce((sum, i) => sum + i.qty * i.costAvgAtSale, 0)
   );
@@ -648,6 +668,7 @@ export const completePosSale = async (
     cashierName: input.cashierName,
     items: saleItems,
     totalItems,
+    ...(discountAmount > 0 ? { discountAmount } : {}),
     totalAmount,
     totalCost,
     paymentMethod: input.paymentMethod,
@@ -841,6 +862,7 @@ export interface UpdatePosSaleItemInput {
 export interface UpdatePosSaleInput {
   oldSale: PosSale;
   items: UpdatePosSaleItemInput[];
+  discountAmount?: number;
   paymentMethod: PosPaymentMethod;
   cashReceived?: number;
   debtor?: PosDebtor;
@@ -891,9 +913,13 @@ export const updatePosSale = async (
   const newTotalItems = round2(
     newSaleItems.reduce((sum, item) => sum + item.qty, 0)
   );
-  const newTotalAmount = round2(
+  const rawNewSubtotal = round2(
     newSaleItems.reduce((sum, item) => sum + item.subtotal, 0)
   );
+  const newDiscountAmount = round2(
+    Math.min(rawNewSubtotal, Math.max(0, input.discountAmount || 0))
+  );
+  const newTotalAmount = round2(rawNewSubtotal - newDiscountAmount);
   const newTotalCost = round2(
     newSaleItems.reduce((sum, item) => sum + item.qty * item.costAvgAtSale, 0)
   );
@@ -933,6 +959,7 @@ export const updatePosSale = async (
     cashierName: oldSale.cashierName,
     items: newSaleItems,
     totalItems: newTotalItems,
+    ...(newDiscountAmount > 0 ? { discountAmount: newDiscountAmount } : {}),
     totalAmount: newTotalAmount,
     totalCost: newTotalCost,
     paymentMethod: input.paymentMethod,
@@ -2895,4 +2922,268 @@ export const deletePosCashTransfer = async (
   );
 
   await commitBatchOfflineSafe(batch);
+};
+
+export const reverseStockInMovement = async (
+  movement: PosStockMovement
+): Promise<void> => {
+  if (movement.type !== 'stock_in') {
+    throw new Error('รายการนี้ไม่ใช่รายการรับของเข้า');
+  }
+  if (!isOnlineNow()) {
+    throw new Error(
+      'ขณะนี้กำลัง Offline ไม่สามารถยกเลิกรับของเข้าได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน'
+    );
+  }
+
+  const now = new Date().toISOString();
+  const addedQty = round2(Math.max(0, movement.qtyDelta || 0));
+  const unitCost = round2(Math.max(0, movement.unitCost || 0));
+  const addedCostValue = round2(addedQty * unitCost);
+  const paymentSource = movement.paymentSource || 'transfer';
+
+  const productRef = doc(db, POS_COL.products, movement.productId);
+  const moveRef = doc(db, POS_COL.stockMovements, movement.id);
+  const walletRef = doc(db, POS_COL.storeWallet, 'main');
+  const summaryRef = doc(db, POS_COL.dailySummaries, movement.dateKey);
+  const loanRef = movement.capitalLoanId
+    ? doc(db, POS_COL.capitalLoans, movement.capitalLoanId)
+    : null;
+
+  await runTransaction(db, async (tx) => {
+    const prodSnap = await tx.get(productRef);
+    const loanSnap = loanRef ? await tx.get(loanRef) : null;
+
+    if (prodSnap.exists()) {
+      const prod = prodSnap.data() as PosProduct;
+      const currStock = round2(prod.stockQty || 0);
+      const currCost = round2(Math.max(0, prod.costAvg || 0));
+      const newStock = round2(currStock - addedQty);
+
+      let newCostAvg = currCost;
+      if (newStock <= 0) {
+        newCostAvg = 0;
+      } else if (currStock > 0) {
+        const remainingValue = round2(currStock * currCost - addedCostValue);
+        newCostAvg = remainingValue > 0 ? round2(remainingValue / newStock) : 0;
+      }
+
+      tx.update(productRef, {
+        stockQty: newStock,
+        costAvg: newCostAvg,
+        updatedAt: now,
+      });
+    }
+
+    tx.delete(moveRef);
+
+    if (addedCostValue > 0) {
+      tx.set(
+        walletRef,
+        {
+          totalInventoryCostValue: increment(-addedCostValue),
+          ...(paymentSource === 'cash'
+            ? { cashBalance: increment(addedCostValue) }
+            : {}),
+          ...(paymentSource === 'transfer'
+            ? { bankBalance: increment(addedCostValue) }
+            : {}),
+          ...(paymentSource === 'unpaid_capital'
+            ? { totalLoanOutstanding: increment(-addedCostValue) }
+            : {}),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      if (paymentSource === 'cash') {
+        tx.set(
+          summaryRef,
+          {
+            dateKey: movement.dateKey,
+            cashStockIn: increment(-addedCostValue),
+          },
+          { merge: true }
+        );
+      }
+
+      if (
+        paymentSource === 'unpaid_capital' &&
+        loanRef &&
+        loanSnap?.exists()
+      ) {
+        const loan = loanSnap.data() as PosCapitalLoan;
+        const txs = loan.transactions || [];
+        const filteredTx = movement.capitalLoanTxId
+          ? txs.filter((item) => item.id !== movement.capitalLoanTxId)
+          : txs.filter(
+              (item) =>
+                !(
+                  item.method === 'stock_in' &&
+                  item.amount === addedCostValue &&
+                  item.createdAt === movement.createdAt
+                )
+            );
+
+        let nextBorrowed = 0;
+        let nextRepaid = 0;
+        filteredTx.forEach((item) => {
+          if (item.type === 'borrow') nextBorrowed += item.amount || 0;
+          else nextRepaid += item.amount || 0;
+        });
+        nextBorrowed = round2(nextBorrowed);
+        nextRepaid = round2(nextRepaid);
+        const nextRemaining = round2(nextBorrowed - nextRepaid);
+
+        if (filteredTx.length === 0 && nextBorrowed === 0 && nextRepaid === 0) {
+          tx.delete(loanRef);
+        } else {
+          tx.set(
+            loanRef,
+            {
+              borrowedAmount: nextBorrowed,
+              repaidAmount: nextRepaid,
+              remainingAmount: nextRemaining,
+              transactions: filteredTx,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
+      }
+    }
+  });
+};
+
+export interface PosTopSellerItem {
+  productId: string;
+  name: string;
+  totalQty: number;
+  totalRevenue: number;
+  totalProfit: number;
+  billCount: number;
+}
+
+export const fetchMonthTopSellers = async (
+  monthPrefix: string
+): Promise<PosTopSellerItem[]> => {
+  if (!isOnlineNow()) {
+    throw new Error('กำลัง Offline ไม่สามารถโหลดอันดับสินค้าขายดีได้');
+  }
+  const q = query(
+    collection(db, POS_COL.sales),
+    where('dateKey', '>=', `${monthPrefix}-01`),
+    where('dateKey', '<=', `${monthPrefix}-31`)
+  );
+  const snap = await getDocs(q);
+  const map = new Map<string, PosTopSellerItem>();
+
+  snap.forEach((docSnap) => {
+    const sale = docSnap.data() as PosSale;
+    if (sale.status !== 'completed') return;
+    const seenInBill = new Set<string>();
+    (sale.items || []).forEach((item) => {
+      const prev = map.get(item.productId) || {
+        productId: item.productId,
+        name: item.name,
+        totalQty: 0,
+        totalRevenue: 0,
+        totalProfit: 0,
+        billCount: 0,
+      };
+      const itemProfit = round2(
+        item.subtotal - item.qty * Math.max(0, item.costAvgAtSale || 0)
+      );
+      prev.totalQty = round2(prev.totalQty + item.qty);
+      prev.totalRevenue = round2(prev.totalRevenue + item.subtotal);
+      prev.totalProfit = round2(prev.totalProfit + itemProfit);
+      if (!seenInBill.has(item.productId)) {
+        prev.billCount += 1;
+        seenInBill.add(item.productId);
+      }
+      map.set(item.productId, prev);
+    });
+  });
+
+  return Array.from(map.values());
+};
+
+export const resetPosTestData = async (options: {
+  keepProducts: boolean;
+}): Promise<{ clearedDocs: number; resetProducts: number }> => {
+  if (!isOnlineNow()) {
+    throw new Error('กำลัง Offline ไม่สามารถล้างข้อมูลทดสอบได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน');
+  }
+
+  const now = new Date().toISOString();
+  const collectionsToDelete = [
+    POS_COL.sales,
+    POS_COL.stockMovements,
+    POS_COL.debtors,
+    POS_COL.debtPayments,
+    POS_COL.dailySummaries,
+    POS_COL.shifts,
+    POS_COL.capitalLoans,
+    POS_COL.expenses,
+    POS_COL.cashTransfers,
+  ];
+
+  let batch = writeBatch(db);
+  let opCount = 0;
+  let clearedDocs = 0;
+  let resetProducts = 0;
+
+  const flush = async (force: boolean) => {
+    if (opCount === 0) return;
+    if (!force && opCount < 380) return;
+    await batch.commit();
+    batch = writeBatch(db);
+    opCount = 0;
+  };
+
+  for (const colName of collectionsToDelete) {
+    const snap = await getDocs(collection(db, colName));
+    for (const docSnap of snap.docs) {
+      batch.delete(docSnap.ref);
+      opCount += 1;
+      clearedDocs += 1;
+      await flush(false);
+    }
+  }
+
+  const prodSnap = await getDocs(collection(db, POS_COL.products));
+  for (const docSnap of prodSnap.docs) {
+    if (options.keepProducts) {
+      batch.set(
+        docSnap.ref,
+        {
+          stockQty: 0,
+          costAvg: 0,
+          hasSold: false,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      resetProducts += 1;
+    } else {
+      batch.delete(docSnap.ref);
+      clearedDocs += 1;
+    }
+    opCount += 1;
+    await flush(false);
+  }
+
+  batch.set(doc(db, POS_COL.storeWallet, 'main'), {
+    cashBalance: 0,
+    bankBalance: 0,
+    totalInventoryCostValue: 0,
+    totalReceivables: 0,
+    totalLoanOutstanding: 0,
+    updatedAt: now,
+  });
+  opCount += 1;
+
+  await flush(true);
+
+  return { clearedDocs, resetProducts };
 };

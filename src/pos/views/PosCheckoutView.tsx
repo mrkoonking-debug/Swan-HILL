@@ -17,6 +17,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Pencil,
+  PauseCircle,
+  PlayCircle,
+  QrCode,
+  Settings2,
+  Tag,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
@@ -29,6 +34,13 @@ import {
   voidPosSale,
   type UpdatePosSaleItemInput,
 } from '../services/posFirestore';
+import {
+  formatPromptPayDisplay,
+  generatePromptPayQrDataUrl,
+  savePosPaymentConfig,
+  subscribeToPosPaymentConfig,
+  type PosPaymentConfig,
+} from '../utils/promptPay';
 import {
   formatLocalDate,
   formatThaiDate,
@@ -80,7 +92,18 @@ interface CartEntry {
   qty: number;
 }
 
+interface HeldCart {
+  id: string;
+  label: string;
+  createdAt: string;
+  items: { productId: string; qty: number }[];
+  discount: number;
+}
+
 const AUTOPRINT_KEY = 'swanhill_pos_autoprint';
+const HELD_CARTS_KEY = 'swanhill_pos_held_carts_v1';
+
+const createHoldId = () => `hold-${Date.now()}`;
 
 const formatTimeShort = (iso: string): string => {
   const d = new Date(iso);
@@ -112,7 +135,26 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   }>({ dateKey: '', sales: [] });
   const [scanInput, setScanInput] = useState('');
   const [cart, setCart] = useState<CartEntry[]>([]);
+  const [discountInput, setDiscountInput] = useState('');
+  const [heldCarts, setHeldCarts] = useState<HeldCart[]>(() => {
+    try {
+      const raw = localStorage.getItem(HELD_CARTS_KEY);
+      return raw ? (JSON.parse(raw) as HeldCart[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('cash');
+  const [paymentConfig, setPaymentConfig] = useState<PosPaymentConfig>({
+    promptPayId: '',
+  });
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [isPromptPayConfigOpen, setIsPromptPayConfigOpen] = useState(false);
+  const [promptPayIdInput, setPromptPayIdInput] = useState('');
+  const [promptPayNameInput, setPromptPayNameInput] = useState('');
+  const [isSavingPromptPay, setIsSavingPromptPay] = useState(false);
   const [cashReceivedInput, setCashReceivedInput] = useState('');
   const [selectedDebtorId, setSelectedDebtorId] = useState('');
   const [isQuickDebtorOpen, setIsQuickDebtorOpen] = useState(false);
@@ -147,6 +189,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   // Edit sale modal state
   const [editTarget, setEditTarget] = useState<PosSale | null>(null);
   const [editItems, setEditItems] = useState<UpdatePosSaleItemInput[]>([]);
+  const [editDiscountInput, setEditDiscountInput] = useState('');
   const [editPaymentMethod, setEditPaymentMethod] =
     useState<PosPaymentMethod>('cash');
   const [editCashReceived, setEditCashReceived] = useState('');
@@ -213,14 +256,161 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     }));
   }, [cart, products]);
 
+  useEffect(() => {
+    const unsub = subscribeToPosPaymentConfig(setPaymentConfig);
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HELD_CARTS_KEY, JSON.stringify(heldCarts));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [heldCarts]);
+
   const totalItems = useMemo(
     () => round2(liveCart.reduce((sum, e) => sum + e.qty, 0)),
     [liveCart]
   );
-  const totalAmount = useMemo(
+  const subtotalBeforeDiscount = useMemo(
     () => round2(liveCart.reduce((sum, e) => sum + e.product.price * e.qty, 0)),
     [liveCart]
   );
+  const discountAmount = useMemo(() => {
+    const raw = Number(discountInput);
+    if (Number.isNaN(raw) || raw <= 0) return 0;
+    return round2(Math.min(subtotalBeforeDiscount, raw));
+  }, [discountInput, subtotalBeforeDiscount]);
+  const totalAmount = useMemo(
+    () => round2(subtotalBeforeDiscount - discountAmount),
+    [subtotalBeforeDiscount, discountAmount]
+  );
+  const roundDownChipDelta = useMemo(() => {
+    if (subtotalBeforeDiscount <= 10) return 0;
+    const remainder = round2(subtotalBeforeDiscount % 10);
+    return remainder > 0 && remainder <= 9 ? remainder : 0;
+  }, [subtotalBeforeDiscount]);
+
+  const handleHoldCurrentCart = () => {
+    if (liveCart.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const firstName = liveCart[0]?.product.name || 'ตะกร้าพักไว้';
+    const nextHold: HeldCart = {
+      id: createHoldId(),
+      label:
+        liveCart.length > 1
+          ? `${firstName} +${liveCart.length - 1}`
+          : firstName,
+      createdAt: nowIso,
+      items: liveCart.map((e) => ({ productId: e.product.id, qty: e.qty })),
+      discount: discountAmount,
+    };
+    setHeldCarts((prev) => [nextHold, ...prev].slice(0, 8));
+    setCart([]);
+    setDiscountInput('');
+    setCashReceivedInput('');
+    showToast('ok', `พักบิล "${nextHold.label}" ไว้แล้ว`);
+  };
+
+  const handleRestoreHeldCart = (held: HeldCart) => {
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const restored: CartEntry[] = [];
+    held.items.forEach((it) => {
+      const prod = productMap.get(it.productId);
+      if (prod && it.qty > 0) restored.push({ product: prod, qty: it.qty });
+    });
+
+    if (liveCart.length > 0) {
+      const autoHold: HeldCart = {
+        id: createHoldId(),
+        label:
+          liveCart.length > 1
+            ? `${liveCart[0].product.name} +${liveCart.length - 1}`
+            : liveCart[0].product.name,
+        createdAt: new Date().toISOString(),
+        items: liveCart.map((e) => ({ productId: e.product.id, qty: e.qty })),
+        discount: discountAmount,
+      };
+      setHeldCarts((prev) =>
+        [autoHold, ...prev.filter((h) => h.id !== held.id)].slice(0, 8)
+      );
+    } else {
+      setHeldCarts((prev) => prev.filter((h) => h.id !== held.id));
+    }
+
+    setCart(restored);
+    setDiscountInput(held.discount > 0 ? String(held.discount) : '');
+    setCashReceivedInput('');
+    showToast('ok', `ดึงบิล "${held.label}" กลับมาคิดเงินแล้ว`);
+  };
+
+  const handleDiscardHeldCart = (heldId: string) => {
+    setHeldCarts((prev) => prev.filter((h) => h.id !== heldId));
+  };
+
+  const openPromptPayConfig = () => {
+    setPromptPayIdInput(paymentConfig.promptPayId);
+    setPromptPayNameInput(paymentConfig.accountName || '');
+    setIsPromptPayConfigOpen(true);
+  };
+
+  const handleSavePromptPay = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถบันทึกเบอร์พร้อมเพย์ได้');
+      return;
+    }
+    const trimmed = promptPayIdInput.trim();
+    if (trimmed) {
+      try {
+        await generatePromptPayQrDataUrl(trimmed, 1);
+      } catch (err) {
+        showToast(
+          'err',
+          err instanceof Error ? err.message : 'รูปแบบเบอร์พร้อมเพย์ไม่ถูกต้อง'
+        );
+        return;
+      }
+    }
+    setIsSavingPromptPay(true);
+    try {
+      await savePosPaymentConfig(
+        { promptPayId: trimmed, accountName: promptPayNameInput.trim() },
+        userName
+      );
+      setIsPromptPayConfigOpen(false);
+      showToast('ok', 'บันทึกข้อมูลพร้อมเพย์ของร้านเรียบร้อย');
+    } catch {
+      showToast('err', 'บันทึกข้อมูลพร้อมเพย์ไม่สำเร็จ');
+    } finally {
+      setIsSavingPromptPay(false);
+    }
+  };
+
+  const handleOpenPromptPayQr = async () => {
+    if (!paymentConfig.promptPayId) {
+      openPromptPayConfig();
+      return;
+    }
+    if (totalAmount <= 0) {
+      showToast('err', 'ยอดสุทธิต้องมากกว่า 0 บาทเพื่อสร้าง QR');
+      return;
+    }
+    setQrError(null);
+    setQrDataUrl(null);
+    setIsQrModalOpen(true);
+    try {
+      const url = await generatePromptPayQrDataUrl(
+        paymentConfig.promptPayId,
+        totalAmount
+      );
+      setQrDataUrl(url);
+    } catch (err) {
+      setQrError(
+        err instanceof Error ? err.message : 'สร้าง QR พร้อมเพย์ไม่สำเร็จ'
+      );
+    }
+  };
 
   const cashReceivedNum =
     cashReceivedInput.trim() === '' ? totalAmount : Number(cashReceivedInput);
@@ -385,6 +575,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     try {
       const sale = await completePosSale({
         items: liveCart,
+        discountAmount,
         paymentMethod,
         cashReceived: paymentMethod === 'cash' ? cashReceivedNum : undefined,
         debtor: paymentMethod === 'credit' ? selectedDebtor || undefined : undefined,
@@ -392,8 +583,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       });
 
       setCart([]);
+      setDiscountInput('');
       setCashReceivedInput('');
       setScanInput('');
+      setIsQrModalOpen(false);
       setApprovedOverLimitKey(null);
       setReceiptAutoPrint(autoPrint);
       setReceiptSale(sale);
@@ -441,6 +634,11 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       }))
     );
     setEditPaymentMethod(sale.paymentMethod);
+    setEditDiscountInput(
+      sale.discountAmount && sale.discountAmount > 0
+        ? String(sale.discountAmount)
+        : ''
+    );
     setEditCashReceived(
       sale.paymentMethod === 'cash' && sale.cashReceived !== undefined
         ? String(sale.cashReceived)
@@ -451,7 +649,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     setEditAddProductId('');
   };
 
-  const editNewTotal = useMemo(
+  const editSubtotal = useMemo(
     () =>
       round2(
         editItems.reduce(
@@ -460,6 +658,17 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
         )
       ),
     [editItems]
+  );
+
+  const editDiscountNum = useMemo(() => {
+    const raw = Number(editDiscountInput);
+    if (Number.isNaN(raw) || raw <= 0) return 0;
+    return round2(Math.min(editSubtotal, raw));
+  }, [editDiscountInput, editSubtotal]);
+
+  const editNewTotal = useMemo(
+    () => round2(editSubtotal - editDiscountNum),
+    [editSubtotal, editDiscountNum]
   );
 
   const editCashReceivedNum =
@@ -523,6 +732,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       await updatePosSale({
         oldSale: editTarget,
         items: editItems,
+        discountAmount: editDiscountNum,
         paymentMethod: editPaymentMethod,
         cashReceived:
           editPaymentMethod === 'cash' ? editCashReceivedNum : undefined,
@@ -825,18 +1035,69 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
 
           {/* Right: Cart & Payment */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-black/[0.04] p-4 sm:p-5 shadow-[0_4px_18px_-6px_rgba(15,23,42,0.10)] space-y-4 lg:sticky lg:top-20">
-            <div className="flex items-center justify-between">
+            {/* Held Carts Bar */}
+            {heldCarts.length > 0 && (
+              <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 p-2.5 space-y-1.5">
+                <p className="text-[11px] font-semibold text-[#9a5b00] px-1">
+                  บิลที่พักไว้ ({heldCarts.length}) — แตะเพื่อดึงกลับมาคิดเงิน
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {heldCarts.map((h) => (
+                    <div
+                      key={h.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-white border border-[#d97706]/25 pl-2.5 pr-1 py-1 text-[11px] font-medium text-[#1d1d1f] shadow-2xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreHeldCart(h)}
+                        className="inline-flex items-center gap-1 cursor-pointer hover:text-[#2563EB]"
+                      >
+                        <PlayCircle className="w-3.5 h-3.5 text-[#D97706]" />
+                        <span className="max-w-[130px] truncate">{h.label}</span>
+                        <span className="text-[#86868b] tabular-nums">
+                          ({formatTimeShort(h.createdAt)})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDiscardHeldCart(h.id)}
+                        className="w-4.5 h-4.5 rounded-full hover:bg-[#fdeff0] hover:text-[#b4232c] flex items-center justify-center cursor-pointer"
+                        title="ลบบิลที่พักไว้"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums">
                 ตะกร้าสินค้า ({totalItems} ชิ้น)
               </span>
               {liveCart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCart([])}
-                  className="text-xs text-[#b4232c] hover:underline cursor-pointer"
-                >
-                  ล้างตะกร้า
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleHoldCurrentCart}
+                    className="h-7 px-2.5 rounded-full bg-[#fff6e5] hover:bg-[#fdeccb] text-[#9a5b00] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    title="พักบิลนี้ไว้ก่อนเพื่อคิดเงินลูกค้าคิวถัดไป"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    <span>พักบิล</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCart([]);
+                      setDiscountInput('');
+                    }}
+                    className="text-xs text-[#b4232c] hover:underline cursor-pointer"
+                  >
+                    ล้างตะกร้า
+                  </button>
+                </div>
               )}
             </div>
 
@@ -897,12 +1158,57 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </div>
             )}
 
-            {/* Total */}
-            <div className="border-t border-[#E5E8EE] pt-3.5 flex items-baseline justify-between tabular-nums">
-              <span className="text-base font-bold text-[#344054]">ยอดสุทธิ</span>
-              <span className="text-3xl font-extrabold text-[#1d1d1f]">
-                ฿{formatMoney(totalAmount)}
-              </span>
+            {/* Discount & Total */}
+            <div className="border-t border-[#E5E8EE] pt-3 space-y-2.5 tabular-nums">
+              {liveCart.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-1.5 text-[#6e6e73] font-medium">
+                    <Tag className="w-3.5 h-3.5 text-[#EA580C]" />
+                    <span>ส่วนลดท้ายบิล</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {roundDownChipDelta > 0 && discountAmount !== roundDownChipDelta && (
+                      <button
+                        type="button"
+                        onClick={() => setDiscountInput(String(roundDownChipDelta))}
+                        className="h-7 px-2.5 rounded-full bg-[#fff6e5] hover:bg-[#fdeccb] text-[#9a5b00] text-[11px] font-semibold cursor-pointer"
+                        title="ปัดเศษลงให้เป็นเลขถ้วน"
+                      >
+                        ปัดเศษ -฿{formatMoney(roundDownChipDelta)}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1 bg-[#F2F4F7] rounded-full px-3 h-8">
+                      <span className="text-[#86868b]">-฿</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={subtotalBeforeDiscount}
+                        step="1"
+                        value={discountInput}
+                        onChange={(e) => setDiscountInput(e.target.value)}
+                        placeholder="0"
+                        className="w-16 bg-transparent text-xs font-bold text-[#1d1d1f] text-right outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {discountAmount > 0 && (
+                <div className="flex items-center justify-between text-xs text-[#6e6e73]">
+                  <span>รวมก่อนลด ฿{formatMoney(subtotalBeforeDiscount)}</span>
+                  <span className="text-[#b4232c] font-semibold">
+                    ส่วนลด -฿{formatMoney(discountAmount)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-baseline justify-between">
+                <span className="text-base font-bold text-[#344054]">ยอดสุทธิ</span>
+                <span className="text-3xl font-extrabold text-[#1d1d1f]">
+                  ฿{formatMoney(totalAmount)}
+                </span>
+              </div>
             </div>
 
             {/* Payment Method — Sliding Capsule Track */}
@@ -1011,11 +1317,48 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </div>
             )}
 
-            {/* Transfer Info */}
+            {/* Transfer PromptPay QR Panel */}
             {paymentMethod === 'transfer' && (
-              <div className="rounded-2xl bg-[#e8f2ff]/70 text-[#0057b8] px-3.5 py-2.5 text-xs">
-                ยอดโอนเข้าบัญชีร้าน <strong>฿{formatMoney(totalAmount)}</strong>{' '}
-                (ไม่บวกเงินสดในเก๊ะ)
+              <div className="rounded-2xl bg-[#EEF5FF] border border-[#2563EB]/20 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#1D4ED8] inline-flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 shrink-0" />
+                      <span>QR พร้อมเพย์ฝังยอดเงินอัตโนมัติ</span>
+                    </p>
+                    <p className="text-[11px] text-[#1D4ED8]/80 truncate mt-0.5">
+                      {paymentConfig.promptPayId
+                        ? `${formatPromptPayDisplay(paymentConfig.promptPayId)}${
+                            paymentConfig.accountName
+                              ? ` • ${paymentConfig.accountName}`
+                              : ''
+                          }`
+                        : 'ยังไม่ได้ตั้งค่าเบอร์พร้อมเพย์ของร้าน'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openPromptPayConfig}
+                    className="h-8 px-3 rounded-full bg-white hover:bg-white/80 text-[#1D4ED8] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>{paymentConfig.promptPayId ? 'แก้เบอร์' : 'ตั้งค่า'}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={totalAmount <= 0}
+                  onClick={() => void handleOpenPromptPayQr()}
+                  className="w-full h-11 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.985] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 shadow-xs transition-all tabular-nums"
+                >
+                  <QrCode className="w-4.5 h-4.5" />
+                  <span>
+                    {paymentConfig.promptPayId
+                      ? `แสดง QR ให้ลูกค้าสแกน (฿${formatMoney(totalAmount)})`
+                      : 'ตั้งค่าเบอร์พร้อมเพย์เพื่อสร้าง QR'}
+                  </span>
+                </button>
               </div>
             )}
 
@@ -1396,6 +1739,164 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
         </div>
       )}
 
+      {/* PromptPay Customer-Facing QR Modal */}
+      {isQrModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsQrModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#1D4ED8] inline-flex items-center gap-1.5">
+                <QrCode className="w-4 h-4" />
+                <span>สแกนจ่ายพร้อมเพย์</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsQrModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#F8FAFC] border border-black/[0.06] p-4 flex flex-col items-center space-y-2.5 tabular-nums">
+              {qrError ? (
+                <p className="text-xs text-[#b4232c] py-8">{qrError}</p>
+              ) : qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="PromptPay QR Code"
+                  className="w-56 h-56 rounded-2xl bg-white p-2 border border-black/[0.08] shadow-xs"
+                />
+              ) : (
+                <div className="w-56 h-56 flex items-center justify-center text-xs text-[#86868b]">
+                  กำลังสร้าง QR...
+                </div>
+              )}
+
+              <div>
+                <p className="text-[11px] text-[#6e6e73]">ยอดชำระเงินโอน</p>
+                <p className="text-3xl font-extrabold text-[#1d1d1f]">
+                  ฿{formatMoney(totalAmount)}
+                </p>
+              </div>
+              <div className="text-xs text-[#475467]">
+                {paymentConfig.accountName && (
+                  <p className="font-semibold text-[#1d1d1f]">
+                    {paymentConfig.accountName}
+                  </p>
+                )}
+                <p className="font-mono text-[#6e6e73]">
+                  พร้อมเพย์: {formatPromptPayDisplay(paymentConfig.promptPayId)}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isSubmittingSale || liveCart.length === 0}
+                onClick={() => void handleCompleteSale()}
+                className="w-full h-12 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-bold cursor-pointer disabled:opacity-45 shadow-xs"
+              >
+                {isSubmittingSale
+                  ? 'กำลังบันทึกบิล...'
+                  : 'ลูกค้าโอนแล้ว • ยืนยันปิดบิล'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsQrModalOpen(false)}
+                className="w-full h-9 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer"
+              >
+                ปิดหน้าต่าง QR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PromptPay Setup Modal */}
+      {isPromptPayConfigOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isSavingPromptPay) setIsPromptPayConfigOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#1d1d1f]">
+                ตั้งค่าพร้อมเพย์ร้าน Swan HILL
+              </h3>
+              <button
+                type="button"
+                disabled={isSavingPromptPay}
+                onClick={() => setIsPromptPayConfigOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  เบอร์มือถือพร้อมเพย์ (10 หลัก) หรือเลขบัตร/ผู้เสียภาษี (13 หลัก) *
+                </label>
+                <input
+                  type="text"
+                  value={promptPayIdInput}
+                  onChange={(e) => setPromptPayIdInput(e.target.value)}
+                  placeholder="เช่น 092-398-5962"
+                  className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  ชื่อบัญชีที่แสดงให้ลูกค้าเห็น (ไม่บังคับ)
+                </label>
+                <input
+                  type="text"
+                  value={promptPayNameInput}
+                  onChange={(e) => setPromptPayNameInput(e.target.value)}
+                  placeholder="เช่น ร้านมินิมาร์ท Swan HILL"
+                  className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+              <p className="text-[11px] text-[#86868b] px-1">
+                ตั้งครั้งเดียวซิงก์ใช้ได้ทุกเครื่อง QR สร้างตามมาตรฐานพร้อมเพย์ไทยและฝังยอดเงินอัตโนมัติ (ใช้ตอน Offline ได้ด้วย)
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingPromptPay}
+                onClick={() => setIsPromptPayConfigOpen(false)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isSavingPromptPay}
+                onClick={() => void handleSavePromptPay()}
+                className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isSavingPromptPay ? 'กำลังบันทึก...' : 'บันทึกพร้อมเพย์'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Continuous Camera Scanner */}
       <PosCameraScanner
         isOpen={isScannerOpen}
@@ -1661,18 +2162,34 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 )}
               </div>
 
-              {/* Reason */}
-              <div>
-                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
-                  หมายเหตุการแก้ไข (ไม่บังคับ)
-                </label>
-                <input
-                  type="text"
-                  value={editReason}
-                  onChange={(e) => setEditReason(e.target.value)}
-                  placeholder="เช่น เปลี่ยนจากเงินสดเป็นโอน / แก้จำนวนสินค้า"
-                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs text-[#1d1d1f] outline-none"
-                />
+              {/* Discount & Reason */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    ส่วนลดท้ายบิล (บาท)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editDiscountInput}
+                    onChange={(e) => setEditDiscountInput(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-bold text-right text-[#1d1d1f] tabular-nums outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    หมายเหตุการแก้ไข (ไม่บังคับ)
+                  </label>
+                  <input
+                    type="text"
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="เช่น เปลี่ยนวิธีจ่าย / แก้จำนวน"
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs text-[#1d1d1f] outline-none"
+                  />
+                </div>
               </div>
 
               {/* Before / After Reconciliation Preview */}

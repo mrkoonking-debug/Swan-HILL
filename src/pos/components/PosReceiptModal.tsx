@@ -49,6 +49,12 @@ const buildReceiptText = (sale: PosSale): string => {
   });
   lines.push('--------------------------------');
   lines.push(`จำนวนชิ้นรวม: ${sale.totalItems} ชิ้น`);
+  if ((sale.discountAmount || 0) > 0) {
+    lines.push(
+      `รวมก่อนลด: ฿${formatMoney(sale.totalAmount + (sale.discountAmount || 0))}`
+    );
+    lines.push(`ส่วนลด: -฿${formatMoney(sale.discountAmount || 0)}`);
+  }
   lines.push(`ยอดสุทธิ: ฿${formatMoney(sale.totalAmount)}`);
 
   if (sale.paymentMethod === 'cash') {
@@ -258,6 +264,20 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
                 <span>จำนวนชิ้นรวม</span>
                 <span className="font-medium">{sale.totalItems} ชิ้น</span>
               </div>
+              {(sale.discountAmount || 0) > 0 && (
+                <>
+                  <div className="flex justify-between text-[11px]">
+                    <span>รวมก่อนลด</span>
+                    <span>
+                      ฿{formatMoney(sale.totalAmount + (sale.discountAmount || 0))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span>ส่วนลด</span>
+                    <span>-฿{formatMoney(sale.discountAmount || 0)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between items-baseline pt-0.5">
                 <span className="text-[13px] font-bold">ยอดสุทธิ</span>
                 <span className="text-[18px] font-bold">
