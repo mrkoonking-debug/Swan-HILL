@@ -321,15 +321,26 @@ export const receiveStockIn = async (
         : null;
 
     const prod = prodSnap.data() as PosProduct;
-    const oldStock = Math.max(0, prod.stockQty || 0);
+    const actualOldStock = round2(prod.stockQty || 0);
+    const positiveOldStock = Math.max(0, actualOldStock);
     const oldCost = Math.max(0, prod.costAvg || 0);
-    const newStock = round2(oldStock + input.addedQty);
+    const newStock = round2(actualOldStock + input.addedQty);
+    const costBaseQty = round2(positiveOldStock + input.addedQty);
     const newCostAvg =
-      newStock > 0
-        ? round2((oldStock * oldCost + input.addedQty * input.unitCost) / newStock)
+      costBaseQty > 0
+        ? round2(
+            (positiveOldStock * oldCost + input.addedQty * input.unitCost) /
+              costBaseQty
+          )
         : round2(input.unitCost);
 
     const addedCostValue = round2(input.addedQty * input.unitCost);
+    // If product had negative stock (sold before stock-in), only the remaining positive shelf qty adds to inventory value
+    // so Wallet matches Recalculate Wallet accurately without phantom inventory.
+    const walletInventoryDelta =
+      actualOldStock < 0
+        ? round2(Math.max(0, newStock) * newCostAvg)
+        : addedCostValue;
     const loanTxId =
       paymentSource === 'unpaid_capital' && addedCostValue > 0 && loanRef
         ? `ltx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
@@ -399,7 +410,7 @@ export const receiveStockIn = async (
     tx.set(
       walletRef,
       {
-        totalInventoryCostValue: increment(addedCostValue),
+        totalInventoryCostValue: increment(walletInventoryDelta),
         ...(paymentSource === 'cash' && addedCostValue > 0
           ? { cashBalance: increment(-addedCostValue) }
           : {}),

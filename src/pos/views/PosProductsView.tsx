@@ -657,12 +657,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         : Math.max(0, addedQty * (Number(unitCostInput) || 0));
     const unitCost = addedQty > 0 ? totalCost / addedQty : 0;
 
-    const oldStock = Math.max(0, selectedProduct?.stockQty || 0);
+    const oldStock = round2(selectedProduct?.stockQty || 0);
+    const positiveOldStock = Math.max(0, oldStock);
     const oldCost = Math.max(0, selectedProduct?.costAvg || 0);
     const newStock = round2(oldStock + addedQty);
+    const costBaseQty = round2(positiveOldStock + addedQty);
     const newCostAvg =
-      newStock > 0
-        ? round2((oldStock * oldCost + addedQty * unitCost) / newStock)
+      costBaseQty > 0
+        ? round2((positiveOldStock * oldCost + addedQty * unitCost) / costBaseQty)
         : round2(unitCost);
 
     return {
@@ -1686,31 +1688,41 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
           {/* Moving Average Cost Live Preview */}
           {selectedProduct && (
-            <div className="rounded-[22px] bg-[#f5f5f7] border border-black/[0.05] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center tabular-nums">
-              <div>
-                <span className="text-[11px] text-[#86868b] block">รับเข้าเพิ่ม</span>
-                <span className="text-sm font-semibold text-[#1d6f3a]">
-                  +{stockCalc.addedQty} {selectedProduct.unit}
-                </span>
+            <div className="space-y-2">
+              <div className="rounded-[22px] bg-[#f5f5f7] border border-black/[0.05] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center tabular-nums">
+                <div>
+                  <span className="text-[11px] text-[#86868b] block">รับเข้าเพิ่ม</span>
+                  <span className="text-sm font-semibold text-[#1d6f3a]">
+                    +{stockCalc.addedQty} {selectedProduct.unit}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[#86868b] block">ทุนล็อตนี้/ชิ้น</span>
+                  <span className="text-sm font-semibold text-[#1d1d1f]">
+                    ฿{stockCalc.unitCost.toFixed(2)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[#86868b] block">สต็อกเดิม → ใหม่</span>
+                  <span className="text-sm font-semibold text-[#1d1d1f]">
+                    {stockCalc.oldStock} → {stockCalc.newStock}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[#86868b] block">ทุนเฉลี่ยเดิม → ใหม่</span>
+                  <span className="text-sm font-semibold text-[#1d1d1f]">
+                    ฿{stockCalc.oldCost.toFixed(2)} → ฿{stockCalc.newCostAvg.toFixed(2)}
+                  </span>
+                </div>
               </div>
-              <div>
-                <span className="text-[11px] text-[#86868b] block">ทุนล็อตนี้/ชิ้น</span>
-                <span className="text-sm font-semibold text-[#1d1d1f]">
-                  ฿{stockCalc.unitCost.toFixed(2)}
-                </span>
-              </div>
-              <div>
-                <span className="text-[11px] text-[#86868b] block">สต็อกเดิม → ใหม่</span>
-                <span className="text-sm font-semibold text-[#1d1d1f]">
-                  {stockCalc.oldStock} → {stockCalc.newStock}
-                </span>
-              </div>
-              <div>
-                <span className="text-[11px] text-[#86868b] block">ทุนเฉลี่ยเดิม → ใหม่</span>
-                <span className="text-sm font-semibold text-[#1d1d1f]">
-                  ฿{stockCalc.oldCost.toFixed(2)} → ฿{stockCalc.newCostAvg.toFixed(2)}
-                </span>
-              </div>
+              {selectedProduct.price > 0 && stockCalc.newCostAvg > selectedProduct.price && (
+                <div className="rounded-2xl bg-[#fdeff0] border border-[#d70015]/20 px-4 py-2.5 text-xs text-[#b4232c] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    <strong>คำเตือน:</strong> ทุนเฉลี่ยใหม่ (฿{stockCalc.newCostAvg.toFixed(2)}) สูงกว่าราคาขายปัจจุบัน (฿{selectedProduct.price.toFixed(2)}) — อย่าลืมปรับราคาขายที่หน้าสินค้า
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

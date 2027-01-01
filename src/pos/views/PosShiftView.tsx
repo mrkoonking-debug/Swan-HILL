@@ -506,6 +506,17 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
               className="w-full h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-base font-bold text-right tabular-nums outline-none"
             />
             <div className="flex flex-wrap gap-1.5">
+              {closedShifts[0]?.countedCash !== undefined && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpeningFloatInput(String(closedShifts[0].countedCash))
+                  }
+                  className="h-7 px-3 rounded-full bg-[#EBF8F6] hover:bg-[#D4F0EB] text-[#0F766E] text-xs font-semibold tabular-nums cursor-pointer"
+                >
+                  ยอดปิดกะล่าสุด ฿{formatMoney(closedShifts[0].countedCash)}
+                </button>
+              )}
               {[0, 500, 1000, 1500, 2000].map((v) => (
                 <button
                   key={v}

@@ -90,6 +90,51 @@ interface PosCheckoutViewProps {
 
 const QUICK_PRICE_PRESETS = [10, 12, 15, 20, 25, 30, 35, 40, 50, 60, 65, 70];
 
+const CartQtyInput: React.FC<{
+  qty: number;
+  label: string;
+  onCommit: (nextQty: number) => void;
+}> = ({ qty, label, onCommit }) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const trimmed = draft.trim();
+    setDraft(null);
+    if (!trimmed) return;
+    const num = Number(trimmed);
+    if (!Number.isNaN(num) && num > 0) {
+      onCommit(num);
+    }
+  };
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      min="1"
+      step="1"
+      value={draft !== null ? draft : String(qty)}
+      onFocus={(e) => {
+        setDraft(String(qty));
+        e.currentTarget.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(null);
+          e.currentTarget.blur();
+        }
+      }}
+      aria-label={`จำนวน ${label}`}
+      className="w-11 h-7 rounded-lg bg-white border border-black/[0.1] text-center text-xs font-bold text-[#1d1d1f] outline-none focus:border-[#2563EB]"
+    />
+  );
+};
+
 type QuickEntryState =
   | {
       mode: 'new_barcode';
@@ -336,20 +381,42 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     () => round2(liveCart.reduce((sum, e) => sum + e.product.price * e.qty, 0)),
     [liveCart]
   );
-  const discountAmount = useMemo(() => {
+  // Reactive pack savings: automatically applies when cart has full packs and disappears if reduced/removed
+  const autoPackDiscount = useMemo(() => {
+    let savings = 0;
+    liveCart.forEach(({ product, qty }) => {
+      const size = Math.floor(product.packSize || 0);
+      const packPrice = product.packPrice || 0;
+      if (size >= 2 && packPrice > 0 && product.price * size > packPrice) {
+        const fullPacks = Math.floor(qty / size);
+        if (fullPacks > 0) {
+          savings += fullPacks * (product.price * size - packPrice);
+        }
+      }
+    });
+    return round2(Math.min(subtotalBeforeDiscount, savings));
+  }, [liveCart, subtotalBeforeDiscount]);
+  const manualDiscountAmount = useMemo(() => {
     const raw = Number(discountInput);
     if (Number.isNaN(raw) || raw <= 0) return 0;
-    return round2(Math.min(subtotalBeforeDiscount, raw));
-  }, [discountInput, subtotalBeforeDiscount]);
+    return round2(
+      Math.min(Math.max(0, subtotalBeforeDiscount - autoPackDiscount), raw)
+    );
+  }, [discountInput, subtotalBeforeDiscount, autoPackDiscount]);
+  const discountAmount = useMemo(
+    () => round2(Math.min(subtotalBeforeDiscount, autoPackDiscount + manualDiscountAmount)),
+    [subtotalBeforeDiscount, autoPackDiscount, manualDiscountAmount]
+  );
   const totalAmount = useMemo(
     () => round2(subtotalBeforeDiscount - discountAmount),
     [subtotalBeforeDiscount, discountAmount]
   );
   const roundDownChipDelta = useMemo(() => {
-    if (subtotalBeforeDiscount <= 10) return 0;
-    const remainder = round2(subtotalBeforeDiscount % 10);
+    const afterPack = round2(subtotalBeforeDiscount - autoPackDiscount);
+    if (afterPack <= 10) return 0;
+    const remainder = round2(afterPack % 10);
     return remainder > 0 && remainder <= 9 ? remainder : 0;
-  }, [subtotalBeforeDiscount]);
+  }, [subtotalBeforeDiscount, autoPackDiscount]);
 
   const handleHoldCurrentCart = () => {
     if (liveCart.length === 0) return;
@@ -363,7 +430,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           : firstName,
       createdAt: nowIso,
       items: liveCart.map((e) => ({ productId: e.product.id, qty: e.qty })),
-      discount: discountAmount,
+      discount: manualDiscountAmount,
     };
     setHeldCarts((prev) => [nextHold, ...prev].slice(0, 8));
     setCart([]);
@@ -389,7 +456,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             : liveCart[0].product.name,
         createdAt: new Date().toISOString(),
         items: liveCart.map((e) => ({ productId: e.product.id, qty: e.qty })),
-        discount: discountAmount,
+        discount: manualDiscountAmount,
       };
       setHeldCarts((prev) =>
         [autoHold, ...prev.filter((h) => h.id !== held.id)].slice(0, 8)
@@ -665,14 +732,17 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       product.price * packSize > product.packPrice
     ) {
       const packDiscount = round2(product.price * packSize - product.packPrice);
-      setDiscountInput((prev) => {
-        const cur = Number(prev) || 0;
-        return String(round2(cur + packDiscount));
-      });
-      return `${product.name} ยกแพ็ก x${packSize} (ลดแพ็ก ฿${formatMoney(packDiscount)})`;
+      return `${product.name} ยกแพ็ก x${packSize} (ลดแพ็กอัตโนมัติ -฿${formatMoney(packDiscount)})`;
     }
     return `${product.name} ยกแพ็ก x${packSize}`;
   };
+
+  const findArchivedByCode = (code: string): PosProduct | undefined =>
+    products.find(
+      (p) =>
+        p.isActive === false &&
+        (p.barcode === code || p.packBarcode === code || p.id === code)
+    );
 
   const handleBarcodeLookupAndAdd = (
     rawCode: string
@@ -696,6 +766,14 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       (p) => p.barcode === code || p.id === code
     );
     if (!matched) {
+      const archived = findArchivedByCode(code);
+      if (archived) {
+        showToast(
+          'err',
+          `"${archived.name}" ถูกปิดการขายอยู่ — ไปเปิดขายคืนที่หน้า สินค้า`
+        );
+        return { found: false, label: `${archived.name} (ปิดการขายอยู่)` };
+      }
       openQuickNewBarcode(code, true);
       return { found: true, label: `ตั้งราคาด่วน: ${code}` };
     }
@@ -735,6 +813,16 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       if (addOrPromptPrice(exact, false)) {
         showToast('ok', `เพิ่มแล้ว: ${exact.name}`);
       }
+      return;
+    }
+
+    const archived = findArchivedByCode(raw);
+    if (archived) {
+      setScanInput('');
+      showToast(
+        'err',
+        `"${archived.name}" ถูกปิดการขายอยู่ — ไปเปิดขายคืนที่หน้า สินค้า`
+      );
       return;
     }
 
@@ -1433,20 +1521,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="1"
-                        step="1"
-                        value={qty}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (!Number.isNaN(v) && v > 0) {
-                            setCartQtyDirect(product.id, v);
-                          }
-                        }}
-                        aria-label={`จำนวน ${product.name}`}
-                        className="w-11 h-7 rounded-lg bg-white border border-black/[0.1] text-center text-xs font-bold text-[#1d1d1f] outline-none focus:border-[#2563EB]"
+                      <CartQtyInput
+                        qty={qty}
+                        label={product.name}
+                        onCommit={(v) => setCartQtyDirect(product.id, v)}
                       />
                       <button
                         type="button"
@@ -1478,7 +1556,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                     <span>ส่วนลดท้ายบิล</span>
                   </label>
                   <div className="flex items-center gap-1.5">
-                    {roundDownChipDelta > 0 && discountAmount !== roundDownChipDelta && (
+                    {roundDownChipDelta > 0 && manualDiscountAmount !== roundDownChipDelta && (
                       <button
                         type="button"
                         onClick={() => setDiscountInput(String(roundDownChipDelta))}
@@ -1505,11 +1583,18 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 </div>
               )}
 
+              {autoPackDiscount > 0 && (
+                <div className="flex items-center justify-between text-xs rounded-xl bg-[#EEF5FF] text-[#1D4ED8] px-3 py-1.5 font-semibold">
+                  <span>ส่วนลดยกแพ็กอัตโนมัติ</span>
+                  <span>-฿{formatMoney(autoPackDiscount)}</span>
+                </div>
+              )}
+
               {discountAmount > 0 && (
                 <div className="flex items-center justify-between text-xs text-[#6e6e73]">
                   <span>รวมก่อนลด ฿{formatMoney(subtotalBeforeDiscount)}</span>
                   <span className="text-[#b4232c] font-semibold">
-                    ส่วนลด -฿{formatMoney(discountAmount)}
+                    ส่วนลดรวม -฿{formatMoney(discountAmount)}
                   </span>
                 </div>
               )}
@@ -2757,6 +2842,19 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             <div className="rounded-2xl bg-[#fff6e5] text-[#9a5b00] px-4 py-3 text-xs leading-relaxed">
               ระบบจะเปลี่ยนสถานะบิลเป็น "ยกเลิก" (ไม่ลบข้อมูลทิ้ง) และคืนสต็อก + หักลบยอดขาย/เงินในเก๊ะ/หนี้/กระเป๋าเงินร้านกลับคืนให้อัตโนมัติ
             </div>
+
+            {voidTarget.paymentMethod === 'credit' &&
+              voidTarget.debtorId &&
+              (() => {
+                const d = debtors.find((x) => x.id === voidTarget.debtorId);
+                if (!d || d.balance >= voidTarget.totalAmount) return null;
+                return (
+                  <div className="rounded-2xl bg-[#fdeff0] border border-[#d70015]/25 text-[#b4232c] px-4 py-3 text-xs leading-relaxed">
+                    <strong>ข้อควรระวัง:</strong> ลูกหนี้ "{d.name}" มียอดค้างปัจจุบัน ฿
+                    {formatMoney(d.balance)} น้อยกว่ายอดบิลนี้ (อาจมีการรับชำระหนี้ไปแล้ว) หากยกเลิกบิลนี้ยอดหนี้จะติดลบ กรุณาตรวจสอบประวัติรับชำระหนี้ก่อน
+                  </div>
+                );
+              })()}
 
             <div>
               <label className="block text-xs font-medium text-[#6e6e73] mb-1">

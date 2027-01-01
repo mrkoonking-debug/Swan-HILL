@@ -655,11 +655,11 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
         </div>
       </div>
 
-      {/* Camera Viewport — full portrait-friendly framing */}
+      {/* Camera Viewport — natural portrait framing so html5-qrcode scan box aligns accurately */}
       <div className="flex-1 relative flex items-center justify-center overflow-hidden bg-black">
         <div
           id={SCANNER_ELEMENT_ID}
-          className="w-full h-full flex items-center justify-center [&_video]:w-full [&_video]:h-full [&_video]:object-cover"
+          className="w-full max-w-md mx-auto"
         />
 
         {isSwitchingCamera && !cameraError && (
