@@ -1,18 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Lock,
+  Pencil,
   Play,
+  Trash2,
   X,
 } from 'lucide-react';
 import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
 import {
   closePosShift,
+  deletePosShift,
   openPosShift,
   round2,
   subscribeToPosDailySummary,
   subscribeToPosShifts,
+  updatePosShift,
 } from '../services/posFirestore';
 import type { PosDailySummary, PosSale, PosShift } from '../types';
 
@@ -48,6 +54,15 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
   const [countedCashInput, setCountedCashInput] = useState('');
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+
+  // Edit / Delete / Expand shift state
+  const [expandedShiftId, setExpandedShiftId] = useState<string | null>(null);
+  const [editShiftTarget, setEditShiftTarget] = useState<PosShift | null>(null);
+  const [editShiftFloat, setEditShiftFloat] = useState('');
+  const [editShiftCounted, setEditShiftCounted] = useState('');
+  const [isSavingShiftEdit, setIsSavingShiftEdit] = useState(false);
+  const [deleteShiftTarget, setDeleteShiftTarget] = useState<PosShift | null>(null);
+  const [isDeletingShift, setIsDeletingShift] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -182,6 +197,65 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
       showToast('err', msg);
     } finally {
       setIsOpening(false);
+    }
+  };
+
+  const openEditShiftModal = (shift: PosShift) => {
+    setEditShiftTarget(shift);
+    setEditShiftFloat(String(shift.openingFloat));
+    setEditShiftCounted(
+      shift.countedCash !== undefined ? String(shift.countedCash) : ''
+    );
+  };
+
+  const handleConfirmEditShift = async () => {
+    if (!editShiftTarget) return;
+    const floatVal = Number(editShiftFloat);
+    if (Number.isNaN(floatVal) || floatVal < 0) {
+      showToast('err', 'กรุณากรอกเงินทอนตั้งต้นที่ถูกต้อง');
+      return;
+    }
+    const countedVal =
+      editShiftTarget.status === 'closed' ? Number(editShiftCounted) : undefined;
+    if (
+      editShiftTarget.status === 'closed' &&
+      (countedVal === undefined || Number.isNaN(countedVal) || countedVal < 0)
+    ) {
+      showToast('err', 'กรุณากรอกเงินสดที่นับได้จริงที่ถูกต้อง');
+      return;
+    }
+    setIsSavingShiftEdit(true);
+    try {
+      await updatePosShift(editShiftTarget, {
+        openingFloat: floatVal,
+        ...(countedVal !== undefined ? { countedCash: countedVal } : {}),
+      });
+      setEditShiftTarget(null);
+      showToast('ok', 'แก้ไขข้อมูลกะเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'แก้ไขข้อมูลกะไม่สำเร็จ'
+      );
+    } finally {
+      setIsSavingShiftEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteShift = async () => {
+    if (!deleteShiftTarget) return;
+    setIsDeletingShift(true);
+    try {
+      await deletePosShift(deleteShiftTarget.id);
+      setDeleteShiftTarget(null);
+      showToast('ok', 'ลบประวัติกะเรียบร้อย (ไม่กระทบยอดขายหรือสต็อก)');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบกะไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingShift(false);
     }
   };
 
@@ -348,9 +422,28 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
                 </p>
               </div>
             </div>
-            <span className="px-3 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-xs font-semibold">
-              กำลังเปิดกะ
-            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openEditShiftModal(activeOpenShift)}
+                className="h-8 px-3 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                title="แก้ไขเงินทอนตั้งต้น"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>แก้เงินทอน</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteShiftTarget(activeOpenShift)}
+                className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                title="ยกเลิกกะนี้"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-3 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a] text-xs font-semibold">
+                กำลังเปิดกะ
+              </span>
+            </div>
           </div>
 
           {/* Formula Breakdown */}
@@ -527,48 +620,251 @@ export const PosShiftView: React.FC<PosShiftViewProps> = ({
           <div className="divide-y divide-black/[0.05]">
             {closedShifts.map((s) => {
               const diff = round2(s.cashDiff ?? 0);
+              const isExpanded = expandedShiftId === s.id;
+              const snap = s.summarySnapshot;
               return (
-                <div
-                  key={s.id}
-                  className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 tabular-nums"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-[#1d1d1f]">
-                        {formatThaiDate(s.dateKey)}
-                      </span>
-                      <span className="text-xs text-[#86868b]">
-                        {formatTime(s.openedAt)} - {formatTime(s.closedAt)} น.
-                      </span>
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                          diff === 0
-                            ? 'bg-[#edf8f0] text-[#1d6f3a]'
+                <div key={s.id} className="p-3.5 sm:p-4 space-y-2.5 tabular-nums">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedShiftId(isExpanded ? null : s.id)
+                      }
+                      className="text-left space-y-0.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-[#1d1d1f]">
+                          {formatThaiDate(s.dateKey)}
+                        </span>
+                        <span className="text-xs text-[#86868b]">
+                          {formatTime(s.openedAt)} - {formatTime(s.closedAt)} น.
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                            diff === 0
+                              ? 'bg-[#edf8f0] text-[#1d6f3a]'
+                              : diff > 0
+                              ? 'bg-[#e8f2ff] text-[#0057b8]'
+                              : 'bg-[#fdeff0] text-[#b4232c]'
+                          }`}
+                        >
+                          {diff === 0
+                            ? 'ตรงพอดี'
                             : diff > 0
-                            ? 'bg-[#e8f2ff] text-[#0057b8]'
-                            : 'bg-[#fdeff0] text-[#b4232c]'
-                        }`}
+                            ? `เกิน +฿${formatMoney(diff)}`
+                            : `ขาด -฿${formatMoney(Math.abs(diff))}`}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6e6e73]">
+                        ทอนตั้งต้น ฿{formatMoney(s.openingFloat)} • ควรมี ฿
+                        {formatMoney(s.expectedCash)} • นับจริง ฿
+                        {formatMoney(s.countedCash ?? 0)}
+                        {s.closedBy ? ` • ปิดโดย ${s.closedBy}` : ''}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedShiftId(isExpanded ? null : s.id)
+                        }
+                        className="h-8 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
-                        {diff === 0
-                          ? 'ตรงพอดี'
-                          : diff > 0
-                          ? `เกิน +฿${formatMoney(diff)}`
-                          : `ขาด -฿${formatMoney(Math.abs(diff))}`}
-                      </span>
+                        {isExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isExpanded ? 'ซ่อน' : 'ดูยอดวันนั้น'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditShiftModal(s)}
+                        className="w-8 h-8 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] flex items-center justify-center cursor-pointer"
+                        title="แก้ไขยอดปิดกะ"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteShiftTarget(s)}
+                        className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                        title="ลบประวัติกะนี้"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <p className="text-xs text-[#6e6e73]">
-                      ทอนตั้งต้น ฿{formatMoney(s.openingFloat)} • ควรมี ฿
-                      {formatMoney(s.expectedCash)} • นับจริง ฿
-                      {formatMoney(s.countedCash ?? 0)}
-                      {s.closedBy ? ` • ปิดโดย ${s.closedBy}` : ''}
-                    </p>
                   </div>
+
+                  {isExpanded && (
+                    <div className="rounded-2xl bg-[#f5f5f7] border border-black/[0.05] p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">ยอดขายรวมวันนั้น</p>
+                        <p className="font-bold text-[#1d1d1f]">
+                          ฿{formatMoney(snap?.totalSales ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">ขายเงินสด</p>
+                        <p className="font-semibold text-[#1d6f3a]">
+                          ฿{formatMoney(snap?.cashSales ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">ขายเงินโอน</p>
+                        <p className="font-semibold text-[#0057b8]">
+                          ฿{formatMoney(snap?.transferSales ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">ขายลงบิล</p>
+                        <p className="font-semibold text-[#9a5b00]">
+                          ฿{formatMoney(snap?.creditSales ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">รับหนี้เก่า (สด/โอน)</p>
+                        <p className="font-semibold text-[#1d6f3a]">
+                          ฿{formatMoney((snap?.debtRepaidCash ?? 0) + (snap?.debtRepaidTransfer ?? 0))}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">ค่าใช้จ่ายเงินสด</p>
+                        <p className="font-semibold text-[#b4232c]">
+                          -฿{formatMoney(snap?.cashExpenses ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">รับของเข้าเงินสด</p>
+                        <p className="font-semibold text-[#b4232c]">
+                          -฿{formatMoney(snap?.cashStockIn ?? 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-[#86868b]">โยกเงินเก๊ะ (เข้า/ออก)</p>
+                        <p className="font-medium text-[#1d1d1f]">
+                          +฿{formatMoney(snap?.cashTransferIn ?? 0)} / -฿
+                          {formatMoney(snap?.cashTransferOut ?? 0)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* Edit Shift Modal */}
+      {editShiftTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isSavingShiftEdit) setEditShiftTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              {editShiftTarget.status === 'open'
+                ? 'แก้ไขเงินทอนตั้งต้น'
+                : `แก้ไขยอดปิดกะ (${formatThaiDate(editShiftTarget.dateKey)})`}
+            </h3>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  เงินทอนตั้งต้นในลิ้นชัก (บาท)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={editShiftFloat}
+                  onChange={(e) => setEditShiftFloat(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-bold text-right tabular-nums outline-none"
+                />
+              </div>
+              {editShiftTarget.status === 'closed' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                    เงินสดที่นับได้จริงตอนปิดกะ (บาท)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editShiftCounted}
+                    onChange={(e) => setEditShiftCounted(e.target.value)}
+                    className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-bold text-right tabular-nums outline-none"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingShiftEdit}
+                onClick={() => setEditShiftTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isSavingShiftEdit}
+                onClick={() => void handleConfirmEditShift()}
+                className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isSavingShiftEdit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Shift Confirm Modal */}
+      {deleteShiftTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingShift) setDeleteShiftTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันลบกะวันที่ {formatThaiDate(deleteShiftTarget.dateKey)}?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ลบเฉพาะบันทึกการเปิด/ปิดกะนี้ (ไม่ลบยอดขาย สต็อก หรือยอดเงินในระบบ)
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingShift}
+                onClick={() => setDeleteShiftTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingShift}
+                onClick={() => void handleConfirmDeleteShift()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingShift ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirm Close Shift Modal */}
       {confirmCloseOpen && activeOpenShift && (

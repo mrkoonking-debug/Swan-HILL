@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -19,12 +20,14 @@ import { PosSelect } from '../components/PosSelect';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
   createQuickPosDebtor,
+  deleteDebtPayment,
   fetchActiveResortBookingsReadOnly,
   fetchDebtorHistory,
   receiveDebtPayment,
   reimburseResortWagePayment,
   round2,
   subscribeToPosCapitalLoans,
+  updateDebtPayment,
   updatePosDebtor,
   type ResortBookingLinkOption,
 } from '../services/posFirestore';
@@ -173,6 +176,15 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
   const [reimburseMethod, setReimburseMethod] = useState<'transfer' | 'cash'>('transfer');
   const [isReimbursing, setIsReimbursing] = useState(false);
 
+  // Edit / Delete debt payment modals
+  const [editPayTarget, setEditPayTarget] = useState<PosDebtPayment | null>(null);
+  const [editPayAmount, setEditPayAmount] = useState('');
+  const [editPayMethod, setEditPayMethod] = useState<'cash' | 'transfer'>('cash');
+  const [editPayNote, setEditPayNote] = useState('');
+  const [isUpdatingPay, setIsUpdatingPay] = useState(false);
+  const [deletePayTarget, setDeletePayTarget] = useState<PosDebtPayment | null>(null);
+  const [isDeletingPay, setIsDeletingPay] = useState(false);
+
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -186,6 +198,63 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       setToast(null);
       toastTimerRef.current = null;
     }, 3200);
+  };
+
+  const openEditPayment = (p: PosDebtPayment) => {
+    if (p.method === 'wage_deduction') return;
+    setEditPayTarget(p);
+    setEditPayAmount(String(p.amount));
+    setEditPayMethod(p.method);
+    setEditPayNote(p.note || '');
+  };
+
+  const handleConfirmUpdatePayment = async () => {
+    if (!editPayTarget) return;
+    const amt = Number(editPayAmount);
+    if (Number.isNaN(amt) || amt <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+      return;
+    }
+    setIsUpdatingPay(true);
+    try {
+      const updated = await updateDebtPayment(editPayTarget, {
+        amount: amt,
+        method: editPayMethod,
+        note: editPayNote,
+      });
+      setDetailPayments((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setEditPayTarget(null);
+      showToast('ok', 'แก้ไขรายการรับชำระหนี้และปรับยอดบัญชีเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'แก้ไขรายการรับชำระหนี้ไม่สำเร็จ'
+      );
+    } finally {
+      setIsUpdatingPay(false);
+    }
+  };
+
+  const handleConfirmDeletePayment = async () => {
+    if (!deletePayTarget) return;
+    setIsDeletingPay(true);
+    try {
+      await deleteDebtPayment(deletePayTarget);
+      setDetailPayments((prev) =>
+        prev.filter((item) => item.id !== deletePayTarget.id)
+      );
+      setDeletePayTarget(null);
+      showToast('ok', 'ลบรายการรับชำระและคืนยอดหนี้/กระเป๋าเงินร้านเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบรายการรับชำระหนี้ไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingPay(false);
+    }
   };
 
   const loadBookings = async () => {
@@ -956,13 +1025,38 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                                     {p.note ? ` • ${p.note}` : ''}
                                   </p>
                                 </div>
-                                <span
-                                  className={`font-bold shrink-0 ${
-                                    isWage ? 'text-[#6b21a8]' : 'text-[#1d6f3a]'
-                                  }`}
-                                >
-                                  -฿{formatMoney(p.amount)}
-                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`font-bold ${
+                                      isWage ? 'text-[#6b21a8]' : 'text-[#1d6f3a]'
+                                    }`}
+                                  >
+                                    -฿{formatMoney(p.amount)}
+                                  </span>
+                                  {!isWage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditPayment(p)}
+                                      className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-[#1d4ed8] flex items-center justify-center cursor-pointer"
+                                      title="แก้ไขรายการรับชำระหนี้"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {(!isWage ||
+                                    (p.pendingResortReimbursement &&
+                                      !p.offsetLoanId &&
+                                      !p.reimbursedAt)) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletePayTarget(p)}
+                                      className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-[#b4232c] flex items-center justify-center cursor-pointer"
+                                      title="ลบรายการและคืนยอดหนี้"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                               {p.pendingResortReimbursement && (
                                 <div className="rounded-xl bg-[#fff6e5] text-[#9a5b00] px-2.5 py-2 text-[10.5px] font-medium flex flex-wrap items-center justify-between gap-2">
@@ -1361,6 +1455,125 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#1d1d1f] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 {isReimbursing ? 'กำลังบันทึก...' : 'ยืนยันรับเงินคืน'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Debt Payment Modal */}
+      {editPayTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isUpdatingPay) setEditPayTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              แก้ไขรายการรับชำระหนี้
+            </h3>
+            <p className="text-xs text-[#6e6e73]">
+              ลูกหนี้: <strong>{editPayTarget.debtorName}</strong> •{' '}
+              {formatThaiDate(editPayTarget.dateKey)}
+            </p>
+            <PosSegmentedControl<'cash' | 'transfer'>
+              options={[
+                { value: 'cash', label: 'เงินสด' },
+                { value: 'transfer', label: 'โอนเงิน' },
+              ]}
+              value={editPayMethod}
+              onChange={setEditPayMethod}
+              size="sm"
+              fullWidth
+            />
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวนเงิน (บาท) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={editPayAmount}
+                  onChange={(e) => setEditPayAmount(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-bold text-right tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุ
+                </label>
+                <input
+                  type="text"
+                  value={editPayNote}
+                  onChange={(e) => setEditPayNote(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-xs outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isUpdatingPay}
+                onClick={() => setEditPayTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingPay}
+                onClick={() => void handleConfirmUpdatePayment()}
+                className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingPay ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Debt Payment Confirm Modal */}
+      {deletePayTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingPay) setDeletePayTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันลบรายการรับชำระหนี้?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ลบรายการรับชำระ <strong>฿{formatMoney(deletePayTarget.amount)}</strong> ของ{' '}
+              <strong>{deletePayTarget.debtorName}</strong> ระบบจะคืนยอดหนี้ค้างชำระ + หักยอดออกจากกระเป๋าเงินร้านและสรุปวันที่{' '}
+              {formatThaiDate(deletePayTarget.dateKey)} อัตโนมัติ
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingPay}
+                onClick={() => setDeletePayTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingPay}
+                onClick={() => void handleConfirmDeletePayment()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingPay ? 'กำลังลบ...' : 'ยืนยันลบ'}
               </button>
             </div>
           </div>

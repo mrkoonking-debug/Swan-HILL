@@ -4,7 +4,9 @@ import {
   Check,
   History,
   PackageMinus,
+  Pencil,
   Search,
+  Trash2,
   X,
   Camera,
 } from 'lucide-react';
@@ -13,9 +15,11 @@ import { PosSelect } from '../components/PosSelect';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
+  deleteStockAdjustment,
   recordStockAdjustment,
   round2,
   subscribeToPosStockMovements,
+  updateStockAdjustment,
 } from '../services/posFirestore';
 import type {
   PosProduct,
@@ -87,6 +91,17 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   // History filter state
   const [typeFilter, setTypeFilter] = useState<'all' | PosStockMovementType>('all');
   const [historySearch, setHistorySearch] = useState('');
+
+  // Edit / Delete movement state
+  const [editMvTarget, setEditMvTarget] = useState<PosStockMovement | null>(null);
+  const [editMvType, setEditMvType] = useState<WriteOffType>('expired');
+  const [editMvDir, setEditMvDir] = useState<'sub' | 'add'>('sub');
+  const [editMvQty, setEditMvQty] = useState('');
+  const [editMvNote, setEditMvNote] = useState('');
+  const [isUpdatingMv, setIsUpdatingMv] = useState(false);
+
+  const [deleteMvTarget, setDeleteMvTarget] = useState<PosStockMovement | null>(null);
+  const [isDeletingMv, setIsDeletingMv] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -163,6 +178,70 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
     if (e.key !== 'Enter') return;
     e.preventDefault();
     handleSelectBarcode(barcodeScan);
+  };
+
+  const openEditMovement = (m: PosStockMovement) => {
+    if (
+      m.type !== 'expired' &&
+      m.type !== 'damaged' &&
+      m.type !== 'internal_use' &&
+      m.type !== 'adjust'
+    ) {
+      return;
+    }
+    setEditMvTarget(m);
+    setEditMvType(m.type);
+    setEditMvDir(m.qtyDelta >= 0 ? 'add' : 'sub');
+    setEditMvQty(String(Math.abs(m.qtyDelta)));
+    setEditMvNote(m.note || '');
+  };
+
+  const handleConfirmUpdateMovement = async () => {
+    if (!editMvTarget) return;
+    const num = Number(editMvQty);
+    if (Number.isNaN(num) || num <= 0) {
+      showToast('err', 'กรุณากรอกจำนวนมากกว่า 0');
+      return;
+    }
+    const nextDelta =
+      editMvType === 'adjust' && editMvDir === 'add'
+        ? round2(Math.abs(num))
+        : round2(-Math.abs(num));
+    setIsUpdatingMv(true);
+    try {
+      await updateStockAdjustment({
+        oldMovement: editMvTarget,
+        type: editMvType,
+        qtyDelta: nextDelta,
+        note: editMvNote,
+      });
+      setEditMvTarget(null);
+      showToast('ok', 'แก้ไขรายการตัดสต็อกและปรับยอดคืนเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'แก้ไขรายการสต็อกไม่สำเร็จ'
+      );
+    } finally {
+      setIsUpdatingMv(false);
+    }
+  };
+
+  const handleConfirmDeleteMovement = async () => {
+    if (!deleteMvTarget) return;
+    setIsDeletingMv(true);
+    try {
+      await deleteStockAdjustment(deleteMvTarget);
+      setDeleteMvTarget(null);
+      showToast('ok', 'ลบรายการและคืนยอดสต็อก/กระเป๋าเงินร้านเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบรายการสต็อกไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingMv(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -465,26 +544,196 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
                         {m.unitCost !== undefined && (
                           <span className="text-[11px] text-[#86868b]">
                             ทุน ฿{formatMoney(m.unitCost)}
                           </span>
                         )}
                         <span
-                          className={`text-sm font-bold min-w-[3.5rem] text-right ${
+                          className={`text-sm font-bold min-w-[3rem] text-right ${
                             isPos ? 'text-[#1d6f3a]' : 'text-[#b4232c]'
                           }`}
                         >
                           {isPos ? '+' : ''}
                           {m.qtyDelta}
                         </span>
+                        {(m.type === 'expired' ||
+                          m.type === 'damaged' ||
+                          m.type === 'internal_use' ||
+                          m.type === 'adjust') && (
+                          <div className="flex items-center gap-1 ml-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditMovement(m)}
+                              className="w-8 h-8 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] flex items-center justify-center cursor-pointer"
+                              title="แก้ไขรายการตัดสต็อก"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteMvTarget(m)}
+                              className="w-8 h-8 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center cursor-pointer"
+                              title="ลบและคืนยอดสต็อก"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Stock Adjustment Modal */}
+      {editMvTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isUpdatingMv) setEditMvTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-[#1d1d1f]">
+                  แก้ไขรายการตัดสต็อก / ปรับยอด
+                </h3>
+                <p className="text-xs text-[#6e6e73]">{editMvTarget.productName}</p>
+              </div>
+              <button
+                type="button"
+                disabled={isUpdatingMv}
+                onClick={() => setEditMvTarget(null)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#6e6e73]">ประเภท</label>
+              <PosSegmentedControl<WriteOffType>
+                options={WRITEOFF_OPTIONS.map((opt) => ({
+                  value: opt.id,
+                  label: opt.label,
+                }))}
+                value={editMvType}
+                onChange={setEditMvType}
+                size="sm"
+              />
+            </div>
+
+            {editMvType === 'adjust' && (
+              <PosSegmentedControl<'sub' | 'add'>
+                options={[
+                  { value: 'sub', label: 'ลดสต็อก (-)' },
+                  { value: 'add', label: 'เพิ่มสต็อก (+)' },
+                ]}
+                value={editMvDir}
+                onChange={setEditMvDir}
+                size="sm"
+                fullWidth
+              />
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  จำนวน *
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={editMvQty}
+                  onChange={(e) => setEditMvQty(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm font-semibold tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุ
+                </label>
+                <input
+                  type="text"
+                  value={editMvNote}
+                  onChange={(e) => setEditMvNote(e.target.value)}
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] focus:bg-white text-sm outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isUpdatingMv}
+                onClick={() => setEditMvTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingMv}
+                onClick={() => void handleConfirmUpdateMovement()}
+                className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingMv ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Stock Adjustment Confirm Modal */}
+      {deleteMvTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingMv) setDeleteMvTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันลบรายการสต็อก?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ลบรายการ <strong>{deleteMvTarget.productName}</strong> (
+              {deleteMvTarget.qtyDelta > 0 ? '+' : ''}
+              {deleteMvTarget.qtyDelta}) ระบบจะคืนจำนวนสต็อก มูลค่าสต็อก และยอดของเสียของวันที่{' '}
+              {formatThaiDate(deleteMvTarget.dateKey)} ให้อัตโนมัติ
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingMv}
+                onClick={() => setDeleteMvTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingMv}
+                onClick={() => void handleConfirmDeleteMovement()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingMv ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
           </div>
         </div>
       )}

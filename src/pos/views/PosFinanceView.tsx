@@ -30,6 +30,7 @@ import {
 import {
   addPosCashTransfer,
   addPosExpense,
+  deleteCapitalLoanTransaction,
   deletePosCashTransfer,
   deletePosExpense,
   recalculatePosStoreWallet,
@@ -46,6 +47,7 @@ import {
 import {
   POS_EXPENSE_CATEGORIES,
   type PosCapitalLoan,
+  type PosCapitalLoanTransaction,
   type PosCashTransfer,
   type PosDailySummary,
   type PosExpense,
@@ -133,6 +135,13 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   const [repayMethod, setRepayMethod] = useState<'cash' | 'transfer'>('transfer');
   const [repayNote, setRepayNote] = useState('');
   const [isSavingRepay, setIsSavingRepay] = useState(false);
+
+  // Delete capital loan transaction confirm modal
+  const [deleteLoanTxTarget, setDeleteLoanTxTarget] = useState<{
+    loan: PosCapitalLoan;
+    tx: PosCapitalLoanTransaction;
+  } | null>(null);
+  const [isDeletingLoanTx, setIsDeletingLoanTx] = useState(false);
 
   // Expense form state (add / edit)
   const [editingExpense, setEditingExpense] = useState<PosExpense | null>(null);
@@ -384,6 +393,26 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
       );
     } finally {
       setIsSavingRepay(false);
+    }
+  };
+
+  const handleConfirmDeleteLoanTx = async () => {
+    if (!deleteLoanTxTarget) return;
+    setIsDeletingLoanTx(true);
+    try {
+      await deleteCapitalLoanTransaction(
+        deleteLoanTxTarget.loan,
+        deleteLoanTxTarget.tx
+      );
+      setDeleteLoanTxTarget(null);
+      showToast('ok', 'ลบรายการเงินยืม/คืนทุน และคืนยอดกระเป๋าเงินร้านเรียบร้อย');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบรายการเงินทุนไม่สำเร็จ'
+      );
+    } finally {
+      setIsDeletingLoanTx(false);
     }
   };
 
@@ -926,9 +955,9 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               <div className="divide-y divide-black/[0.05]">
                 {loans.map((l) => {
                   const hasRemain = (l.remainingAmount || 0) > 0;
-                  const recentTx = [...(l.transactions || [])]
-                    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                    .slice(0, 3);
+                  const recentTx = [...(l.transactions || [])].sort((a, b) =>
+                    b.createdAt.localeCompare(a.createdAt)
+                  );
                   return (
                     <div key={l.id} className="p-4 space-y-2.5">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 tabular-nums">
@@ -977,28 +1006,46 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
 
                       {recentTx.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
-                          {recentTx.map((tx) => (
-                            <span
-                              key={tx.id}
-                              className={`px-2.5 py-1 rounded-full ${
-                                tx.type === 'borrow'
-                                  ? 'bg-[#f2f2f7] text-[#1d1d1f]'
-                                  : 'bg-[#edf8f0] text-[#1d6f3a]'
-                              }`}
-                            >
-                              {tx.type === 'borrow' ? 'ยืม' : 'คืน'} ฿
-                              {formatMoney(tx.amount)} (
-                              {tx.method === 'cash'
-                                ? 'เงินสด'
-                                : tx.method === 'transfer'
-                                ? 'โอน'
-                                : tx.method === 'stock_in'
-                                ? 'ทุนของเข้า'
-                                : 'หักค่าแรง'}
-                              ) •{' '}
-                              {formatThaiDate(tx.createdAt)}
-                            </span>
-                          ))}
+                          {recentTx.map((tx) => {
+                            const canDelete =
+                              tx.method === 'cash' || tx.method === 'transfer';
+                            return (
+                              <span
+                                key={tx.id}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full ${
+                                  tx.type === 'borrow'
+                                    ? 'bg-[#f2f2f7] text-[#1d1d1f]'
+                                    : 'bg-[#edf8f0] text-[#1d6f3a]'
+                                }`}
+                              >
+                                <span>
+                                  {tx.type === 'borrow' ? 'ยืม' : 'คืน'} ฿
+                                  {formatMoney(tx.amount)} (
+                                  {tx.method === 'cash'
+                                    ? 'เงินสด'
+                                    : tx.method === 'transfer'
+                                    ? 'โอน'
+                                    : tx.method === 'stock_in'
+                                    ? 'ทุนของเข้า'
+                                    : 'หักค่าแรง'}
+                                  ) • {formatThaiDate(tx.createdAt)}
+                                  {tx.note ? ` • ${tx.note}` : ''}
+                                </span>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteLoanTxTarget({ loan: l, tx })
+                                    }
+                                    className="w-4.5 h-4.5 rounded-full bg-black/[0.08] hover:bg-[#b4232c] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                                    title="ลบรายการนี้และคืนยอดเงิน"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1499,6 +1546,55 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 className="h-10 px-5 rounded-full bg-[#C92A2A] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {isDeletingTransfer ? 'กำลังลบ...' : 'ยืนยันลบ'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Capital Loan Transaction Confirm Modal */}
+      {deleteLoanTxTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingLoanTx) setDeleteLoanTxTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-[#1d1d1f]">
+              ยืนยันลบรายการเงินทุน?
+            </h3>
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
+              ลบรายการ{' '}
+              <strong>
+                {deleteLoanTxTarget.tx.type === 'borrow' ? 'ยืมทุน' : 'คืนทุน'} ฿
+                {formatMoney(deleteLoanTxTarget.tx.amount)}
+              </strong>{' '}
+              ของ <strong>{deleteLoanTxTarget.loan.lenderName}</strong> ระบบจะปรับยอดคงค้างและคืนยอด
+              {deleteLoanTxTarget.tx.method === 'cash'
+                ? 'เงินสดในเก๊ะ'
+                : 'บัญชีร้าน'}{' '}
+              ให้อัตโนมัติ
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingLoanTx}
+                onClick={() => setDeleteLoanTxTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-xs font-medium cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingLoanTx}
+                onClick={() => void handleConfirmDeleteLoanTx()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingLoanTx ? 'กำลังลบ...' : 'ยืนยันลบ'}
               </button>
             </div>
           </div>

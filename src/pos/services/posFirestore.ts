@@ -1462,6 +1462,155 @@ export const recordStockAdjustment = async (
   await commitBatchOfflineSafe(batch);
 };
 
+export interface UpdateStockAdjustmentInput {
+  oldMovement: PosStockMovement;
+  type: Extract<PosStockMovementType, 'expired' | 'damaged' | 'internal_use' | 'adjust'>;
+  qtyDelta: number;
+  note?: string;
+}
+
+export const updateStockAdjustment = async (
+  input: UpdateStockAdjustmentInput
+): Promise<void> => {
+  const { oldMovement } = input;
+  if (
+    oldMovement.type === 'sale' ||
+    oldMovement.type === 'void_return' ||
+    oldMovement.type === 'stock_in'
+  ) {
+    throw new Error('ไม่สามารถแก้ไขรายการประเภทนี้จากหน้าสต็อกได้');
+  }
+  const newDelta = round2(input.qtyDelta);
+  if (newDelta === 0) {
+    throw new Error('จำนวนที่ตัด/ปรับต้องไม่เท่ากับ 0');
+  }
+
+  const now = new Date().toISOString();
+  const unitCost = round2(Math.max(0, oldMovement.unitCost ?? 0));
+  const oldDelta = round2(oldMovement.qtyDelta);
+  const diffQty = round2(newDelta - oldDelta);
+
+  const oldCostDelta = round2(oldDelta * unitCost);
+  const newCostDelta = round2(newDelta * unitCost);
+  const diffCostValue = round2(newCostDelta - oldCostDelta);
+
+  const oldWriteOff =
+    oldMovement.type !== 'adjust' && oldCostDelta < 0
+      ? round2(Math.abs(oldCostDelta))
+      : 0;
+  const newWriteOff =
+    input.type !== 'adjust' && newCostDelta < 0
+      ? round2(Math.abs(newCostDelta))
+      : 0;
+  const diffWriteOff = round2(newWriteOff - oldWriteOff);
+
+  const cleanNote = input.note?.trim();
+  const updatedDoc: PosStockMovement = {
+    ...oldMovement,
+    type: input.type,
+    qtyDelta: newDelta,
+    ...(cleanNote ? { note: cleanNote } : { note: '' }),
+  };
+  if (!cleanNote) delete updatedDoc.note;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.stockMovements, oldMovement.id), updatedDoc);
+
+  if (diffQty !== 0) {
+    batch.set(
+      doc(db, POS_COL.products, oldMovement.productId),
+      {
+        stockQty: increment(diffQty),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  if (diffCostValue !== 0) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        totalInventoryCostValue: increment(diffCostValue),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  if (diffWriteOff !== 0) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, oldMovement.dateKey),
+      {
+        dateKey: oldMovement.dateKey,
+        totalWriteOffCost: increment(diffWriteOff),
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export const deleteStockAdjustment = async (
+  movement: PosStockMovement
+): Promise<void> => {
+  if (
+    movement.type === 'sale' ||
+    movement.type === 'void_return' ||
+    movement.type === 'stock_in'
+  ) {
+    throw new Error('ไม่สามารถลบรายการประเภทนี้จากหน้าสต็อกได้');
+  }
+
+  const now = new Date().toISOString();
+  const unitCost = round2(Math.max(0, movement.unitCost ?? 0));
+  const oldDelta = round2(movement.qtyDelta);
+  const oldCostDelta = round2(oldDelta * unitCost);
+  const oldWriteOff =
+    movement.type !== 'adjust' && oldCostDelta < 0
+      ? round2(Math.abs(oldCostDelta))
+      : 0;
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, POS_COL.stockMovements, movement.id));
+
+  if (oldDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.products, movement.productId),
+      {
+        stockQty: increment(-oldDelta),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  if (oldCostDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        totalInventoryCostValue: increment(-oldCostDelta),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  if (oldWriteOff !== 0) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, movement.dateKey),
+      {
+        dateKey: movement.dateKey,
+        totalWriteOffCost: increment(-oldWriteOff),
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+};
+
 export interface ResortBookingLinkOption {
   id: string;
   bookingCode: string;
@@ -1719,6 +1868,148 @@ export const receiveDebtPayment = async (
   return paymentDoc;
 };
 
+export const updateDebtPayment = async (
+  oldPayment: PosDebtPayment,
+  next: { amount: number; method: 'cash' | 'transfer'; note?: string }
+): Promise<PosDebtPayment> => {
+  if (oldPayment.method === 'wage_deduction') {
+    throw new Error('รายการหักค่าแรงไม่สามารถเปลี่ยนเป็นเงินสด/โอนได้ กรุณาลบแล้วลงใหม่');
+  }
+  const newAmount = round2(next.amount);
+  if (Number.isNaN(newAmount) || newAmount <= 0) {
+    throw new Error('กรุณากรอกจำนวนเงินมากกว่า 0 บาท');
+  }
+
+  const now = new Date().toISOString();
+  const cleanNote = next.note?.trim();
+  const oldAmount = round2(oldPayment.amount);
+  const amountDelta = round2(newAmount - oldAmount);
+
+  const oldCash = oldPayment.method === 'cash' ? oldAmount : 0;
+  const oldTransfer = oldPayment.method === 'transfer' ? oldAmount : 0;
+  const newCash = next.method === 'cash' ? newAmount : 0;
+  const newTransfer = next.method === 'transfer' ? newAmount : 0;
+
+  const cashDelta = round2(newCash - oldCash);
+  const transferDelta = round2(newTransfer - oldTransfer);
+
+  const updatedDoc: PosDebtPayment = {
+    ...oldPayment,
+    amount: newAmount,
+    method: next.method,
+    ...(cleanNote ? { note: cleanNote } : {}),
+  };
+  if (!cleanNote) delete updatedDoc.note;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.debtPayments, oldPayment.id), updatedDoc);
+
+  if (amountDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.debtors, oldPayment.debtorId),
+      {
+        balance: increment(-amountDelta),
+        totalPaid: increment(amountDelta),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  if (cashDelta !== 0 || transferDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, oldPayment.dateKey),
+      {
+        dateKey: oldPayment.dateKey,
+        ...(cashDelta !== 0 ? { debtRepaidCash: increment(cashDelta) } : {}),
+        ...(transferDelta !== 0
+          ? { debtRepaidTransfer: increment(transferDelta) }
+          : {}),
+      },
+      { merge: true }
+    );
+  }
+
+  if (amountDelta !== 0 || cashDelta !== 0 || transferDelta !== 0) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        ...(amountDelta !== 0
+          ? { totalReceivables: increment(-amountDelta) }
+          : {}),
+        ...(cashDelta !== 0 ? { cashBalance: increment(cashDelta) } : {}),
+        ...(transferDelta !== 0
+          ? { bankBalance: increment(transferDelta) }
+          : {}),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+  return updatedDoc;
+};
+
+export const deleteDebtPayment = async (
+  payment: PosDebtPayment
+): Promise<void> => {
+  if (payment.method === 'wage_deduction') {
+    if (
+      payment.wageBearer === 'minimart' ||
+      payment.offsetLoanId ||
+      payment.reimbursedAt
+    ) {
+      throw new Error(
+        'รายการหักค่าแรงนี้ผูกกับค่าใช้จ่ายร้าน/เงินยืมทุน/การชดเชยแล้ว ไม่สามารถลบตรงๆ ได้'
+      );
+    }
+  }
+
+  const now = new Date().toISOString();
+  const amt = round2(payment.amount);
+  const isCash = payment.method === 'cash';
+  const isTransfer = payment.method === 'transfer';
+  const isWage = payment.method === 'wage_deduction';
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, POS_COL.debtPayments, payment.id));
+
+  batch.set(
+    doc(db, POS_COL.debtors, payment.debtorId),
+    {
+      balance: increment(amt),
+      totalPaid: increment(-amt),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.dailySummaries, payment.dateKey),
+    {
+      dateKey: payment.dateKey,
+      ...(isCash ? { debtRepaidCash: increment(-amt) } : {}),
+      ...(isTransfer ? { debtRepaidTransfer: increment(-amt) } : {}),
+      ...(isWage ? { debtRepaidWage: increment(-amt) } : {}),
+    },
+    { merge: true }
+  );
+
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      totalReceivables: increment(amt),
+      ...(isCash ? { cashBalance: increment(-amt) } : {}),
+      ...(isTransfer ? { bankBalance: increment(-amt) } : {}),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await commitBatchOfflineSafe(batch);
+};
+
 export const subscribeToPosDailySummary = (
   dateKey: string,
   onUpdate: (summary: PosDailySummary | null) => void
@@ -1818,6 +2109,60 @@ export const closePosShift = async (input: {
     return;
   }
   await updateDoc(ref, patch);
+};
+
+export const updatePosShift = async (
+  shift: PosShift,
+  patchInput: { openingFloat?: number; countedCash?: number }
+): Promise<void> => {
+  const nextOpeningFloat =
+    patchInput.openingFloat !== undefined
+      ? round2(Math.max(0, patchInput.openingFloat))
+      : round2(shift.openingFloat);
+
+  const ref = doc(db, POS_COL.shifts, shift.id);
+
+  if (shift.status === 'open') {
+    const patch = {
+      openingFloat: nextOpeningFloat,
+      expectedCash: nextOpeningFloat,
+    };
+    if (!isOnlineNow()) {
+      updateDoc(ref, patch).catch(() => {});
+      return;
+    }
+    await updateDoc(ref, patch);
+    return;
+  }
+
+  const floatDiff = round2(nextOpeningFloat - shift.openingFloat);
+  const nextExpectedCash = round2(shift.expectedCash + floatDiff);
+  const nextCountedCash =
+    patchInput.countedCash !== undefined
+      ? round2(Math.max(0, patchInput.countedCash))
+      : round2(shift.countedCash ?? nextExpectedCash);
+  const nextCashDiff = round2(nextCountedCash - nextExpectedCash);
+
+  const patch = {
+    openingFloat: nextOpeningFloat,
+    expectedCash: nextExpectedCash,
+    countedCash: nextCountedCash,
+    cashDiff: nextCashDiff,
+  };
+  if (!isOnlineNow()) {
+    updateDoc(ref, patch).catch(() => {});
+    return;
+  }
+  await updateDoc(ref, patch);
+};
+
+export const deletePosShift = async (shiftId: string): Promise<void> => {
+  const ref = doc(db, POS_COL.shifts, shiftId);
+  if (!isOnlineNow()) {
+    deleteDoc(ref).catch(() => {});
+    return;
+  }
+  await deleteDoc(ref);
 };
 
 // ===== Phase 4: Capital Loans, Expenses, Profit Dashboard & Recalculate Wallet =====
@@ -2053,6 +2398,85 @@ export const recordCapitalLoanTransaction = async (
         ...(isBorrow
           ? { cashCapitalIn: increment(cleanAmount) }
           : { cashCapitalOut: increment(cleanAmount) }),
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+};
+
+export const deleteCapitalLoanTransaction = async (
+  loan: PosCapitalLoan,
+  tx: PosCapitalLoanTransaction
+): Promise<void> => {
+  if (tx.method !== 'cash' && tx.method !== 'transfer') {
+    throw new Error(
+      'รายการนี้เชื่อมกับสต็อกรับเข้าหรือหักค่าแรงลูกหนี้ ไม่สามารถลบแยกต่างหากได้'
+    );
+  }
+
+  const now = new Date().toISOString();
+  const cleanAmount = round2(tx.amount);
+  const isCash = tx.method === 'cash';
+  const isBorrow = tx.type === 'borrow';
+  const remainingTx = (loan.transactions || []).filter((item) => item.id !== tx.id);
+
+  let nextBorrowed = 0;
+  let nextRepaid = 0;
+  remainingTx.forEach((item) => {
+    if (item.type === 'borrow') nextBorrowed += item.amount || 0;
+    else nextRepaid += item.amount || 0;
+  });
+  nextBorrowed = round2(nextBorrowed);
+  nextRepaid = round2(nextRepaid);
+  const nextRemaining = round2(nextBorrowed - nextRepaid);
+
+  const batch = writeBatch(db);
+  const loanRef = doc(db, POS_COL.capitalLoans, loan.id);
+
+  if (remainingTx.length === 0 && nextBorrowed === 0 && nextRepaid === 0) {
+    batch.delete(loanRef);
+  } else {
+    batch.set(
+      loanRef,
+      {
+        borrowedAmount: nextBorrowed,
+        repaidAmount: nextRepaid,
+        remainingAmount: nextRemaining,
+        transactions: remainingTx,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  // Reverse wallet impact (opposite of recordCapitalLoanTransaction)
+  const reverseWalletDelta = isBorrow ? -cleanAmount : cleanAmount;
+  batch.set(
+    doc(db, POS_COL.storeWallet, 'main'),
+    {
+      totalLoanOutstanding: increment(reverseWalletDelta),
+      ...(isCash
+        ? { cashBalance: increment(reverseWalletDelta) }
+        : { bankBalance: increment(reverseWalletDelta) }),
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  if (isCash) {
+    const txDate = new Date(tx.createdAt);
+    const txDateKey = Number.isNaN(txDate.getTime())
+      ? formatLocalDate(new Date())
+      : formatLocalDate(txDate);
+    batch.set(
+      doc(db, POS_COL.dailySummaries, txDateKey),
+      {
+        dateKey: txDateKey,
+        ...(isBorrow
+          ? { cashCapitalIn: increment(-cleanAmount) }
+          : { cashCapitalOut: increment(-cleanAmount) }),
       },
       { merge: true }
     );
