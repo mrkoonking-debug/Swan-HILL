@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
+  ClipboardPaste,
 } from 'lucide-react';
 import {
   importPosProductsBatch,
@@ -44,6 +45,9 @@ interface ParsedRow {
   costAvg: number;
   stockQty: number;
   isDuplicate: boolean;
+  matchedExistingName?: string;
+  matchKind?: 'barcode' | 'exact_name' | 'similar_name';
+  selected: boolean;
   errors: string[];
 }
 
@@ -56,6 +60,66 @@ const CSV_HEADERS = [
   'ต้นทุนเฉลี่ย',
   'สต็อกตั้งต้น',
 ];
+
+const normalizeForMatch = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[()[\]{}\-_/.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const extractKeywords = (s: string): string[] =>
+  normalizeForMatch(s)
+    .split(' ')
+    .filter(
+      (w) =>
+        w.length >= 2 &&
+        !/^\d+(มล|ml|l|g|กรัม|บ|บาท|ลิตร)?$/.test(w) &&
+        !['ขวด', 'กระป๋อง', 'ซอง', 'ชิ้น', 'ถุง', 'กล่อง', 'เล็ก', 'กลาง', 'ใหญ่', 'น้ำดื่ม', 'เบียร์'].includes(
+          w
+        )
+    );
+
+const findNameMatch = (
+  candidateName: string,
+  existingProducts: PosProduct[]
+): { existing: PosProduct; kind: 'exact_name' | 'similar_name' } | null => {
+  const normCandidate = normalizeForMatch(candidateName);
+  if (!normCandidate) return null;
+
+  for (const p of existingProducts) {
+    if (p.isActive === false) continue;
+    if (normalizeForMatch(p.name) === normCandidate) {
+      return { existing: p, kind: 'exact_name' };
+    }
+  }
+
+  const candWords = extractKeywords(candidateName);
+  if (candWords.length === 0) return null;
+
+  for (const p of existingProducts) {
+    if (p.isActive === false) continue;
+    const normExisting = normalizeForMatch(p.name);
+    if (
+      normCandidate.length >= 4 &&
+      (normExisting.includes(normCandidate) || normCandidate.includes(normExisting))
+    ) {
+      return { existing: p, kind: 'similar_name' };
+    }
+    const existWords = new Set(extractKeywords(p.name));
+    if (existWords.size === 0) continue;
+    let overlap = 0;
+    candWords.forEach((w) => {
+      if (existWords.has(w)) overlap += 1;
+    });
+    const minLen = Math.min(candWords.length, existWords.size);
+    if (overlap >= 2 && overlap / minLen >= 0.65) {
+      return { existing: p, kind: 'similar_name' };
+    }
+  }
+
+  return null;
+};
 
 const parseCsvLines = (text: string): string[][] => {
   const clean = text.replace(/^\uFEFF/, '');
@@ -112,7 +176,7 @@ const parseCsvLines = (text: string): string[][] => {
 const downloadTemplateCsv = () => {
   const sampleRows = [
     CSV_HEADERS,
-    ['8851959132012', 'โค้ก 325 มล.', 'เครื่องดื่ม', 'กระป๋อง', '15', '11.5', '24'],
+    ['8851959132012', 'โค้ก 325 มล. (Coca-Cola)', 'เครื่องดื่ม', 'กระป๋อง', '15', '11.5', '24'],
     ['', 'น้ำแข็งหลอดถุงเล็ก', 'น้ำแข็ง/อื่นๆ', 'ถุง', '10', '5', '10'],
   ];
 
@@ -149,6 +213,8 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   onImported,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [inputMode, setInputMode] = useState<'paste' | 'csv'>('paste');
+  const [pasteText, setPasteText] = useState('');
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
@@ -174,38 +240,45 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const stats = useMemo(() => {
     let invalidCount = 0;
     let duplicateCount = 0;
-    let readyCount = 0;
+    let selectedCount = 0;
     let estimatedInventoryDelta = 0;
+
     parsedRows.forEach((r) => {
       if (r.errors.length > 0) {
         invalidCount += 1;
         return;
       }
-      if (r.isDuplicate) {
+      if (r.isDuplicate || r.matchKind) {
         duplicateCount += 1;
-        if (duplicateMode === 'overwrite') {
-          readyCount += 1;
-          const existing = r.barcode
-            ? existingByKey.get(r.barcode) ||
-              existingByKey.get(sanitizeDocId(r.barcode))
-            : undefined;
-          const oldVal = existing
-            ? Math.max(0, existing.stockQty || 0) *
-              Math.max(0, existing.costAvg || 0)
-            : 0;
-          const newVal = Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
-          estimatedInventoryDelta += newVal - oldVal;
-        }
+      }
+      if (!r.selected) return;
+
+      if (r.isDuplicate && duplicateMode === 'skip') {
+        return;
+      }
+
+      selectedCount += 1;
+      if (r.isDuplicate && duplicateMode === 'overwrite') {
+        const existing = r.barcode
+          ? existingByKey.get(r.barcode) ||
+            existingByKey.get(sanitizeDocId(r.barcode))
+          : undefined;
+        const oldVal = existing
+          ? Math.max(0, existing.stockQty || 0) *
+            Math.max(0, existing.costAvg || 0)
+          : 0;
+        const newVal = Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
+        estimatedInventoryDelta += newVal - oldVal;
       } else {
-        readyCount += 1;
         estimatedInventoryDelta +=
           Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
       }
     });
+
     return {
       invalidCount,
       duplicateCount,
-      readyCount,
+      selectedCount,
       estimatedInventoryDelta: round2(estimatedInventoryDelta),
     };
   }, [parsedRows, duplicateMode, existingByKey]);
@@ -215,9 +288,159 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const handleClose = () => {
     if (isImporting) return;
     setFileName('');
+    setPasteText('');
     setParsedRows([]);
     setParseError(null);
     onClose();
+  };
+
+  const buildRowsFromMatrix = (
+    dataLines: string[][],
+    startLineNo: number,
+    isPipeOrSimpleList: boolean
+  ): ParsedRow[] => {
+    const seenBarcodes = new Set<string>();
+    const seenNames = new Set<string>();
+
+    return dataLines.map((cols, idx) => {
+      const lineNo = startLineNo + idx;
+      let barcode = '';
+      let name = '';
+      let category: string = POS_CATEGORIES[0];
+      let unit: string = POS_UNITS[0];
+      let priceRaw = '0';
+      let costRaw = '0';
+      let stockRaw = '0';
+
+      if (isPipeOrSimpleList) {
+        // Supports: "ชื่อสินค้า | หมวดหมู่ | หน่วยนับ | ราคาขาย" or just "ชื่อสินค้า"
+        name = (cols[0] || '').replace(/^\d+[.)]\s*/, '').trim();
+        category = (cols[1] || '').trim() || POS_CATEGORIES[0];
+        unit = (cols[2] || '').trim() || POS_UNITS[0];
+        priceRaw = (cols[3] || '').trim() || '0';
+        costRaw = (cols[4] || '').trim() || '0';
+        stockRaw = (cols[5] || '').trim() || '0';
+        barcode = (cols[6] || '').trim();
+      } else {
+        barcode = (cols[0] || '').trim();
+        name = (cols[1] || '').trim();
+        category = (cols[2] || '').trim() || POS_CATEGORIES[0];
+        unit = (cols[3] || '').trim() || POS_UNITS[0];
+        priceRaw = (cols[4] || '').trim();
+        costRaw = (cols[5] || '').trim();
+        stockRaw = (cols[6] || '').trim();
+      }
+
+      const price = priceRaw === '' ? 0 : Number(priceRaw.replace(/,/g, ''));
+      const costAvg = costRaw === '' ? 0 : Number(costRaw.replace(/,/g, ''));
+      const stockQty = stockRaw === '' ? 0 : Number(stockRaw.replace(/,/g, ''));
+
+      const errors: string[] = [];
+      if (!name) errors.push('ไม่มีชื่อสินค้า');
+      if (Number.isNaN(price) || price < 0) errors.push('ราคาขายไม่ถูกต้อง');
+      if (Number.isNaN(costAvg) || costAvg < 0) errors.push('ต้นทุนไม่ถูกต้อง');
+      if (Number.isNaN(stockQty) || stockQty < 0) errors.push('สต็อกไม่ถูกต้อง');
+
+      const sanitized = barcode ? sanitizeDocId(barcode) : '';
+      const existingBarcodeDoc = barcode
+        ? existingByKey.get(barcode) || existingByKey.get(sanitized)
+        : undefined;
+      const isBarcodeDup =
+        Boolean(barcode) &&
+        (Boolean(existingBarcodeDoc) || seenBarcodes.has(sanitized));
+
+      let matchKind: ParsedRow['matchKind'];
+      let matchedExistingName: string | undefined;
+
+      const normName = normalizeForMatch(name);
+      if (isBarcodeDup) {
+        matchKind = 'barcode';
+        matchedExistingName = existingBarcodeDoc?.name || 'ซ้ำในรายการเดียวกัน';
+      } else if (normName && seenNames.has(normName)) {
+        matchKind = 'exact_name';
+        matchedExistingName = 'ซ้ำในชุดที่วางนี้';
+      } else if (name) {
+        const found = findNameMatch(name, existingProducts);
+        if (found) {
+          matchKind = found.kind;
+          matchedExistingName = found.existing.name;
+        }
+      }
+
+      if (barcode && errors.length === 0) seenBarcodes.add(sanitized);
+      if (normName && errors.length === 0) seenNames.add(normName);
+
+      // Clean new items are auto-checked; duplicates / similar names are unchecked by default
+      const selected = errors.length === 0 && !isBarcodeDup && !matchKind;
+
+      return {
+        lineNo,
+        barcode,
+        name,
+        category,
+        unit,
+        priceRaw: priceRaw || '0',
+        costRaw: costRaw || '0',
+        stockRaw: stockRaw || '0',
+        price: Number.isNaN(price) ? 0 : price,
+        costAvg: Number.isNaN(costAvg) ? 0 : costAvg,
+        stockQty: Number.isNaN(stockQty) ? 0 : stockQty,
+        isDuplicate: isBarcodeDup,
+        matchedExistingName,
+        matchKind,
+        selected,
+        errors,
+      };
+    });
+  };
+
+  const handleParsePastedText = () => {
+    setParseError(null);
+    const trimmed = pasteText.trim();
+    if (!trimmed) {
+      setParseError('กรุณาวางรายการสินค้าก่อนกดตรวจเช็ก');
+      return;
+    }
+
+    const rawLines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('//'));
+
+    if (rawLines.length === 0) {
+      setParseError('ไม่พบรายการสินค้าในข้อความที่วาง');
+      return;
+    }
+
+    const looksLikeCsv =
+      rawLines[0].includes(',') &&
+      (rawLines[0].includes('บาร์โค้ด') ||
+        rawLines[0].toLowerCase().includes('barcode') ||
+        rawLines[0].split(',').length >= 5);
+
+    if (looksLikeCsv) {
+      const allLines = parseCsvLines(trimmed);
+      const firstCell = (allLines[0][0] || '').replace(/^\uFEFF/, '');
+      const secondCell = allLines[0][1] || '';
+      const hasHeader =
+        firstCell.includes('บาร์โค้ด') ||
+        firstCell.toLowerCase().includes('barcode') ||
+        secondCell.includes('ชื่อสินค้า') ||
+        secondCell.toLowerCase().includes('name');
+      const dataLines = hasHeader ? allLines.slice(1) : allLines;
+      setParsedRows(buildRowsFromMatrix(dataLines, hasHeader ? 2 : 1, false));
+      return;
+    }
+
+    // Pipe-separated ("ชื่อ | หมวด | หน่วย | ราคา") or tab-separated or 1 name per line
+    const matrix = rawLines.map((line) =>
+      line.includes('|')
+        ? line.split('|').map((c) => c.trim())
+        : line.includes('\t')
+        ? line.split('\t').map((c) => c.trim())
+        : [line]
+    );
+    setParsedRows(buildRowsFromMatrix(matrix, 1, true));
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -250,55 +473,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         return;
       }
 
-      const seenInFile = new Set<string>();
-      const built: ParsedRow[] = dataLines.map((cols, idx) => {
-        const lineNo = (hasHeader ? 2 : 1) + idx;
-        const barcode = (cols[0] || '').trim();
-        const name = (cols[1] || '').trim();
-        const category = (cols[2] || '').trim() || POS_CATEGORIES[0];
-        const unit = (cols[3] || '').trim() || POS_UNITS[0];
-        const priceRaw = (cols[4] || '').trim();
-        const costRaw = (cols[5] || '').trim();
-        const stockRaw = (cols[6] || '').trim();
-
-        const price = priceRaw === '' ? NaN : Number(priceRaw.replace(/,/g, ''));
-        const costAvg = costRaw === '' ? 0 : Number(costRaw.replace(/,/g, ''));
-        const stockQty = stockRaw === '' ? 0 : Number(stockRaw.replace(/,/g, ''));
-
-        const errors: string[] = [];
-        if (!name) errors.push('ไม่มีชื่อสินค้า');
-        if (Number.isNaN(price) || price < 0) errors.push('ราคาขายไม่ถูกต้อง');
-        if (Number.isNaN(costAvg) || costAvg < 0) errors.push('ต้นทุนไม่ถูกต้อง');
-        if (Number.isNaN(stockQty) || stockQty < 0) errors.push('สต็อกไม่ถูกต้อง');
-
-        const sanitized = barcode ? sanitizeDocId(barcode) : '';
-        const isDuplicate =
-          Boolean(barcode) &&
-          (existingByKey.has(barcode) ||
-            existingByKey.has(sanitized) ||
-            seenInFile.has(sanitized));
-        if (barcode && errors.length === 0) {
-          seenInFile.add(sanitized);
-        }
-
-        return {
-          lineNo,
-          barcode,
-          name,
-          category,
-          unit,
-          priceRaw,
-          costRaw,
-          stockRaw,
-          price: Number.isNaN(price) ? 0 : price,
-          costAvg: Number.isNaN(costAvg) ? 0 : costAvg,
-          stockQty: Number.isNaN(stockQty) ? 0 : stockQty,
-          isDuplicate,
-          errors,
-        };
-      });
-
-      setParsedRows(built);
+      setParsedRows(buildRowsFromMatrix(dataLines, hasHeader ? 2 : 1, false));
     } catch (err) {
       console.error('[POS] CSV read error:', err);
       setParseError('อ่านไฟล์ CSV ไม่สำเร็จ');
@@ -308,14 +483,42 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     }
   };
 
+  const toggleRowSelection = (lineNo: number) => {
+    setParsedRows((prev) =>
+      prev.map((r) =>
+        r.lineNo === lineNo && r.errors.length === 0
+          ? { ...r, selected: !r.selected }
+          : r
+      )
+    );
+  };
+
+  const selectOnlyNewRows = () => {
+    setParsedRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        selected: r.errors.length === 0 && !r.isDuplicate && !r.matchKind,
+      }))
+    );
+  };
+
+  const selectAllValidRows = (checked: boolean) => {
+    setParsedRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        selected: checked && r.errors.length === 0,
+      }))
+    );
+  };
+
   const handleConfirmImport = async () => {
     if (!isOnline) {
-      setParseError('กำลัง Offline ไม่สามารถนำเข้า CSV ได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน');
+      setParseError('กำลัง Offline ไม่สามารถนำเข้าสินค้าได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน');
       return;
     }
 
     const validRows: CsvImportProductRow[] = parsedRows
-      .filter((r) => r.errors.length === 0)
+      .filter((r) => r.errors.length === 0 && r.selected)
       .map((r) => ({
         barcode: r.barcode || undefined,
         name: r.name,
@@ -334,7 +537,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       !lenderName.trim()
     ) {
       setParseError(
-        'กรุณาระบุชื่อเจ้าหนี้ทุนสำหรับมูลค่าสต็อกตั้งต้นในไฟล์ CSV เพื่อไม่ให้ Net Worth เด้งกำไรทิพย์'
+        'กรุณาระบุชื่อเจ้าหนี้ทุนสำหรับมูลค่าสต็อกตั้งต้นเพื่อไม่ให้ Net Worth เด้งกำไรทิพย์'
       );
       return;
     }
@@ -353,14 +556,17 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
             fundingSource === 'unpaid_capital' ? lenderName.trim() : undefined,
         }
       );
-      const summary = `นำเข้าสำเร็จ ${res.importedCount} • เขียนทับ ${res.overwrittenCount} • ข้าม ${res.skippedCount}`;
+      const summary = `นำเข้าสำเร็จ ${res.importedCount} รายการ${
+        res.overwrittenCount > 0 ? ` • เขียนทับ ${res.overwrittenCount}` : ''
+      }${res.skippedCount > 0 ? ` • ข้าม ${res.skippedCount}` : ''}`;
       onImported(summary);
       setFileName('');
+      setPasteText('');
       setParsedRows([]);
       onClose();
     } catch (err) {
       setParseError(
-        err instanceof Error ? err.message : 'นำเข้าข้อมูล CSV ไม่สำเร็จ'
+        err instanceof Error ? err.message : 'นำเข้าข้อมูลไม่สำเร็จ'
       );
     } finally {
       setIsImporting(false);
@@ -369,31 +575,31 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={handleClose}
     >
       <div
-        className="w-full max-w-3xl bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] flex flex-col"
+        className="w-full max-w-3xl bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-4 sm:p-6 shadow-2xl space-y-3.5 my-auto max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-full bg-[#edf8f0] text-[#1d6f3a] flex items-center justify-center shrink-0">
               <FileSpreadsheet className="w-4.5 h-4.5" />
             </div>
             <div>
               <h3 className="text-base font-semibold text-[#1d1d1f]">
-                นำเข้าสินค้าจากไฟล์ CSV
+                นำเข้าสินค้าแบบติ๊กเลือก (เช็กซ้ำอัตโนมัติ)
               </h3>
               <p className="text-[11px] text-[#6e6e73]">
-                รองรับ UTF-8 ภาษาไทย • แบ่งบันทึกชุดละไม่เกิน 400 รายการ
+                วางรายการจากแชทหรืออัปโหลด CSV • เทียบของที่มีอยู่ในร้านและติ๊กเลือกเอาเฉพาะตัวที่ต้องการ
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+            className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -403,38 +609,101 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
           <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 text-[#9a5b00] px-4 py-3 text-xs flex items-center gap-2 shrink-0">
             <WifiOff className="w-4 h-4 shrink-0" />
             <span>
-              ขณะนี้กำลัง <strong>Offline</strong> — ล็อกการนำเข้า CSV ชั่วคราว กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน
+              ขณะนี้กำลัง <strong>Offline</strong> — กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนนำเข้าสินค้า
             </span>
           </div>
         )}
 
-        {/* Template + Upload controls */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {/* Mode Switcher */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={downloadTemplateCsv}
-            className="h-10 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => {
+              setInputMode('paste');
+              setParseError(null);
+            }}
+            className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              inputMode === 'paste'
+                ? 'bg-[#1d1d1f] text-white'
+                : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+            }`}
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>ดาวน์โหลดไฟล์ตัวอย่าง CSV</span>
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            <span>วางรายการจากแชท</span>
           </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={(e) => void handleFileChange(e)}
-            className="hidden"
-          />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => {
+              setInputMode('csv');
+              setParseError(null);
+            }}
+            className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              inputMode === 'csv'
+                ? 'bg-[#1d1d1f] text-white'
+                : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+            }`}
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{fileName ? `เปลี่ยนไฟล์ (${fileName})` : 'เลือกไฟล์ CSV'}</span>
+            <span>เลือกไฟล์ CSV</span>
           </button>
         </div>
+
+        {/* Paste Mode Input */}
+        {inputMode === 'paste' && (
+          <div className="space-y-2 shrink-0">
+            <textarea
+              rows={parsedRows.length > 0 ? 2 : 4}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={
+                'วางรายการสินค้าทีละบรรทัด เช่น:\nเลย์ รสโนริสาหร่าย (Lay\'s Nori) | ขนม | ซอง | 20\nมาม่า ต้มยำกุ้ง (Mama Tom Yum) | อาหารสำเร็จรูป | ซอง | 7'
+              }
+              className="w-full rounded-2xl bg-white border border-black/[0.1] px-3.5 py-2.5 text-xs text-[#1d1d1f] outline-none focus:border-[#2563EB] resize-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#6e6e73]">
+                รูปแบบ: ชื่อสินค้า | หมวดหมู่ | หน่วยนับ | ราคา (ใส่แค่ชื่ออย่างเดียวก็ได้)
+              </span>
+              <button
+                type="button"
+                onClick={handleParsePastedText}
+                className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                ตรวจเช็กซ้ำและพรีวิว
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* CSV Upload Mode */}
+        {inputMode === 'csv' && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={downloadTemplateCsv}
+              className="h-10 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>ดาวน์โหลดไฟล์ตัวอย่าง CSV</span>
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{fileName ? `เปลี่ยนไฟล์ (${fileName})` : 'เลือกไฟล์ CSV'}</span>
+            </button>
+          </div>
+        )}
 
         {parseError && (
           <div className="rounded-2xl bg-[#fdeff0] text-[#b4232c] px-4 py-2.5 text-xs flex items-center gap-2 shrink-0">
@@ -443,17 +712,17 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
           </div>
         )}
 
-        {/* Duplicate Mode + Stats */}
+        {/* Checklist Stats + Quick Selection Controls */}
         {parsedRows.length > 0 && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
                 <span className="px-2.5 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
-                  พร้อมนำเข้า {stats.readyCount}
+                  ติ๊กเลือก {stats.selectedCount} / {parsedRows.length}
                 </span>
                 {stats.duplicateCount > 0 && (
                   <span className="px-2.5 py-1 rounded-full bg-[#fff6e5] text-[#9a5b00]">
-                    บาร์โค้ดซ้ำ {stats.duplicateCount}
+                    ซ้ำ/คล้ายของเดิม {stats.duplicateCount} (เอาติ๊กออกให้แล้ว)
                   </span>
                 )}
                 {stats.invalidCount > 0 && (
@@ -463,8 +732,34 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-[#6e6e73]">ถ้าบาร์โค้ดซ้ำ:</span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={selectOnlyNewRows}
+                  className="h-7 px-2.5 rounded-full bg-[#edf8f0] hover:bg-[#dcf2e2] text-[#1d6f3a] font-semibold cursor-pointer"
+                >
+                  เฉพาะของใหม่
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectAllValidRows(true)}
+                  className="h-7 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] font-medium cursor-pointer"
+                >
+                  เลือกทั้งหมด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectAllValidRows(false)}
+                  className="h-7 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#6e6e73] font-medium cursor-pointer"
+                >
+                  เอาออกหมด
+                </button>
+              </div>
+            </div>
+
+            {parsedRows.some((r) => r.isDuplicate) && (
+              <div className="flex items-center gap-1.5 text-xs shrink-0">
+                <span className="text-[#6e6e73]">ถ้าบาร์โค้ดซ้ำ (กรณีติ๊กเลือก):</span>
                 <button
                   type="button"
                   onClick={() => setDuplicateMode('skip')}
@@ -488,7 +783,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
                   เขียนทับ
                 </button>
               </div>
-            </div>
+            )}
 
             {/* Funding source for initial CSV stock cost */}
             {stats.estimatedInventoryDelta > 0 && (
@@ -579,69 +874,92 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
               </div>
             )}
 
-            {/* Preview Table */}
+            {/* Preview Checklist Table */}
             <div className="flex-1 overflow-auto rounded-2xl border border-black/[0.06] bg-white">
               <table className="w-full text-left text-xs border-collapse tabular-nums">
                 <thead className="sticky top-0 bg-[#f5f5f7] text-[#6e6e73] text-[11px]">
                   <tr>
-                    <th className="py-2 px-3 font-medium">แถว</th>
-                    <th className="py-2 px-3 font-medium">สถานะ</th>
-                    <th className="py-2 px-3 font-medium">บาร์โค้ด</th>
-                    <th className="py-2 px-3 font-medium">ชื่อสินค้า</th>
-                    <th className="py-2 px-3 font-medium">หมวด/หน่วย</th>
-                    <th className="py-2 px-3 font-medium text-right">ขาย</th>
-                    <th className="py-2 px-3 font-medium text-right">ทุน</th>
-                    <th className="py-2 px-3 font-medium text-right">สต็อก</th>
+                    <th className="py-2 px-3 font-medium w-10 text-center">เลือก</th>
+                    <th className="py-2 px-2.5 font-medium">สถานะ</th>
+                    <th className="py-2 px-2.5 font-medium">ชื่อสินค้า</th>
+                    <th className="py-2 px-2.5 font-medium">หมวด/หน่วย</th>
+                    <th className="py-2 px-2.5 font-medium text-right">ขาย</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-black/[0.05]">
                   {parsedRows.map((r) => {
                     const hasErr = r.errors.length > 0;
+                    const hasWarn = Boolean(r.matchKind);
                     return (
                       <tr
                         key={r.lineNo}
-                        className={
+                        onClick={() => toggleRowSelection(r.lineNo)}
+                        className={`transition-colors ${
                           hasErr
                             ? 'bg-[#fdeff0]/45'
-                            : r.isDuplicate
-                            ? 'bg-[#fff6e5]/45'
-                            : ''
-                        }
+                            : hasWarn
+                            ? r.selected
+                              ? 'bg-[#fff6e5]/70 cursor-pointer'
+                              : 'bg-[#fff6e5]/30 opacity-75 cursor-pointer'
+                            : r.selected
+                            ? 'hover:bg-[#f5f5f7] cursor-pointer'
+                            : 'opacity-55 hover:bg-[#f5f5f7] cursor-pointer'
+                        }`}
                       >
-                        <td className="py-2 px-3 text-[#86868b]">{r.lineNo}</td>
-                        <td className="py-2 px-3 whitespace-nowrap">
+                        <td
+                          className="py-2.5 px-3 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={hasErr}
+                            checked={r.selected}
+                            onChange={() => toggleRowSelection(r.lineNo)}
+                            className="w-4 h-4 accent-[#16A34A] cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2.5 whitespace-nowrap">
                           {hasErr ? (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
                               {r.errors.join(', ')}
                             </span>
-                          ) : r.isDuplicate ? (
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
-                              {duplicateMode === 'overwrite' ? 'จะเขียนทับ' : 'ซ้ำ (ข้าม)'}
-                            </span>
+                          ) : hasWarn ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+                                {r.matchKind === 'barcode'
+                                  ? 'บาร์โค้ดซ้ำ'
+                                  : r.matchKind === 'exact_name'
+                                  ? 'มีอยู่แล้ว'
+                                  : 'คล้ายของเดิม'}
+                              </span>
+                              {r.matchedExistingName && (
+                                <p className="text-[10px] text-[#9a5b00] max-w-[160px] truncate">
+                                  เดิม: {r.matchedExistingName}
+                                </p>
+                              )}
+                            </div>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
                               <CheckCircle2 className="w-3 h-3" />
-                              พร้อม
+                              ใหม่
                             </span>
                           )}
                         </td>
-                        <td className="py-2 px-3 font-mono text-[11px] text-[#6e6e73]">
-                          {r.barcode || '-'}
+                        <td className="py-2.5 px-2.5">
+                          <p className="font-medium text-[#1d1d1f] leading-snug">
+                            {r.name || '-'}
+                          </p>
+                          {r.barcode && (
+                            <p className="font-mono text-[10px] text-[#86868b]">
+                              {r.barcode}
+                            </p>
+                          )}
                         </td>
-                        <td className="py-2 px-3 font-medium text-[#1d1d1f] max-w-[180px] truncate">
-                          {r.name || '-'}
-                        </td>
-                        <td className="py-2 px-3 text-[#6e6e73] whitespace-nowrap">
+                        <td className="py-2.5 px-2.5 text-[#6e6e73] whitespace-nowrap">
                           {r.category} / {r.unit}
                         </td>
-                        <td className="py-2 px-3 text-right font-medium">
-                          {r.priceRaw || '0'}
-                        </td>
-                        <td className="py-2 px-3 text-right text-[#6e6e73]">
-                          {r.costRaw || '0'}
-                        </td>
-                        <td className="py-2 px-3 text-right text-[#6e6e73]">
-                          {r.stockRaw || '0'}
+                        <td className="py-2.5 px-2.5 text-right font-semibold">
+                          ฿{r.priceRaw || '0'}
                         </td>
                       </tr>
                     );
@@ -664,13 +982,13 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!isOnline || isImporting || stats.readyCount === 0}
+            disabled={!isOnline || isImporting || stats.selectedCount === 0}
             onClick={() => void handleConfirmImport()}
-            className="h-10 px-5 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-medium cursor-pointer disabled:opacity-40"
+            className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer disabled:opacity-40 shadow-xs"
           >
             {isImporting
               ? 'กำลังนำเข้าข้อมูล...'
-              : `ยืนยันนำเข้า (${stats.readyCount} รายการ)`}
+              : `ยืนยันลงเฉพาะที่ติ๊ก (${stats.selectedCount} รายการ)`}
           </button>
         </div>
       </div>

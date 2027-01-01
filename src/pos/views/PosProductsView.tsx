@@ -720,7 +720,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               className="h-11 px-4 rounded-full bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Upload className="w-4 h-4" />
-              <span>นำเข้า CSV</span>
+              <span>นำเข้า / วางรายการ</span>
             </button>
             <button
               type="button"
