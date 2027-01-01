@@ -16,6 +16,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Pencil,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
@@ -24,7 +25,9 @@ import {
   createQuickPosDebtor,
   round2,
   subscribeToTodayPosSales,
+  updatePosSale,
   voidPosSale,
+  type UpdatePosSaleItemInput,
 } from '../services/posFirestore';
 import {
   formatLocalDate,
@@ -140,6 +143,17 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const [voidTarget, setVoidTarget] = useState<PosSale | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [isVoiding, setIsVoiding] = useState(false);
+
+  // Edit sale modal state
+  const [editTarget, setEditTarget] = useState<PosSale | null>(null);
+  const [editItems, setEditItems] = useState<UpdatePosSaleItemInput[]>([]);
+  const [editPaymentMethod, setEditPaymentMethod] =
+    useState<PosPaymentMethod>('cash');
+  const [editCashReceived, setEditCashReceived] = useState('');
+  const [editDebtorId, setEditDebtorId] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [editAddProductId, setEditAddProductId] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -411,6 +425,121 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       showToast('err', msg);
     } finally {
       setIsVoiding(false);
+    }
+  };
+
+  const openEditSaleModal = (sale: PosSale) => {
+    setEditTarget(sale);
+    setEditItems(
+      sale.items.map((item) => ({
+        productId: item.productId,
+        barcode: item.barcode,
+        name: item.name,
+        qty: item.qty,
+        price: item.price,
+        costAvgAtSale: item.costAvgAtSale,
+      }))
+    );
+    setEditPaymentMethod(sale.paymentMethod);
+    setEditCashReceived(
+      sale.paymentMethod === 'cash' && sale.cashReceived !== undefined
+        ? String(sale.cashReceived)
+        : ''
+    );
+    setEditDebtorId(sale.debtorId || '');
+    setEditReason(sale.editReason || '');
+    setEditAddProductId('');
+  };
+
+  const editNewTotal = useMemo(
+    () =>
+      round2(
+        editItems.reduce(
+          (sum, item) => sum + round2(item.price * item.qty),
+          0
+        )
+      ),
+    [editItems]
+  );
+
+  const editCashReceivedNum =
+    editCashReceived.trim() === '' ? editNewTotal : Number(editCashReceived);
+  const editCashChange =
+    editPaymentMethod === 'cash' && !Number.isNaN(editCashReceivedNum)
+      ? round2(editCashReceivedNum - editNewTotal)
+      : 0;
+
+  const handleEditAddProduct = () => {
+    if (!editAddProductId) return;
+    const prod = products.find((p) => p.id === editAddProductId);
+    if (!prod) return;
+    setEditItems((prev) => {
+      const idx = prev.findIndex((i) => i.productId === prod.id);
+      if (idx >= 0) {
+        return prev.map((item, i) =>
+          i === idx ? { ...item, qty: round2(item.qty + 1) } : item
+        );
+      }
+      const oldMatch = editTarget?.items.find((i) => i.productId === prod.id);
+      return [
+        ...prev,
+        {
+          productId: prod.id,
+          barcode: prod.barcode,
+          name: prod.name,
+          qty: 1,
+          price: prod.price,
+          costAvgAtSale: oldMatch ? oldMatch.costAvgAtSale : prod.costAvg || 0,
+        },
+      ];
+    });
+    setEditAddProductId('');
+  };
+
+  const handleConfirmEditSale = async () => {
+    if (!editTarget) return;
+    if (editItems.length === 0) {
+      showToast('err', 'กรุณามีสินค้าอย่างน้อย 1 รายการ (หรือใช้ปุ่มยกเลิกบิล)');
+      return;
+    }
+    const debtor =
+      editPaymentMethod === 'credit'
+        ? debtors.find((d) => d.id === editDebtorId)
+        : undefined;
+    if (editPaymentMethod === 'credit' && !debtor) {
+      showToast('err', 'กรุณาเลือกลูกหนี้สำหรับการลงบิล');
+      return;
+    }
+    if (
+      editPaymentMethod === 'cash' &&
+      (Number.isNaN(editCashReceivedNum) || editCashReceivedNum < editNewTotal)
+    ) {
+      showToast('err', 'ยอดรับเงินสดน้อยกว่ายอดสุทธิใหม่');
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      await updatePosSale({
+        oldSale: editTarget,
+        items: editItems,
+        paymentMethod: editPaymentMethod,
+        cashReceived:
+          editPaymentMethod === 'cash' ? editCashReceivedNum : undefined,
+        debtor,
+        editedBy: userName,
+        editReason,
+      });
+      showToast(
+        'ok',
+        `แก้ไขบิล ${editTarget.receiptNo} และปรับยอดสต็อก/บัญชีเรียบร้อย`
+      );
+      setEditTarget(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'แก้ไขบิลไม่สำเร็จ';
+      showToast('err', msg);
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -1196,6 +1325,11 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                             {formatTimeShort(s.createdAt)} น.
                           </span>
                           {paymentBadge(s.paymentMethod)}
+                          {s.editedAt && !isVoided && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#eef5ff] text-[#1d4ed8]">
+                              แก้ไขแล้ว
+                            </span>
+                          )}
                           {isVoided && (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
                               ยกเลิกแล้ว
@@ -1205,11 +1339,12 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                         <p className="text-xs text-[#6e6e73] truncate">
                           {s.totalItems} ชิ้น
                           {s.debtorName ? ` • ลูกหนี้: ${s.debtorName}` : ''}
+                          {s.editReason && !isVoided ? ` • แก้ไข: ${s.editReason}` : ''}
                           {s.voidReason ? ` • เหตุผล: ${s.voidReason}` : ''}
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0 tabular-nums">
                         <span
                           className={`text-sm font-bold mr-1 ${
                             isVoided ? 'line-through text-[#86868b]' : 'text-[#1d1d1f]'
@@ -1228,6 +1363,16 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                           <Receipt className="w-3.5 h-3.5" />
                           <span>ใบเสร็จ</span>
                         </button>
+                        {!isVoided && (
+                          <button
+                            type="button"
+                            onClick={() => openEditSaleModal(s)}
+                            className="h-8 px-3 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>แก้ไข</span>
+                          </button>
+                        )}
                         {!isVoided && (
                           <button
                             type="button"
@@ -1272,6 +1417,301 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
         onToggleAutoPrint={toggleAutoPrint}
         onClose={() => setReceiptSale(null)}
       />
+
+      {/* Edit Completed Sale Modal */}
+      {editTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!isSavingEdit) setEditTarget(null);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-lg bg-[#fbfbfd] rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-[#1d1d1f]">
+                  แก้ไขบิลย้อนหลัง
+                </h3>
+                <p className="text-xs font-mono text-[#6e6e73] truncate">
+                  {editTarget.receiptNo} • {formatThaiDate(editTarget.dateKey)}{' '}
+                  {formatTimeShort(editTarget.createdAt)} น.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingEdit}
+                onClick={() => setEditTarget(null)}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Items List */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#1d1d1f]">
+                  รายการสินค้าในบิล ({editItems.length} รายการ)
+                </p>
+                {editItems.length === 0 ? (
+                  <div className="rounded-2xl bg-[#fdeff0] text-[#b4232c] px-4 py-3 text-xs">
+                    ไม่มีสินค้าในบิล กรุณาเพิ่มสินค้าด้านล่าง หรือปิดแล้วใช้ปุ่ม "ยกเลิกบิล"
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {editItems.map((item, idx) => (
+                      <div
+                        key={item.productId}
+                        className="rounded-2xl bg-white border border-black/[0.06] p-3 space-y-2 tabular-nums"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs sm:text-sm font-semibold text-[#1d1d1f] break-words">
+                            {item.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditItems((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="w-7 h-7 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] flex items-center justify-center shrink-0 cursor-pointer"
+                            title="ลบรายการนี้ออกจากบิล"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <span className="text-[#86868b]">ราคา/ชิ้น:</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              value={item.price}
+                              onChange={(e) => {
+                                const val = Math.max(
+                                  0,
+                                  Number(e.target.value) || 0
+                                );
+                                setEditItems((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, price: val } : row
+                                  )
+                                );
+                              }}
+                              className="w-20 h-8 px-2.5 rounded-full bg-[#f2f2f7] text-xs font-semibold text-[#1d1d1f] text-right outline-none"
+                            />
+                            <span className="text-[#86868b]">฿</span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <div className="inline-flex items-center gap-1 bg-[#f2f2f7] rounded-full p-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditItems((prev) =>
+                                    prev
+                                      .map((row, i) =>
+                                        i === idx
+                                          ? { ...row, qty: round2(row.qty - 1) }
+                                          : row
+                                      )
+                                      .filter((row) => row.qty > 0)
+                                  )
+                                }
+                                className="w-7 h-7 rounded-full bg-white text-[#1d1d1f] flex items-center justify-center shadow-2xs cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="min-w-7 text-center text-xs font-bold text-[#1d1d1f]">
+                                {item.qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditItems((prev) =>
+                                    prev.map((row, i) =>
+                                      i === idx
+                                        ? { ...row, qty: round2(row.qty + 1) }
+                                        : row
+                                    )
+                                  )
+                                }
+                                className="w-7 h-7 rounded-full bg-white text-[#1d1d1f] flex items-center justify-center shadow-2xs cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <span className="text-xs font-bold text-[#1d1d1f] min-w-[60px] text-right">
+                              ฿{formatMoney(round2(item.price * item.qty))}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add Product into Bill */}
+                <div className="flex items-center gap-2 pt-1">
+                  <div className="flex-1 min-w-0">
+                    <PosSelect
+                      value={editAddProductId}
+                      onChange={setEditAddProductId}
+                      placeholder="+ เลือกสินค้าเพื่อเพิ่มเข้าบิล..."
+                      options={activeProducts.map((p) => ({
+                        value: p.id,
+                        label: p.name,
+                        sublabel: `฿${formatMoney(p.price)} • คงเหลือ ${p.stockQty} ${p.unit}`,
+                      }))}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!editAddProductId}
+                    onClick={handleEditAddProduct}
+                    className="h-10 px-4 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+                  >
+                    เพิ่ม
+                  </button>
+                </div>
+              </div>
+
+              {/* Payment Method */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#1d1d1f]">วิธีชำระเงิน</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'cash',
+                        label: 'เงินสด',
+                        activeClass: 'bg-[#16A34A] text-white shadow-xs',
+                      },
+                      {
+                        id: 'transfer',
+                        label: 'โอน',
+                        activeClass: 'bg-[#2563EB] text-white shadow-xs',
+                      },
+                      {
+                        id: 'credit',
+                        label: 'ลงบิล',
+                        activeClass: 'bg-[#EA580C] text-white shadow-xs',
+                      },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setEditPaymentMethod(m.id)}
+                      className={`h-10 rounded-full text-xs font-semibold cursor-pointer transition-all ${
+                        editPaymentMethod === m.id
+                          ? m.activeClass
+                          : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {editPaymentMethod === 'cash' && (
+                  <div className="rounded-2xl bg-white border border-black/[0.06] p-3 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[#6e6e73]">รับเงินมา:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={editCashReceived}
+                        onChange={(e) => setEditCashReceived(e.target.value)}
+                        placeholder={String(editNewTotal)}
+                        className="w-24 h-8 px-3 rounded-full bg-[#f2f2f7] text-xs font-semibold text-[#1d1d1f] text-right outline-none"
+                      />
+                      <span className="text-[#6e6e73]">บาท</span>
+                    </div>
+                    <span
+                      className={`font-semibold ${
+                        editCashChange < 0 ? 'text-[#b4232c]' : 'text-[#1d6f3a]'
+                      }`}
+                    >
+                      เงินทอน: ฿{formatMoney(Math.max(0, editCashChange))}
+                    </span>
+                  </div>
+                )}
+
+                {editPaymentMethod === 'credit' && (
+                  <PosSelect
+                    value={editDebtorId}
+                    onChange={setEditDebtorId}
+                    placeholder="-- เลือกลูกหนี้ --"
+                    options={debtors.map((d) => ({
+                      value: d.id,
+                      label: d.name,
+                      sublabel: `ค้างอยู่ ฿${formatMoney(d.balance || 0)}`,
+                    }))}
+                  />
+                )}
+              </div>
+
+              {/* Reason */}
+              <div>
+                <label className="block text-xs font-medium text-[#6e6e73] mb-1">
+                  หมายเหตุการแก้ไข (ไม่บังคับ)
+                </label>
+                <input
+                  type="text"
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="เช่น เปลี่ยนจากเงินสดเป็นโอน / แก้จำนวนสินค้า"
+                  className="w-full h-10 px-4 rounded-full bg-[#f2f2f7] text-xs text-[#1d1d1f] outline-none"
+                />
+              </div>
+
+              {/* Before / After Reconciliation Preview */}
+              <div className="rounded-2xl bg-[#eef5ff] border border-[#2563EB]/20 px-4 py-3 text-xs space-y-1.5 tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#1d4ed8]">ยอดเดิม → ยอดใหม่</span>
+                  <span className="font-bold text-[#1d1d1f]">
+                    ฿{formatMoney(editTarget.totalAmount)} → ฿
+                    {formatMoney(editNewTotal)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#1d4ed8]/85 leading-relaxed">
+                  ระบบจะปรับสต็อกสินค้า, ยอดขายของวันที่ {formatThaiDate(editTarget.dateKey)}, ยอดลูกหนี้ และกระเป๋าเงินร้านให้ตรงกันอัตโนมัติ
+                </p>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 border-t border-black/[0.06] bg-white flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSavingEdit}
+                onClick={() => setEditTarget(null)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isSavingEdit || editItems.length === 0}
+                onClick={() => void handleConfirmEditSale()}
+                className="h-10 px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isSavingEdit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไขบิล'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Void Sale Confirmation Modal */}
       {voidTarget && (

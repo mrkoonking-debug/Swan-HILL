@@ -57,6 +57,9 @@ export interface PosSale {
   voidedAt?: string;
   voidedBy?: string;
   voidReason?: string;
+  editedAt?: string;
+  editedBy?: string;
+  editReason?: string;
 }
 
 export interface PosStockMovement {

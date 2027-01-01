@@ -829,6 +829,297 @@ export const voidPosSale = async (
   await commitBatchOfflineSafe(batch);
 };
 
+export interface UpdatePosSaleItemInput {
+  productId: string;
+  barcode?: string;
+  name: string;
+  qty: number;
+  price: number;
+  costAvgAtSale: number;
+}
+
+export interface UpdatePosSaleInput {
+  oldSale: PosSale;
+  items: UpdatePosSaleItemInput[];
+  paymentMethod: PosPaymentMethod;
+  cashReceived?: number;
+  debtor?: PosDebtor;
+  editedBy: string;
+  editReason?: string;
+}
+
+export const updatePosSale = async (
+  input: UpdatePosSaleInput
+): Promise<PosSale> => {
+  const { oldSale } = input;
+  if (oldSale.status === 'voided') {
+    throw new Error('บิลนี้ถูกยกเลิกไปแล้ว ไม่สามารถแก้ไขได้');
+  }
+  if (!input.items.length) {
+    throw new Error(
+      'กรุณามีสินค้าอย่างน้อย 1 รายการ (หากต้องการยกเลิกทั้งบิลให้ใช้ปุ่มยกเลิกบิล)'
+    );
+  }
+
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const todayKey = formatLocalDate(nowDate);
+  const cleanReason = input.editReason?.trim();
+
+  // Merge duplicate product rows if any, preserving original costAvgAtSale
+  const newSaleItems: PosSaleItem[] = input.items
+    .map((item) => {
+      const cleanQty = round2(Math.max(0, item.qty));
+      const cleanPrice = round2(Math.max(0, item.price));
+      const cleanCost = round2(Math.max(0, item.costAvgAtSale));
+      return {
+        productId: item.productId,
+        ...(item.barcode ? { barcode: item.barcode } : {}),
+        name: item.name,
+        qty: cleanQty,
+        price: cleanPrice,
+        costAvgAtSale: cleanCost,
+        subtotal: round2(cleanPrice * cleanQty),
+      };
+    })
+    .filter((item) => item.qty > 0);
+
+  if (!newSaleItems.length) {
+    throw new Error('กรุณาระบุจำนวนสินค้ามากกว่า 0');
+  }
+
+  const newTotalItems = round2(
+    newSaleItems.reduce((sum, item) => sum + item.qty, 0)
+  );
+  const newTotalAmount = round2(
+    newSaleItems.reduce((sum, item) => sum + item.subtotal, 0)
+  );
+  const newTotalCost = round2(
+    newSaleItems.reduce((sum, item) => sum + item.qty * item.costAvgAtSale, 0)
+  );
+
+  const isCash = input.paymentMethod === 'cash';
+  const isTransfer = input.paymentMethod === 'transfer';
+  const isCredit = input.paymentMethod === 'credit';
+
+  if (isCredit && !input.debtor) {
+    throw new Error('กรุณาเลือกลูกหนี้สำหรับการลงบิล');
+  }
+
+  const cashReceived = isCash
+    ? round2(Math.max(0, input.cashReceived ?? newTotalAmount))
+    : undefined;
+  if (isCash && cashReceived! < newTotalAmount) {
+    throw new Error('ยอดรับเงินสดน้อยกว่ายอดสุทธิใหม่');
+  }
+  const cashChange = isCash ? round2(cashReceived! - newTotalAmount) : undefined;
+
+  let debtorBalanceAfter: number | undefined;
+  if (isCredit && input.debtor) {
+    const oldSameDebtorCharge =
+      oldSale.paymentMethod === 'credit' && oldSale.debtorId === input.debtor.id
+        ? oldSale.totalAmount
+        : 0;
+    debtorBalanceAfter = round2(
+      (input.debtor.balance || 0) - oldSameDebtorCharge + newTotalAmount
+    );
+  }
+
+  const updatedSaleDoc: PosSale = {
+    id: oldSale.id,
+    receiptNo: oldSale.receiptNo,
+    dateKey: oldSale.dateKey,
+    createdAt: oldSale.createdAt,
+    cashierName: oldSale.cashierName,
+    items: newSaleItems,
+    totalItems: newTotalItems,
+    totalAmount: newTotalAmount,
+    totalCost: newTotalCost,
+    paymentMethod: input.paymentMethod,
+    status: 'completed',
+    ...(isCash ? { cashReceived, cashChange } : {}),
+    ...(isCredit && input.debtor
+      ? {
+          debtorId: input.debtor.id,
+          debtorName: input.debtor.name,
+          debtorBalanceAfter,
+        }
+      : {}),
+    editedAt: now,
+    editedBy: input.editedBy,
+    ...(cleanReason ? { editReason: cleanReason } : {}),
+  };
+
+  // Compute net stock delta per productId (positive = return to stock, negative = deduct more)
+  const oldQtyMap = new Map<string, { qty: number; name: string; cost: number }>();
+  oldSale.items.forEach((item) => {
+    const prev = oldQtyMap.get(item.productId);
+    oldQtyMap.set(item.productId, {
+      qty: round2((prev?.qty || 0) + item.qty),
+      name: item.name,
+      cost: item.costAvgAtSale,
+    });
+  });
+
+  const newQtyMap = new Map<string, { qty: number; name: string; cost: number }>();
+  newSaleItems.forEach((item) => {
+    const prev = newQtyMap.get(item.productId);
+    newQtyMap.set(item.productId, {
+      qty: round2((prev?.qty || 0) + item.qty),
+      name: item.name,
+      cost: item.costAvgAtSale,
+    });
+  });
+
+  const allProductIds = new Set<string>([
+    ...oldQtyMap.keys(),
+    ...newQtyMap.keys(),
+  ]);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, POS_COL.sales, oldSale.id), updatedSaleDoc);
+
+  let mvIdx = 0;
+  allProductIds.forEach((pid) => {
+    const oldEntry = oldQtyMap.get(pid);
+    const newEntry = newQtyMap.get(pid);
+    const stockDelta = round2((oldEntry?.qty || 0) - (newEntry?.qty || 0));
+    if (stockDelta === 0) return;
+
+    batch.set(
+      doc(db, POS_COL.products, pid),
+      {
+        stockQty: increment(stockDelta),
+        hasSold: true,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    const moveId = `mv-${Date.now()}-${mvIdx++}-${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+    const moveDoc: PosStockMovement = {
+      id: moveId,
+      dateKey: todayKey,
+      productId: pid,
+      productName: newEntry?.name || oldEntry?.name || pid,
+      type: 'adjust',
+      qtyDelta: stockDelta,
+      unitCost: newEntry?.cost ?? oldEntry?.cost ?? 0,
+      note: `แก้ไขบิล ${oldSale.receiptNo}${cleanReason ? ` (${cleanReason})` : ''}`,
+      createdBy: input.editedBy,
+      createdAt: now,
+    };
+    batch.set(doc(db, POS_COL.stockMovements, moveId), moveDoc);
+  });
+
+  // Financial deltas strictly applied to oldSale.dateKey & store wallet
+  const amountDelta = round2(newTotalAmount - oldSale.totalAmount);
+  const costDelta = round2(newTotalCost - oldSale.totalCost);
+
+  const oldCash = oldSale.paymentMethod === 'cash' ? oldSale.totalAmount : 0;
+  const oldTransfer = oldSale.paymentMethod === 'transfer' ? oldSale.totalAmount : 0;
+  const oldCredit = oldSale.paymentMethod === 'credit' ? oldSale.totalAmount : 0;
+
+  const newCash = isCash ? newTotalAmount : 0;
+  const newTransfer = isTransfer ? newTotalAmount : 0;
+  const newCredit = isCredit ? newTotalAmount : 0;
+
+  const cashDelta = round2(newCash - oldCash);
+  const transferDelta = round2(newTransfer - oldTransfer);
+  const creditDelta = round2(newCredit - oldCredit);
+
+  if (
+    amountDelta !== 0 ||
+    costDelta !== 0 ||
+    cashDelta !== 0 ||
+    transferDelta !== 0 ||
+    creditDelta !== 0
+  ) {
+    batch.set(
+      doc(db, POS_COL.dailySummaries, oldSale.dateKey),
+      {
+        dateKey: oldSale.dateKey,
+        ...(amountDelta !== 0 ? { totalSales: increment(amountDelta) } : {}),
+        ...(costDelta !== 0 ? { totalCogs: increment(costDelta) } : {}),
+        ...(cashDelta !== 0 ? { cashSales: increment(cashDelta) } : {}),
+        ...(transferDelta !== 0 ? { transferSales: increment(transferDelta) } : {}),
+        ...(creditDelta !== 0 ? { creditSales: increment(creditDelta) } : {}),
+      },
+      { merge: true }
+    );
+  }
+
+  // Debtor balance reconciliation (combine into single write if same debtor)
+  const oldDebtorId =
+    oldSale.paymentMethod === 'credit' ? oldSale.debtorId : undefined;
+  const newDebtorId = isCredit ? input.debtor?.id : undefined;
+
+  if (oldDebtorId && newDebtorId && oldDebtorId === newDebtorId) {
+    const debtorDelta = round2(newTotalAmount - oldSale.totalAmount);
+    if (debtorDelta !== 0) {
+      batch.set(
+        doc(db, POS_COL.debtors, oldDebtorId),
+        {
+          balance: increment(debtorDelta),
+          totalCharged: increment(debtorDelta),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  } else {
+    if (oldDebtorId) {
+      batch.set(
+        doc(db, POS_COL.debtors, oldDebtorId),
+        {
+          balance: increment(-oldSale.totalAmount),
+          totalCharged: increment(-oldSale.totalAmount),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+    if (newDebtorId) {
+      batch.set(
+        doc(db, POS_COL.debtors, newDebtorId),
+        {
+          balance: increment(newTotalAmount),
+          totalCharged: increment(newTotalAmount),
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  }
+
+  // Store wallet reconciliation
+  if (
+    costDelta !== 0 ||
+    cashDelta !== 0 ||
+    transferDelta !== 0 ||
+    creditDelta !== 0
+  ) {
+    batch.set(
+      doc(db, POS_COL.storeWallet, 'main'),
+      {
+        ...(costDelta !== 0
+          ? { totalInventoryCostValue: increment(-costDelta) }
+          : {}),
+        ...(cashDelta !== 0 ? { cashBalance: increment(cashDelta) } : {}),
+        ...(transferDelta !== 0 ? { bankBalance: increment(transferDelta) } : {}),
+        ...(creditDelta !== 0 ? { totalReceivables: increment(creditDelta) } : {}),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  await commitBatchOfflineSafe(batch);
+  return updatedSaleDoc;
+};
+
 export interface CsvImportProductRow {
   barcode?: string;
   name: string;
