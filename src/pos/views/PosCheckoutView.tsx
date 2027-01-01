@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -13,6 +13,9 @@ import {
   Ban,
   AlertTriangle,
   Star,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
@@ -20,8 +23,14 @@ import {
   completePosSale,
   createQuickPosDebtor,
   round2,
+  subscribeToTodayPosSales,
   voidPosSale,
 } from '../services/posFirestore';
+import {
+  formatLocalDate,
+  formatThaiDate,
+  shiftDateStr,
+} from '../../utils/dateUtils';
 import type {
   PosDebtor,
   PosPaymentMethod,
@@ -89,7 +98,15 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   isOnline,
   userName,
 }) => {
+  const todayKey = formatLocalDate(new Date());
+  const yesterdayKey = shiftDateStr(todayKey, -1);
+
   const [subTab, setSubTab] = useState<'sell' | 'today'>('sell');
+  const [historyDate, setHistoryDate] = useState<string>(todayKey);
+  const [historyState, setHistoryState] = useState<{
+    dateKey: string;
+    sales: PosSale[];
+  }>({ dateKey: '', sales: [] });
   const [scanInput, setScanInput] = useState('');
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('cash');
@@ -397,14 +414,37 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     }
   };
 
-  // Today's summary (completed only)
-  const todaySummary = useMemo(() => {
+  // Subscribe to selected past date sales only when viewing history of a non-today date
+  useEffect(() => {
+    if (subTab !== 'today' || historyDate === todayKey) return;
+    const unsub = subscribeToTodayPosSales(historyDate, (list) => {
+      setHistoryState({ dateKey: historyDate, sales: list });
+    });
+    return () => unsub();
+  }, [subTab, historyDate, todayKey]);
+
+  const isLoadingHistory =
+    subTab === 'today' &&
+    historyDate !== todayKey &&
+    historyState.dateKey !== historyDate;
+
+  const displayedHistorySales = useMemo(
+    () =>
+      historyDate === todayKey
+        ? todaySales
+        : historyState.dateKey === historyDate
+        ? historyState.sales
+        : [],
+    [historyDate, todayKey, todaySales, historyState]
+  );
+
+  const summarizeSales = (salesList: PosSale[]) => {
     let count = 0;
     let total = 0;
     let cash = 0;
     let transfer = 0;
     let credit = 0;
-    todaySales.forEach((s) => {
+    salesList.forEach((s) => {
       if (s.status !== 'completed') return;
       count += 1;
       total += s.totalAmount;
@@ -419,7 +459,23 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       transfer: round2(transfer),
       credit: round2(credit),
     };
-  }, [todaySales]);
+  };
+
+  // Today's summary (completed only — always shown on Sell tab live strip)
+  const todaySummary = useMemo(() => summarizeSales(todaySales), [todaySales]);
+
+  // Selected history date summary
+  const historySummary = useMemo(
+    () => summarizeSales(displayedHistorySales),
+    [displayedHistorySales]
+  );
+
+  const historyDateLabel =
+    historyDate === todayKey
+      ? `วันนี้ (${formatThaiDate(historyDate)})`
+      : historyDate === yesterdayKey
+      ? `เมื่อวาน (${formatThaiDate(historyDate)})`
+      : formatThaiDate(historyDate);
 
   const paymentBadge = (method: PosPaymentMethod) => {
     if (method === 'cash') {
@@ -456,7 +512,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             },
             {
               value: 'today',
-              label: `บิลวันนี้ (${todaySales.length})`,
+              label: `ประวัติบิล (${todaySales.length})`,
               icon: <Receipt className="w-4 h-4" />,
             },
           ]}
@@ -479,7 +535,57 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
 
       {/* SELL TAB */}
       {subTab === 'sell' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div className="space-y-4">
+          {/* Today's Live Sales Summary Strip */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] px-4 py-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-medium text-[#6e6e73]">ยอดขายวันนี้:</span>
+                <span className="text-lg font-bold text-[#1d1d1f]">
+                  ฿{formatMoney(todaySummary.total)}
+                </span>
+                <span className="text-xs text-[#86868b]">
+                  ({todaySummary.count} บิล)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                <span className="px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+                  เงินสด ฿{formatMoney(todaySummary.cash)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#e8f2ff] text-[#0057b8]">
+                  โอน ฿{formatMoney(todaySummary.transfer)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+                  ลงบิล ฿{formatMoney(todaySummary.credit)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryDate(yesterdayKey);
+                  setSubTab('today');
+                }}
+                className="h-8 px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-xs font-medium cursor-pointer transition-colors"
+              >
+                ดูยอดเมื่อวาน
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryDate(todayKey);
+                  setSubTab('today');
+                }}
+                className="h-8 px-3 rounded-full bg-[#eef5ff] hover:bg-[#dbeafe] text-[#1d4ed8] text-xs font-medium cursor-pointer transition-colors"
+              >
+                ประวัติบิล
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left: Scanner + Quick Items */}
           <div className="lg:col-span-7 space-y-4">
             {/* USB Barcode / Search Box */}
@@ -939,55 +1045,136 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             </button>
           </div>
         </div>
+        </div>
       )}
 
-      {/* TODAY'S SALES & VOID TAB */}
+      {/* BILL HISTORY & VOID TAB (Today / Yesterday / Any Date) */}
       {subTab === 'today' && (
         <div className="space-y-4">
+          {/* Date Selector Bar */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-[#eef5ff] text-[#2563EB] flex items-center justify-center shrink-0">
+                <Calendar className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#1d1d1f] truncate">
+                  สรุปยอดขาย • {historyDateLabel}
+                </p>
+                <p className="text-[11px] text-[#86868b]">
+                  เลือกดูประวัติบิลย้อนหลังได้ทุกวัน (นับเฉพาะบิลที่สำเร็จ)
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setHistoryDate(shiftDateStr(historyDate, -1))}
+                className="w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                title="วันก่อนหน้า"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryDate(yesterdayKey)}
+                className={`h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  historyDate === yesterdayKey
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
+                }`}
+              >
+                เมื่อวาน
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryDate(todayKey)}
+                className={`h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  historyDate === todayKey
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
+                }`}
+              >
+                วันนี้
+              </button>
+              <button
+                type="button"
+                disabled={historyDate >= todayKey}
+                onClick={() => setHistoryDate(shiftDateStr(historyDate, 1))}
+                className="w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                title="วันถัดไป"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <input
+                type="date"
+                max={todayKey}
+                value={historyDate}
+                onChange={(e) => {
+                  if (e.target.value) setHistoryDate(e.target.value);
+                }}
+                className="h-9 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
+              />
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 tabular-nums">
             <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#86868b]">บิลสำเร็จวันนี้</p>
+              <p className="text-[11px] text-[#86868b]">บิลที่ขายได้</p>
               <p className="text-lg font-bold text-[#1d1d1f]">
-                {todaySummary.count}
+                {historySummary.count}
               </p>
+              <p className="text-[10px] text-[#86868b] mt-0.5">ไม่รวมบิลยกเลิก</p>
             </div>
             <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
               <p className="text-[11px] text-[#86868b]">ยอดขายรวม</p>
               <p className="text-lg font-bold text-[#1d1d1f]">
-                ฿{formatMoney(todaySummary.total)}
+                ฿{formatMoney(historySummary.total)}
               </p>
+              <p className="text-[10px] text-[#86868b] mt-0.5">เงินสด + โอน + ลงบิล</p>
             </div>
             <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#86868b]">เงินสด</p>
+              <p className="text-[11px] text-[#86868b]">รับเงินสด</p>
               <p className="text-lg font-bold text-[#1d6f3a]">
-                ฿{formatMoney(todaySummary.cash)}
+                ฿{formatMoney(historySummary.cash)}
               </p>
+              <p className="text-[10px] text-[#86868b] mt-0.5">เข้าเก๊ะเงินสด</p>
             </div>
             <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#86868b]">โอน</p>
+              <p className="text-[11px] text-[#86868b]">รับเงินโอน</p>
               <p className="text-lg font-bold text-[#0057b8]">
-                ฿{formatMoney(todaySummary.transfer)}
+                ฿{formatMoney(historySummary.transfer)}
               </p>
+              <p className="text-[10px] text-[#86868b] mt-0.5">เข้าบัญชีร้าน</p>
             </div>
             <div className="bg-[#fbfbfd] rounded-[22px] border border-black/[0.06] p-3.5 col-span-2 sm:col-span-1">
-              <p className="text-[11px] text-[#86868b]">ลงบิล</p>
+              <p className="text-[11px] text-[#86868b]">ยอดลงบิล</p>
               <p className="text-lg font-bold text-[#9a5b00]">
-                ฿{formatMoney(todaySummary.credit)}
+                ฿{formatMoney(historySummary.credit)}
               </p>
+              <p className="text-[10px] text-[#86868b] mt-0.5">บันทึกเป็นลูกหนี้</p>
             </div>
           </div>
 
           <div className="bg-[#fbfbfd] rounded-[28px] border border-black/[0.06] overflow-hidden shadow-[0_8px_30px_-16px_rgba(0,0,0,0.08)]">
-            {todaySales.length === 0 ? (
+            {isLoadingHistory ? (
+              <div className="p-10 text-center text-xs text-[#86868b]">
+                กำลังโหลดประวัติบิลวันที่ {formatThaiDate(historyDate)}...
+              </div>
+            ) : displayedHistorySales.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <Receipt className="w-8 h-8 text-[#86868b] mx-auto" />
                 <p className="text-sm font-medium text-[#1d1d1f]">
-                  ยังไม่มีรายการขายวันนี้
+                  ไม่มีรายการขายใน{historyDateLabel}
+                </p>
+                <p className="text-xs text-[#86868b]">
+                  ลองกดปุ่ม "เมื่อวาน" หรือเลือกวันที่อื่นจากปฏิทินด้านบน
                 </p>
               </div>
             ) : (
               <div className="divide-y divide-black/[0.05]">
-                {todaySales.map((s) => {
+                {displayedHistorySales.map((s) => {
                   const isVoided = s.status === 'voided';
                   return (
                     <div

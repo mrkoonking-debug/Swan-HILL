@@ -4,7 +4,10 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Pencil,
   Plus,
   Receipt,
@@ -21,6 +24,7 @@ import { PosSelect } from '../components/PosSelect';
 import {
   formatLocalDate,
   formatThaiDate,
+  shiftDateStr,
   THAI_MONTHS_FULL,
 } from '../../utils/dateUtils';
 import {
@@ -34,6 +38,7 @@ import {
   subscribeToMonthDailySummaries,
   subscribeToPosCapitalLoans,
   subscribeToPosCashTransfers,
+  subscribeToPosDailySummary,
   subscribeToPosExpenses,
   subscribeToPosStoreWallet,
   updatePosExpense,
@@ -85,14 +90,18 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   userName,
 }) => {
   const todayKey = formatLocalDate(new Date());
+  const yesterdayKey = shiftDateStr(todayKey, -1);
   const defaultMonth = todayKey.slice(0, 7);
 
   const [subTab, setSubTab] = useState<
     'dashboard' | 'capital' | 'expenses' | 'transfers'
   >('dashboard');
+  const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
 
   const [wallet, setWallet] = useState<PosStoreWallet>(DEFAULT_WALLET);
+  const [selectedDaySummary, setSelectedDaySummary] =
+    useState<PosDailySummary | null>(null);
   const [monthSummaries, setMonthSummaries] = useState<PosDailySummary[]>([]);
   const [loans, setLoans] = useState<PosCapitalLoan[]>([]);
   const [expenses, setExpenses] = useState<PosExpense[]>([]);
@@ -169,6 +178,14 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   }, []);
 
   useEffect(() => {
+    const unsubDay = subscribeToPosDailySummary(
+      selectedDateKey,
+      setSelectedDaySummary
+    );
+    return () => unsubDay();
+  }, [selectedDateKey]);
+
+  useEffect(() => {
     const unsubMonth = subscribeToMonthDailySummaries(
       selectedMonth,
       setMonthSummaries
@@ -188,9 +205,9 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     return { totalAssets, netWorth };
   }, [wallet]);
 
-  // Today P&L (from daily summaries only — zero full bill scans)
-  const todayPnl = useMemo(() => {
-    const d = monthSummaries.find((s) => s.dateKey === todayKey);
+  // Selected Day P&L (works for today, yesterday, or any past date — 1 doc read)
+  const dayPnl = useMemo(() => {
+    const d = selectedDaySummary;
     const totalSales = round2(d?.totalSales ?? 0);
     const totalCogs = round2(d?.totalCogs ?? 0);
     const totalExpenses = round2(d?.totalExpenses ?? 0);
@@ -205,8 +222,11 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
       grossProfit,
       netProfit,
       salesCount: d?.salesCount ?? 0,
+      cashSales: round2(d?.cashSales ?? 0),
+      transferSales: round2(d?.transferSales ?? 0),
+      creditSales: round2(d?.creditSales ?? 0),
     };
-  }, [monthSummaries, todayKey]);
+  }, [selectedDaySummary]);
 
   // Monthly P&L
   const monthPnl = useMemo(() => {
@@ -215,12 +235,18 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
     let totalExpenses = 0;
     let totalWriteOff = 0;
     let salesCount = 0;
+    let cashSales = 0;
+    let transferSales = 0;
+    let creditSales = 0;
     monthSummaries.forEach((d) => {
       totalSales += d.totalSales ?? 0;
       totalCogs += d.totalCogs ?? 0;
       totalExpenses += d.totalExpenses ?? 0;
       totalWriteOff += d.totalWriteOffCost ?? 0;
       salesCount += d.salesCount ?? 0;
+      cashSales += d.cashSales ?? 0;
+      transferSales += d.transferSales ?? 0;
+      creditSales += d.creditSales ?? 0;
     });
     const cleanSales = round2(totalSales);
     const cleanCogs = round2(totalCogs);
@@ -236,6 +262,9 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
       grossProfit,
       netProfit,
       salesCount,
+      cashSales: round2(cashSales),
+      transferSales: round2(transferSales),
+      creditSales: round2(creditSales),
     };
   }, [monthSummaries]);
 
@@ -485,7 +514,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   const renderPnlCard = (
     title: string,
     subtitle: string,
-    data: typeof todayPnl
+    data: typeof dayPnl
   ) => (
     <div className="bg-white rounded-[26px] border border-[#D5D9E0] p-5 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)] space-y-3 tabular-nums">
       <div>
@@ -496,20 +525,33 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
       </div>
 
       <div className="space-y-2 text-xs">
-        <div className="flex justify-between">
-          <span className="text-[#6e6e73]">ยอดขายรวม</span>
-          <span className="font-semibold text-[#1d1d1f]">
-            ฿{formatMoney(data.totalSales)}
-          </span>
+        <div className="space-y-1.5">
+          <div className="flex justify-between">
+            <span className="text-[#1d1d1f] font-medium">ยอดขายรวม</span>
+            <span className="font-bold text-[#1d1d1f]">
+              ฿{formatMoney(data.totalSales)}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-medium">
+            <span className="px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+              เงินสด ฿{formatMoney(data.cashSales)}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[#e8f2ff] text-[#0057b8]">
+              โอน ฿{formatMoney(data.transferSales)}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+              ลงบิล ฿{formatMoney(data.creditSales)}
+            </span>
+          </div>
         </div>
-        <div className="flex justify-between">
-          <span className="text-[#6e6e73]">- ต้นทุนสินค้าที่ขาย (COGS)</span>
+        <div className="flex justify-between pt-1">
+          <span className="text-[#6e6e73]">- ต้นทุนของที่ขายไป</span>
           <span className="font-medium text-[#b4232c]">
             -฿{formatMoney(data.totalCogs)}
           </span>
         </div>
         <div className="flex justify-between border-t border-black/[0.05] pt-1.5">
-          <span className="text-[#6e6e73] font-medium">กำไรขั้นต้น</span>
+          <span className="text-[#6e6e73] font-medium">กำไรจากการขาย (ก่อนหักค่าใช้จ่าย)</span>
           <span className="font-semibold text-[#1d1d1f]">
             ฿{formatMoney(data.grossProfit)}
           </span>
@@ -528,15 +570,20 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
         </div>
       </div>
 
-      <div className="border-t border-black/[0.08] pt-3 flex items-baseline justify-between">
-        <span className="text-sm font-semibold text-[#1d1d1f]">กำไรสุทธิจริง</span>
-        <span
-          className={`text-2xl font-bold ${
-            data.netProfit >= 0 ? 'text-[#1d6f3a]' : 'text-[#b4232c]'
-          }`}
-        >
-          {data.netProfit < 0 ? '-' : ''}฿{formatMoney(Math.abs(data.netProfit))}
-        </span>
+      <div className="border-t border-black/[0.08] pt-3 space-y-0.5">
+        <div className="flex items-baseline justify-between">
+          <span className="text-sm font-semibold text-[#1d1d1f]">กำไรสุทธิจริง</span>
+          <span
+            className={`text-2xl font-bold ${
+              data.netProfit >= 0 ? 'text-[#1d6f3a]' : 'text-[#b4232c]'
+            }`}
+          >
+            {data.netProfit < 0 ? '-' : ''}฿{formatMoney(Math.abs(data.netProfit))}
+          </span>
+        </div>
+        <p className="text-[10px] text-[#86868b]">
+          (ยอดขายรวม - ต้นทุนของที่ขาย - ค่าใช้จ่ายร้าน - ของเสีย)
+        </p>
       </div>
     </div>
   );
@@ -607,79 +654,148 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
           <div className="bg-gradient-to-br from-[#0E2235] via-[#122D46] to-[#0E3333] text-[#fbfbfd] rounded-[28px] p-5 sm:p-6 shadow-xl border border-white/10 space-y-5 tabular-nums">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
-                <span className="inline-flex items-center gap-1.5 text-xs text-white/70">
+                <span className="inline-flex items-center gap-1.5 text-xs text-white/80 font-medium">
                   <TrendingUp className="w-3.5 h-3.5 text-[#30d158]" />
-                  <span>ตรวจสุขภาพร้าน (Net Worth Check)</span>
+                  <span>สรุปฐานะเงินร้าน (กำไรสะสมจริง)</span>
                 </span>
                 <p className="text-3xl sm:text-4xl font-bold tracking-tight">
                   {storeHealth.netWorth < 0 ? '-' : ''}฿
                   {formatMoney(Math.abs(storeHealth.netWorth))}
                 </p>
-                <p className="text-[11px] text-white/60">
-                  (เงินสด + บัญชีร้าน + มูลค่าสต็อกราคาทุน + ลูกหนี้ค้างรับ) - เงินยืมลงทุนคงค้าง
+                <p className="text-[11px] text-white/65">
+                  ถ้าขายของในร้านหมด + เก็บหนี้ครบ - คืนเงินยืมทุนทั้งหมด จะเหลือกำไรสุทธิของร้านเท่านี้
                 </p>
               </div>
               <div className="rounded-2xl bg-white/10 px-4 py-3 text-xs space-y-0.5 shrink-0">
-                <p className="text-white/65">สินทรัพย์รวม</p>
+                <p className="text-white/70">ทรัพย์สินรวมของร้าน</p>
                 <p className="text-base font-bold">
                   ฿{formatMoney(storeHealth.totalAssets)}
                 </p>
+                <p className="text-[10px] text-white/55">เงินสด + บัญชี + สต็อก + ลูกหนี้</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
               <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/60 text-[11px]">เงินสดในเก๊ะ</p>
+                <p className="text-white/70 text-[11px] font-medium">เงินสดในเก๊ะ</p>
                 <p className="text-sm font-semibold mt-0.5">
                   ฿{formatMoney(wallet.cashBalance)}
                 </p>
+                <p className="text-[10px] text-white/50 mt-0.5">เงินสดหน้าร้านที่มีตอนนี้</p>
               </div>
               <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/60 text-[11px]">เงินในบัญชีร้าน</p>
+                <p className="text-white/70 text-[11px] font-medium">เงินในบัญชีร้าน</p>
                 <p className="text-sm font-semibold mt-0.5">
                   ฿{formatMoney(wallet.bankBalance)}
                 </p>
+                <p className="text-[10px] text-white/50 mt-0.5">เงินโอนเข้าบัญชีร้าน</p>
               </div>
               <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/60 text-[11px]">มูลค่าสต็อก (ทุน)</p>
+                <p className="text-white/70 text-[11px] font-medium">มูลค่าสต็อก (ทุน)</p>
                 <p className="text-sm font-semibold mt-0.5">
                   ฿{formatMoney(wallet.totalInventoryCostValue)}
                 </p>
+                <p className="text-[10px] text-white/50 mt-0.5">ราคาทุนของที่ยังอยู่บนชั้น</p>
               </div>
               <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/60 text-[11px]">ลูกหนี้ค้างรับ</p>
+                <p className="text-white/70 text-[11px] font-medium">ลูกหนี้ค้างรับ</p>
                 <p className="text-sm font-semibold mt-0.5">
                   ฿{formatMoney(wallet.totalReceivables)}
                 </p>
+                <p className="text-[10px] text-white/50 mt-0.5">ยอดลงบิลที่ยังเก็บไม่ได้</p>
               </div>
               <div className="rounded-2xl bg-[#ff453a]/20 border border-[#ff453a]/30 p-3 col-span-2 lg:col-span-1">
-                <p className="text-[#ffd2cf] text-[11px]">- เงินยืมลงทุนคงค้าง</p>
+                <p className="text-[#ffd2cf] text-[11px] font-medium">- เงินยืมลงทุนคงค้าง</p>
                 <p className="text-sm font-semibold text-[#ff9f9a] mt-0.5">
                   -฿{formatMoney(wallet.totalLoanOutstanding)}
                 </p>
+                <p className="text-[10px] text-[#ffd2cf]/75 mt-0.5">เงินทุนที่ยืมมา ยังไม่คืน</p>
               </div>
             </div>
           </div>
 
-          {/* Month picker */}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="text-sm font-semibold text-[#1d1d1f]">
-              สรุปกำไรสุทธิ (ดึงจากยอดสรุปรายวันเท่านั้น)
-            </h2>
-            <input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => {
-                if (e.target.value) setSelectedMonth(e.target.value);
-              }}
-              className="h-9 px-3 rounded-full bg-[#fbfbfd] border border-black/[0.08] text-xs font-medium text-[#1d1d1f] outline-none"
-            />
+          {/* Date & Month Pickers for P&L Cards */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-3 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5 mr-1">
+                <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>ดูยอดรายวัน:</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, -1))}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                title="วันก่อนหน้า"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDateKey(yesterdayKey)}
+                className={`h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  selectedDateKey === yesterdayKey
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
+                }`}
+              >
+                เมื่อวาน
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDateKey(todayKey)}
+                className={`h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  selectedDateKey === todayKey
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
+                }`}
+              >
+                วันนี้
+              </button>
+              <button
+                type="button"
+                disabled={selectedDateKey >= todayKey}
+                onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, 1))}
+                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                title="วันถัดไป"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <input
+                type="date"
+                max={todayKey}
+                value={selectedDateKey}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedDateKey(e.target.value);
+                }}
+                className="h-8 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-medium text-[#6e6e73]">ดูยอดรายเดือน:</span>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedMonth(e.target.value);
+                }}
+                className="h-8 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {renderPnlCard('กำไรสุทธิวันนี้', formatThaiDate(todayKey), todayPnl)}
             {renderPnlCard(
-              'กำไรสุทธิรายเดือน',
+              selectedDateKey === todayKey
+                ? 'ยอดขาย & กำไรวันนี้'
+                : selectedDateKey === yesterdayKey
+                ? 'ยอดขาย & กำไรเมื่อวาน'
+                : 'ยอดขาย & กำไรรายวัน',
+              formatThaiDate(selectedDateKey),
+              dayPnl
+            )}
+            {renderPnlCard(
+              'ยอดขาย & กำไรรายเดือน',
               formatMonthLabel(selectedMonth),
               monthPnl
             )}
