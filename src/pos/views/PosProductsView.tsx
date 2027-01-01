@@ -33,6 +33,7 @@ import { PosCameraScanner } from '../components/PosCameraScanner';
 import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
+  bulkDeleteOrArchivePosProducts,
   deleteOrArchivePosProduct,
   receiveStockIn,
   round2,
@@ -98,6 +99,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PosProduct | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSelectMode, setIsSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
   const [packBarcodeInput, setPackBarcodeInput] = useState('');
   const [packSizeInput, setPackSizeInput] = useState('');
@@ -741,6 +746,38 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   };
 
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    const targets = products.filter((p) => selectedIds.has(p.id));
+    if (targets.length === 0) return;
+    setIsBulkDeleting(true);
+    try {
+      const res = await bulkDeleteOrArchivePosProducts(targets);
+      setIsBulkDeleteConfirmOpen(false);
+      setSelectedIds(new Set());
+      setIsSelectMode(false);
+      const parts: string[] = [];
+      if (res.deletedCount > 0) parts.push(`ลบจริง ${res.deletedCount}`);
+      if (res.archivedCount > 0) parts.push(`ปิดการขาย ${res.archivedCount}`);
+      showToast('ok', `จัดการเรียบร้อย (${parts.join(' • ')})`);
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบสินค้าหลายรายการไม่สำเร็จ'
+      );
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
   const handleExportProductsCsv = () => {
     const headers = [
       'บาร์โค้ด',
@@ -808,6 +845,24 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
         {subTab === 'list' && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setIsSelectMode((prev) => {
+                  if (prev) setSelectedIds(new Set());
+                  return !prev;
+                });
+              }}
+              className={`h-11 px-3.5 rounded-full border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                isSelectMode
+                  ? 'bg-[#b4232c] text-white border-[#b4232c]'
+                  : 'bg-white hover:bg-[#F2F4F7] text-[#334155] border-black/[0.08]'
+              }`}
+              title="เลือกสินค้าหลายรายการเพื่อลบรวดเดียว"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{isSelectMode ? 'ยกเลิกเลือก' : 'เลือกเพื่อลบ'}</span>
+            </button>
             <button
               type="button"
               onClick={handleExportProductsCsv}
@@ -1312,6 +1367,59 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             </div>
           )}
 
+          {/* Bulk Select & Delete Toolbar */}
+          {isSelectMode && (
+            <div className="rounded-2xl bg-[#fdeff0] border border-[#d70015]/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-bold text-[#b4232c]">
+                  เลือกแล้ว {selectedIds.size} รายการ
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(
+                      new Set(
+                        filteredProducts
+                          .filter((p) => p.price === 0)
+                          .map((p) => p.id)
+                      )
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-full bg-white hover:bg-[#fff5f5] text-[#b4232c] border border-[#d70015]/20 text-[11px] font-semibold cursor-pointer"
+                >
+                  เลือกเฉพาะราคา ฿0
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(new Set(filteredProducts.map((p) => p.id)))
+                  }
+                  className="h-7 px-2.5 rounded-full bg-white hover:bg-[#fff5f5] text-[#1d1d1f] border border-black/[0.08] text-[11px] font-medium cursor-pointer"
+                >
+                  เลือกทั้งหมด ({filteredProducts.length})
+                </button>
+                {selectedIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className="h-7 px-2.5 rounded-full bg-white text-[#6e6e73] text-[11px] font-medium cursor-pointer"
+                  >
+                    ล้างที่เลือก
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0 || !isOnline}
+                onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                className="h-9 px-4 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0 shadow-xs"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>ลบที่เลือก ({selectedIds.size})</span>
+              </button>
+            </div>
+          )}
+
           {/* Product List */}
           <div className="bg-white rounded-[26px] border border-[#D5D9E0] overflow-hidden shadow-[0_4px_20px_-8px_rgba(15,23,42,0.10)]">
             {filteredProducts.length === 0 ? (
@@ -1327,14 +1435,34 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 {filteredProducts.map((p) => {
                   const profit = round2(p.price - p.costAvg);
                   const isArchived = p.isActive === false;
+                  const isChecked = selectedIds.has(p.id);
                   return (
                     <div
                       key={p.id}
+                      onClick={() => {
+                        if (isSelectMode) toggleSelectId(p.id);
+                      }}
                       className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                        isArchived ? 'bg-[#f5f5f7]/50 opacity-80' : 'hover:bg-[#f5f5f7]/60'
+                        isSelectMode ? 'cursor-pointer' : ''
+                      } ${
+                        isChecked
+                          ? 'bg-[#fdeff0]/60'
+                          : isArchived
+                          ? 'bg-[#f5f5f7]/50 opacity-80'
+                          : 'hover:bg-[#f5f5f7]/60'
                       }`}
                     >
-                      <div className="min-w-0 space-y-0.5">
+                      <div className="min-w-0 flex items-start gap-3">
+                        {isSelectMode && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectId(p.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-5 h-5 mt-0.5 accent-[#b4232c] cursor-pointer shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={`text-sm font-semibold truncate ${isArchived ? 'text-[#6e6e73]' : 'text-[#1d1d1f]'}`}>
                             {p.name}
@@ -1378,9 +1506,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           <span>ทุนเฉลี่ย ฿{p.costAvg.toFixed(2)}</span>
                           <span className="text-[#1d6f3a]">กำไร/หน่วย ฿{profit.toFixed(2)}</span>
                         </div>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums" onClick={(e) => { if (isSelectMode) e.stopPropagation(); }}>
                         <span className="text-sm font-semibold text-[#1d1d1f] mr-1">
                           ฿{p.price.toLocaleString()}
                         </span>
@@ -1924,6 +2053,55 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   {isSavingAiKey ? 'กำลังบันทึก...' : 'บันทึก Key'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Modal */}
+      {isBulkDeleteConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isBulkDeleting) setIsBulkDeleteConfirmOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm bg-[#fbfbfd] rounded-[28px] border border-black/[0.08] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#fdeff0] text-[#b4232c] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-[#1d1d1f]">
+                  ลบสินค้าที่เลือก {selectedIds.size} รายการ?
+                </h3>
+                <p className="text-xs text-[#667085] leading-relaxed">
+                  รายการที่ยังไม่เคยขายและสต็อกเป็น 0 จะถูกลบออกจากฐานข้อมูลทันที ส่วนรายการที่เคยขายแล้วระบบจะปิดการขายแทนเพื่อรักษาประวัติบิลเก่า
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isBulkDeleting}
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                className="h-10 px-4 rounded-full bg-[#f2f2f7] text-[#1d1d1f] text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isBulkDeleting}
+                onClick={() => void handleConfirmBulkDelete()}
+                className="h-10 px-5 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isBulkDeleting
+                  ? 'กำลังลบ...'
+                  : `ยืนยันลบ (${selectedIds.size} รายการ)`}
+              </button>
             </div>
           </div>
         </div>

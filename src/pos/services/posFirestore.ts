@@ -494,6 +494,67 @@ export const deleteOrArchivePosProduct = async (
   };
 };
 
+/**
+ * Bulk-delete or safely archive multiple products at once.
+ * Hard-deletes items with no sales history and 0 stock; archives items with sales/stock history.
+ */
+export const bulkDeleteOrArchivePosProducts = async (
+  productsList: PosProduct[]
+): Promise<{ deletedCount: number; archivedCount: number }> => {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error(
+      'กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนลบสินค้าหลายรายการ'
+    );
+  }
+  if (productsList.length === 0) {
+    return { deletedCount: 0, archivedCount: 0 };
+  }
+
+  const now = new Date().toISOString();
+  const decisions: { id: string; hardDelete: boolean }[] = [];
+
+  for (const prod of productsList) {
+    if (prod.hasSold || (prod.stockQty || 0) !== 0) {
+      decisions.push({ id: prod.id, hardDelete: false });
+      continue;
+    }
+    const moveSnap = await getDocs(
+      query(
+        collection(db, POS_COL.stockMovements),
+        where('productId', '==', prod.id),
+        limit(1)
+      )
+    );
+    decisions.push({ id: prod.id, hardDelete: moveSnap.empty });
+  }
+
+  let deletedCount = 0;
+  let archivedCount = 0;
+  const CHUNK_SIZE = 400;
+
+  for (let i = 0; i < decisions.length; i += CHUNK_SIZE) {
+    const chunk = decisions.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((d) => {
+      const ref = doc(db, POS_COL.products, d.id);
+      if (d.hardDelete) {
+        batch.delete(ref);
+        deletedCount += 1;
+      } else {
+        batch.set(
+          ref,
+          { isActive: false, isQuickItem: false, updatedAt: now },
+          { merge: true }
+        );
+        archivedCount += 1;
+      }
+    });
+    await batch.commit();
+  }
+
+  return { deletedCount, archivedCount };
+};
+
 // ===== Phase 2: Checkout, Receipts, Void Sale, Debtors & CSV Import =====
 
 const isOnlineNow = (): boolean =>
