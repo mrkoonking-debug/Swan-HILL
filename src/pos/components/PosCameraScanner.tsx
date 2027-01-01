@@ -83,27 +83,70 @@ const playScanBeep = (
   }
 };
 
-const formatCameraShortLabel = (rawLabel: string, index: number): string => {
-  const lower = rawLabel.toLowerCase();
-  if (/front|user|selfie|facetime|truedepth/.test(lower)) {
-    return 'กล้องหน้า';
-  }
-  if (/ultra[\s-]?wide|0\.5|0\.6/.test(lower)) {
-    return 'มุมกว้าง 0.5x';
-  }
-  if (/telephoto|tele|zoom|3x|5x|2x/.test(lower)) {
-    return 'ซูม/เทเล';
-  }
-  if (/macro/.test(lower)) {
-    return 'มาโคร';
-  }
-  if (/triple|dual/.test(lower)) {
-    return 'กล้องหลัก (ออโต้)';
-  }
-  if (/back|rear|environment|wide/.test(lower)) {
-    return `กล้องหลัง ${index + 1}`;
-  }
-  return rawLabel.trim() ? rawLabel.slice(0, 16) : `กล้อง ${index + 1}`;
+const isFrontCameraLabel = (label: string): boolean =>
+  /front|user|selfie|facetime|truedepth/i.test(label);
+
+const isSensorOnlyLabel = (label: string): boolean =>
+  /truedepth|depth|tof|infrared|\bir\b/i.test(label);
+
+const buildCleanCameraOptions = (
+  rawList: Array<{ id: string; label?: string }>
+): CameraOption[] => {
+  const usable = rawList.filter((cam) => !isSensorOnlyLabel(cam.label || ''));
+  const source = usable.length > 0 ? usable : rawList;
+
+  const rearRaw = source.filter((cam) => !isFrontCameraLabel(cam.label || ''));
+  const frontRaw = source.filter((cam) => isFrontCameraLabel(cam.label || ''));
+
+  const rearOptions: CameraOption[] = [];
+  const usedLabels = new Map<string, number>();
+
+  const makeUniqueLabel = (base: string): string => {
+    const count = (usedLabels.get(base) || 0) + 1;
+    usedLabels.set(base, count);
+    return count === 1 ? base : `${base} ${count}`;
+  };
+
+  rearRaw.forEach((cam, idx) => {
+    const label = cam.label || `Back Camera ${idx + 1}`;
+    const lower = label.toLowerCase();
+    let base = `กล้องหลัง ${idx + 1}`;
+    if (/ultra[\s-]?wide|0\.5|0\.6/.test(lower)) {
+      base = 'มุมกว้าง 0.5x';
+    } else if (/telephoto|tele|zoom|3x|5x|2x/.test(lower)) {
+      base = 'ซูม/เทเล';
+    } else if (/macro/.test(lower)) {
+      base = 'มาโคร';
+    } else if (/triple|dual/.test(lower)) {
+      base = 'กล้องหลัก (ออโต้)';
+    } else if (/(^|\s)(back\s+)?wide(\s+angle)?(\s+camera)?/.test(lower) && !/ultra/.test(lower)) {
+      base = 'กล้องหลัก 1x';
+    }
+    rearOptions.push({
+      id: cam.id,
+      label,
+      shortLabel: makeUniqueLabel(base),
+    });
+  });
+
+  // Sort rear lenses so best barcode lens (main 1x) appears first
+  rearOptions.sort(
+    (a, b) => scoreCameraForBarcode(b.label) - scoreCameraForBarcode(a.label)
+  );
+
+  // Include at most 1 front camera (deduplicates virtual/secondary front lenses)
+  const frontOption: CameraOption[] =
+    frontRaw.length > 0
+      ? [
+          {
+            id: frontRaw[0].id,
+            label: frontRaw[0].label || 'Front Camera',
+            shortLabel: 'กล้องหน้า',
+          },
+        ]
+      : [];
+
+  return [...rearOptions, ...frontOption];
 };
 
 const scoreCameraForBarcode = (label: string): number => {
@@ -231,11 +274,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
       try {
         const list = await Html5Qrcode.getCameras();
         if (cancelled) return;
-        const mapped: CameraOption[] = list.map((cam, idx) => ({
-          id: cam.id,
-          label: cam.label || `Camera ${idx + 1}`,
-          shortLabel: formatCameraShortLabel(cam.label || '', idx),
-        }));
+        const mapped = buildCleanCameraOptions(list);
         setCameras(mapped);
 
         let savedId: string | null = null;
@@ -371,12 +410,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
           try {
             const list = await Html5Qrcode.getCameras();
             if (!cancelled && list.length > 0) {
-              const mapped: CameraOption[] = list.map((cam, idx) => ({
-                id: cam.id,
-                label: cam.label || `Camera ${idx + 1}`,
-                shortLabel: formatCameraShortLabel(cam.label || '', idx),
-              }));
-              setCameras(mapped);
+              setCameras(buildCleanCameraOptions(list));
             }
           } catch {
             // Ignore re-enumeration failures
