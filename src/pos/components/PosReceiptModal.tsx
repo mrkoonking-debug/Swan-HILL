@@ -9,6 +9,7 @@ import {
   Usb,
   Loader2,
   Unplug,
+  Share2,
 } from 'lucide-react';
 import { formatThaiDate } from '../../utils/dateUtils';
 import { formatReceiptProductName } from '../utils/posNameUtils';
@@ -108,6 +109,7 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
   const autoPrintedSaleIdRef = useRef<string | null>(null);
   const [copiedSaleId, setCopiedSaleId] = useState<string | null>(null);
   const [isSavingImg, setIsSavingImg] = useState(false);
+  const [isSharingImg, setIsSharingImg] = useState(false);
   const [isDirectPrinting, setIsDirectPrinting] = useState(false);
   const [directStatus, setDirectStatus] = useState<{
     type: 'ok' | 'err';
@@ -188,24 +190,43 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
     setDirectStatus({ type: 'ok', text: 'ตัดการเชื่อมต่อเครื่องพิมพ์แล้ว' });
   };
 
+  const cleanupPrintPortal = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    document.body.classList.remove('pos-printing-receipt');
+    const existing = document.getElementById('pos-print-portal');
+    if (existing) existing.remove();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupPrintPortal();
+    };
+  }, [cleanupPrintPortal]);
+
+  // Synchronous, WebKit/iPadOS-safe system print (clones receipt directly onto body outside modal blur)
   const triggerThermalPrint = useCallback(() => {
     if (typeof document === 'undefined') return;
+    cleanupPrintPortal();
+
+    const receiptNode = receiptRef.current;
+    if (receiptNode) {
+      const portal = document.createElement('div');
+      portal.id = 'pos-print-portal';
+      portal.appendChild(receiptNode.cloneNode(true));
+      document.body.appendChild(portal);
+    }
+
     document.body.classList.add('pos-printing-receipt');
 
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      document.body.classList.remove('pos-printing-receipt');
-      window.removeEventListener('afterprint', cleanup);
+    const handleAfterPrint = () => {
+      window.removeEventListener('afterprint', handleAfterPrint);
+      cleanupPrintPortal();
     };
+    window.addEventListener('afterprint', handleAfterPrint);
 
-    window.addEventListener('afterprint', cleanup);
-    window.setTimeout(() => {
-      window.print();
-      window.setTimeout(cleanup, 1500);
-    }, 60);
-  }, []);
+    // Call window.print() SYNCHRONOUSLY inside user gesture so Chrome/Safari on iPadOS NEVER blocks it
+    window.print();
+  }, [cleanupPrintPortal]);
 
   useEffect(() => {
     if (!sale || !autoPrint) return;
@@ -246,6 +267,51 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
       console.error('[POS] save receipt image error:', err);
     } finally {
       setIsSavingImg(false);
+    }
+  };
+
+  // Native iPadOS / iOS / Android Share Sheet with receipt PNG (send straight to AirPrint, printer apps, or LINE)
+  const handleShareReceiptImage = async () => {
+    if (!receiptRef.current) return;
+    setIsSharingImg(true);
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      const canvas = await html2canvas(receiptRef.current, {
+        scale: 2.5,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+      });
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png')
+      );
+      if (blob && typeof navigator !== 'undefined' && 'share' in navigator) {
+        const file = new File([blob], `receipt-${sale.receiptNo}.png`, {
+          type: 'image/png',
+        });
+        const navShare = navigator as Navigator & {
+          canShare?: (data?: ShareData) => boolean;
+        };
+        if (!navShare.canShare || navShare.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `ใบเสร็จ ${sale.receiptNo}`,
+            files: [file],
+          });
+          return;
+        }
+      }
+      // Fallback: download PNG if Web Share file sharing isn't available
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.download = `receipt-${sale.receiptNo}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!/abort|cancel/i.test(msg)) {
+        console.error('[POS] share receipt image error:', err);
+      }
+    } finally {
+      setIsSharingImg(false);
     }
   };
 
@@ -470,78 +536,105 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
           </div>
         </div>
 
-        {/* Primary 1-Tap Direct Thermal Print (Auto-reconnects silently • Zero RawBT • Zero Watermark) */}
+        {/* Primary Print Card — Direct BLE/USB on Android/PC, Native System Print + Share on iPad/iOS */}
         <div className="rounded-2xl bg-white border border-black/[0.08] p-3 space-y-2">
-          <button
-            type="button"
-            disabled={isDirectPrinting || (!btSupported && !usbSupported)}
-            onClick={() => void handleDirectPrint(preferredTransport, false)}
-            className="w-full h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 shadow-xs transition-all"
-          >
-            {isDirectPrinting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Printer className="w-4 h-4" />
-            )}
-            <span>
-              {isDirectPrinting
-                ? 'กำลังพิมพ์ใบเสร็จ...'
-                : 'พิมพ์ใบเสร็จทันที (ไร้ลายน้ำ)'}
-            </span>
-          </button>
+          {btSupported || usbSupported ? (
+            <>
+              <button
+                type="button"
+                disabled={isDirectPrinting}
+                onClick={() => void handleDirectPrint(preferredTransport, false)}
+                className="w-full h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 shadow-xs transition-all"
+              >
+                {isDirectPrinting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>
+                  {isDirectPrinting
+                    ? 'กำลังพิมพ์ใบเสร็จ...'
+                    : 'พิมพ์ใบเสร็จทันที (ไร้ลายน้ำ)'}
+                </span>
+              </button>
 
-          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-            {connectedPrinter.type ? (
-              <span className="inline-flex items-center gap-1.5 text-[#15803D] font-semibold truncate">
-                <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
-                <span className="truncate">{connectedPrinter.name}</span>
-              </span>
-            ) : !btSupported && !usbSupported ? (
-              <span className="text-[#B45309] leading-snug">
-                Chrome/Safari บน iPad บล็อก Bluetooth เว็บ • เปิดเว็บนี้ในแอป <strong>Bluefy</strong> (ฟรีบน App Store) จะกดพิมพ์ตรงไร้ลายน้ำได้เหมือน Android ครับ
-              </span>
-            ) : (
-              <span className="text-[#667085]">
-                กดพิมพ์ได้เลย (จำเครื่องพิมพ์อัตโนมัติ)
-              </span>
-            )}
-            <div className="flex items-center gap-1.5 shrink-0">
-              {btSupported && (
-                <button
-                  type="button"
-                  disabled={isDirectPrinting}
-                  onClick={() => void handleDirectPrint('bluetooth', true)}
-                  className="h-6 px-2 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  title="เลือก/เปลี่ยนเครื่องพิมพ์ Bluetooth"
-                >
-                  <Bluetooth className="w-3 h-3" />
-                  <span>BT</span>
-                </button>
-              )}
-              {usbSupported && (
-                <button
-                  type="button"
-                  disabled={isDirectPrinting}
-                  onClick={() => void handleDirectPrint('usb', true)}
-                  className="h-6 px-2 rounded-full bg-[#E6FCF5] hover:bg-[#C3FAE8] text-[#0F766E] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  title="เลือก/เปลี่ยนเครื่องพิมพ์สาย USB"
-                >
-                  <Usb className="w-3 h-3" />
-                  <span>USB</span>
-                </button>
-              )}
-              {connectedPrinter.type && (
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnectPrinter()}
-                  className="h-6 px-2 rounded-full bg-[#F2F4F7] hover:bg-[#FEE2E2] text-[#667085] hover:text-[#B91C1C] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
-                  title="ตัดการเชื่อมต่อเครื่องพิมพ์"
-                >
-                  <Unplug className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                {connectedPrinter.type ? (
+                  <span className="inline-flex items-center gap-1.5 text-[#15803D] font-semibold truncate">
+                    <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
+                    <span className="truncate">{connectedPrinter.name}</span>
+                  </span>
+                ) : (
+                  <span className="text-[#667085]">
+                    กดพิมพ์ได้เลย (จำเครื่องพิมพ์อัตโนมัติ)
+                  </span>
+                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {btSupported && (
+                    <button
+                      type="button"
+                      disabled={isDirectPrinting}
+                      onClick={() => void handleDirectPrint('bluetooth', true)}
+                      className="h-6 px-2 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="เลือก/เปลี่ยนเครื่องพิมพ์ Bluetooth"
+                    >
+                      <Bluetooth className="w-3 h-3" />
+                      <span>BT</span>
+                    </button>
+                  )}
+                  {usbSupported && (
+                    <button
+                      type="button"
+                      disabled={isDirectPrinting}
+                      onClick={() => void handleDirectPrint('usb', true)}
+                      className="h-6 px-2 rounded-full bg-[#E6FCF5] hover:bg-[#C3FAE8] text-[#0F766E] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="เลือก/เปลี่ยนเครื่องพิมพ์สาย USB"
+                    >
+                      <Usb className="w-3 h-3" />
+                      <span>USB</span>
+                    </button>
+                  )}
+                  {connectedPrinter.type && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectPrinter()}
+                      className="h-6 px-2 rounded-full bg-[#F2F4F7] hover:bg-[#FEE2E2] text-[#667085] hover:text-[#B91C1C] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                      title="ตัดการเชื่อมต่อเครื่องพิมพ์"
+                    >
+                      <Unplug className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={triggerThermalPrint}
+                className="w-full h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-all"
+              >
+                <Printer className="w-4 h-4" />
+                <span>พิมพ์ใบเสร็จ (AirPrint / ระบบเครื่อง)</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSharingImg}
+                onClick={() => void handleShareReceiptImage()}
+                className="w-full h-10 px-4 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] active:scale-[0.985] text-[#1D4ED8] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>
+                  {isSharingImg
+                    ? 'กำลังเตรียมใบเสร็จ...'
+                    : 'แชร์ / ส่งไปแอปเครื่องปริ้น (หรือ LINE)'}
+                </span>
+              </button>
+              <p className="text-[10.5px] text-[#667085] leading-snug px-0.5">
+                เครื่องปริ้น Wi-Fi/AirPrint กดปุ่มเขียวได้เลย • ถ้าเป็นเครื่องปริ้น Bluetooth 58 มม. บน iPad เปิดเว็บในแอปฟรี <strong>Bluefy</strong> จะยิงตรงได้เหมือน Android
+              </p>
+            </>
+          )}
 
           {directStatus && (
             <p
