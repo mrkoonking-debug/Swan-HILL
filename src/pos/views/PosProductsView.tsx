@@ -765,12 +765,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const snackSachetUnitIds = useMemo(
     () =>
       products
-        .filter(
-          (p) =>
-            p.isActive !== false &&
-            p.category === 'ขนม' &&
-            p.unit === 'ซอง'
-        )
+        .filter((p) => p.isActive !== false && p.unit === 'ซอง')
         .map((p) => p.id),
     [products]
   );
@@ -784,7 +779,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setIsMigratingSnackUnit(true);
     try {
       const count = await batchUpdatePosProductUnit(snackSachetUnitIds, 'ห่อ');
-      showToast('ok', `เปลี่ยนหน่วยนับขนม "ซอง" → "ห่อ" แล้ว ${count} รายการ`);
+      showToast('ok', `เปลี่ยนหน่วยนับ "ซอง" → "ห่อ" ทั้งหมดแล้ว ${count} รายการ`);
     } catch {
       showToast('err', 'เปลี่ยนหน่วยนับไม่สำเร็จ กรุณาลองใหม่');
     } finally {
@@ -885,9 +880,23 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         { ...saved, stockQty: target.stockQty, costAvg: target.costAvg },
         target.stockQty || 0
       );
-      setIsFormOpen(false);
+      const nextStockVal =
+        inlineStockInput.trim() !== '' && !Number.isNaN(Number(inlineStockInput))
+          ? Math.max(0, Number(inlineStockInput))
+          : target.stockQty;
       setLinkSearch('');
-      showToast('ok', `ผูกบาร์โค้ด ${code} เข้ากับ "${target.name}" แล้ว${stockSuffix}`);
+      // Keep the modal OPEN in Edit Mode for this bound product so user can immediately add price, photo & stock!
+      openEditForm({
+        ...target,
+        barcode: code,
+        imageDataUrl: imageDataUrl || target.imageDataUrl,
+        stockQty: nextStockVal,
+        isQuickItem: false,
+      });
+      showToast(
+        'ok',
+        `ผูกบาร์โค้ดเข้ากับ "${target.name}" แล้ว${stockSuffix} — ใส่ราคา รูป หรือสต็อกต่อได้เลย`
+      );
     } catch {
       showToast('err', 'ผูกบาร์โค้ดไม่สำเร็จ กรุณาลองใหม่');
     } finally {
@@ -1852,7 +1861,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         <span>
                           {isMigratingSnackUnit
                             ? 'กำลังเปลี่ยนหน่วย...'
-                            : `เปลี่ยนหน่วยขนม "ซอง" → "ห่อ" (${snackSachetUnitIds.length})`}
+                            : `เปลี่ยนหน่วย "ซอง" → "ห่อ" ทั้งหมด (${snackSachetUnitIds.length})`}
                         </span>
                       </button>
                     )}
