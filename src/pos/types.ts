@@ -220,7 +220,7 @@ export const POS_CATEGORIES = [
   'น้ำแข็ง/อื่นๆ',
 ] as const;
 
-export const POS_UNITS = ['ชิ้น', 'ขวด', 'กระป๋อง', 'ซอง', 'แพ็ก', 'ถุง'] as const;
+export const POS_UNITS = ['ชิ้น', 'ขวด', 'กระป๋อง', 'ห่อ', 'ซอง', 'กล่อง', 'ถุง', 'แพ็ก'] as const;
 
 export const POS_EXPENSE_CATEGORIES = [
   'ค่าน้ำ/ค่าไฟ',

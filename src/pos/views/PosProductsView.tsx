@@ -38,6 +38,7 @@ import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
   batchUpdatePosProductCategory,
+  batchUpdatePosProductUnit,
   bulkDeleteOrArchivePosProducts,
   bulkSetPosQuickItemFlag,
   deleteOrArchivePosProduct,
@@ -297,6 +298,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isUpdatingBulkQuick, setIsUpdatingBulkQuick] = useState(false);
   const [isMigratingPersonalCat, setIsMigratingPersonalCat] = useState(false);
+  const [isMigratingSnackUnit, setIsMigratingSnackUnit] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit form state
@@ -759,6 +761,36 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     () => starredActiveProducts.filter((p) => Boolean(p.barcode && p.barcode.trim())),
     [starredActiveProducts]
   );
+
+  const snackSachetUnitIds = useMemo(
+    () =>
+      products
+        .filter(
+          (p) =>
+            p.isActive !== false &&
+            p.category === 'ขนม' &&
+            p.unit === 'ซอง'
+        )
+        .map((p) => p.id),
+    [products]
+  );
+
+  const handleMigrateSnackUnitToPack = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถอัปเดตหน่วยนับได้');
+      return;
+    }
+    if (snackSachetUnitIds.length === 0) return;
+    setIsMigratingSnackUnit(true);
+    try {
+      const count = await batchUpdatePosProductUnit(snackSachetUnitIds, 'ห่อ');
+      showToast('ok', `เปลี่ยนหน่วยนับขนม "ซอง" → "ห่อ" แล้ว ${count} รายการ`);
+    } catch {
+      showToast('err', 'เปลี่ยนหน่วยนับไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsMigratingSnackUnit(false);
+    }
+  };
 
   const handleBulkClearStars = async (mode: 'barcoded_only' | 'all') => {
     if (!isOnline) {
@@ -1802,6 +1834,25 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           {isRunningAiDupScan
                             ? 'AI กำลังตรวจซ้ำ...'
                             : 'ให้ AI ตรวจสินค้าชื่อซ้ำทั้งร้าน'}
+                        </span>
+                      </button>
+                    )}
+
+                    {snackSachetUnitIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={!isOnline || isMigratingSnackUnit}
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          void handleMigrateSnackUnitToPack();
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer disabled:opacity-45"
+                      >
+                        <Box className="w-4 h-4 text-[#EA580C] shrink-0" />
+                        <span>
+                          {isMigratingSnackUnit
+                            ? 'กำลังเปลี่ยนหน่วย...'
+                            : `เปลี่ยนหน่วยขนม "ซอง" → "ห่อ" (${snackSachetUnitIds.length})`}
                         </span>
                       </button>
                     )}
