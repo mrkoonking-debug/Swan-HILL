@@ -33,6 +33,7 @@ import { PosCameraScanner } from '../components/PosCameraScanner';
 import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
+  batchUpdatePosProductCategory,
   bulkDeleteOrArchivePosProducts,
   bulkSetPosQuickItemFlag,
   deleteOrArchivePosProduct,
@@ -105,6 +106,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   >('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isUpdatingBulkQuick, setIsUpdatingBulkQuick] = useState(false);
+  const [isMigratingPersonalCat, setIsMigratingPersonalCat] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit form state
@@ -904,6 +906,31 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     });
   };
 
+  const personalCareLegacyIds = useMemo(
+    () =>
+      products
+        .filter((p) => p.category === 'ของใช้ส่วนตัว')
+        .map((p) => p.id),
+    [products]
+  );
+
+  const handleMigratePersonalCategory = async () => {
+    if (!isOnline || personalCareLegacyIds.length === 0) return;
+    setIsMigratingPersonalCat(true);
+    try {
+      const count = await batchUpdatePosProductCategory(
+        personalCareLegacyIds,
+        'ของใช้'
+      );
+      if (categoryFilter === 'ของใช้ส่วนตัว') setCategoryFilter('ของใช้');
+      showToast('ok', `เปลี่ยนหมวด "ของใช้ส่วนตัว" → "ของใช้" แล้ว ${count} รายการ`);
+    } catch {
+      showToast('err', 'เปลี่ยนหมวดหมู่ไม่สำเร็จ');
+    } finally {
+      setIsMigratingPersonalCat(false);
+    }
+  };
+
   const handleBulkQuickToggle = async (isQuick: boolean) => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -1149,6 +1176,25 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               </button>
             )}
           </div>
+
+          {/* 1-Tap Merge Legacy "ของใช้ส่วนตัว" -> "ของใช้" */}
+          {personalCareLegacyIds.length > 0 && (
+            <div className="rounded-2xl bg-[#F3ECFF] border border-[#C4B5FD] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <p className="text-xs font-semibold text-[#5B21B6]">
+                พบสินค้าหมวดเดิม "ของใช้ส่วนตัว" {personalCareLegacyIds.length} รายการ — กดปุ่มเดียวรวมเป็นหมวด "ของใช้" ได้เลย
+              </p>
+              <button
+                type="button"
+                disabled={!isOnline || isMigratingPersonalCat}
+                onClick={() => void handleMigratePersonalCategory()}
+                className="h-8 px-3.5 rounded-full bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold cursor-pointer disabled:opacity-45 shrink-0"
+              >
+                {isMigratingPersonalCat
+                  ? 'กำลังเปลี่ยน...'
+                  : `เปลี่ยนเป็น "ของใช้" (${personalCareLegacyIds.length})`}
+              </button>
+            </div>
+          )}
 
           {/* Barcode & Category Filter Bar */}
           <div className="bg-white rounded-2xl border border-black/[0.04] p-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] space-y-2 tabular-nums">

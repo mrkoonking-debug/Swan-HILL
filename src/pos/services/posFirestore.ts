@@ -259,6 +259,28 @@ export const batchRenamePosProducts = async (
   return updated;
 };
 
+export const batchUpdatePosProductCategory = async (
+  productIds: string[],
+  nextCategory: string
+): Promise<number> => {
+  if (productIds.length === 0) return 0;
+  const now = new Date().toISOString();
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < productIds.length; i += CHUNK_SIZE) {
+    const chunk = productIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.set(
+        doc(db, POS_COL.products, id),
+        { category: nextCategory, updatedAt: now },
+        { merge: true }
+      );
+    });
+    await batch.commit();
+  }
+  return productIds.length;
+};
+
 export const updatePosProductFlags = async (
   productId: string,
   patch: Partial<Pick<PosProduct, 'isQuickItem' | 'isActive'>>

@@ -61,6 +61,12 @@ export const getCategoryStyle = (category: string): PosCategoryStyle => {
         badgeText: 'text-[#1D4ED8]',
         cardBg: 'bg-[#EBF4FF] hover:bg-[#DCEBFF]',
       };
+    case 'เบียร์ / แอลกอฮอล์':
+      return {
+        badgeBg: 'bg-white/80',
+        badgeText: 'text-[#92400E]',
+        cardBg: 'bg-[#FEF3C7] hover:bg-[#FDE68A]',
+      };
     case 'ขนม':
       return {
         badgeBg: 'bg-white/80',
@@ -73,11 +79,30 @@ export const getCategoryStyle = (category: string): PosCategoryStyle => {
         badgeText: 'text-[#BE123C]',
         cardBg: 'bg-[#FFECEF] hover:bg-[#FFDDE2]',
       };
+    case 'ของสด / ไข่ / เครื่องปรุง':
+      return {
+        badgeBg: 'bg-white/80',
+        badgeText: 'text-[#15803D]',
+        cardBg: 'bg-[#ECFDF3] hover:bg-[#DCFCE7]',
+      };
     case 'ของใช้':
+    case 'ของใช้ส่วนตัว':
       return {
         badgeBg: 'bg-white/80',
         badgeText: 'text-[#6D28D9]',
         cardBg: 'bg-[#F3ECFF] hover:bg-[#E8DCFF]',
+      };
+    case 'ซักผ้า / ทำความสะอาด':
+      return {
+        badgeBg: 'bg-white/80',
+        badgeText: 'text-[#0369A1]',
+        cardBg: 'bg-[#E0F2FE] hover:bg-[#BAE6FD]',
+      };
+    case 'อาหารสัตว์':
+      return {
+        badgeBg: 'bg-white/80',
+        badgeText: 'text-[#3F6212]',
+        cardBg: 'bg-[#ECFCCB] hover:bg-[#D9F99D]',
       };
     default:
       return {
