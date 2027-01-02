@@ -349,6 +349,11 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     }));
   }, [filteredQuickProducts]);
 
+  const hasAnyUnlinkedBarcodeProduct = useMemo(
+    () => activeProducts.some((p) => !p.barcode),
+    [activeProducts]
+  );
+
   const unlinkedBarcodeProducts = useMemo(() => {
     const base = activeProducts.filter((p) => !p.barcode);
     const term = quickLinkSearch.trim().toLowerCase();
@@ -2479,37 +2484,55 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                         />
                       </div>
 
-                      {unlinkedBarcodeProducts.length > 0 && (
+                      {hasAnyUnlinkedBarcodeProduct && (
                         <div className="rounded-2xl bg-white border border-black/[0.08] p-3 space-y-2">
                           <p className="text-[11px] font-semibold text-[#667085]">
                             หรือแตะผูกกับรายการในตู้แช่ที่ยังไม่มีบาร์โค้ด (ค้นหาไทย/อังกฤษได้):
                           </p>
-                          <input
-                            type="text"
-                            value={quickLinkSearch}
-                            onChange={(e) => setQuickLinkSearch(e.target.value)}
-                            placeholder="พิมพ์ค้นหา เช่น leo, coke, spy, โออิชิ..."
-                            className="w-full h-9 px-3.5 rounded-full bg-[#F2F4F7] text-xs text-[#1d1d1f] outline-none"
-                          />
-                          <div className="max-h-36 overflow-y-auto divide-y divide-black/[0.05]">
-                            {unlinkedBarcodeProducts.map((p) => (
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={quickLinkSearch}
+                              onChange={(e) => setQuickLinkSearch(e.target.value)}
+                              placeholder="พิมพ์ค้นหา เช่น leo, coke, spy, โออิชิ..."
+                              className="w-full h-9 pl-3.5 pr-8 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-xs text-[#1d1d1f] outline-none"
+                            />
+                            {quickLinkSearch && (
                               <button
-                                key={p.id}
                                 type="button"
-                                onClick={() => {
-                                  setQuickLinkedProduct(p);
-                                  if (p.price > 0 && !quickPriceInput) {
-                                    setQuickPriceInput(String(p.price));
-                                  }
-                                }}
-                                className="w-full py-2 px-2 text-left text-xs font-medium text-[#1d1d1f] hover:bg-[#F2F4F7] rounded-lg flex items-center justify-between gap-2 cursor-pointer"
+                                onClick={() => setQuickLinkSearch('')}
+                                className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                                aria-label="ล้างคำค้นหา"
                               >
-                                <span className="truncate">{p.name}</span>
-                                <span className="text-[11px] text-[#2563EB] font-semibold shrink-0">
-                                  เลือกผูก
-                                </span>
+                                <X className="w-3.5 h-3.5" />
                               </button>
-                            ))}
+                            )}
+                          </div>
+                          <div className="max-h-36 overflow-y-auto divide-y divide-black/[0.05]">
+                            {unlinkedBarcodeProducts.length === 0 ? (
+                              <p className="py-3 text-center text-[11px] text-[#86868b]">
+                                ไม่พบ "{quickLinkSearch.trim()}" ในรายการที่ยังไม่มีบาร์โค้ด
+                              </p>
+                            ) : (
+                              unlinkedBarcodeProducts.map((p) => (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickLinkedProduct(p);
+                                    if (p.price > 0 && !quickPriceInput) {
+                                      setQuickPriceInput(String(p.price));
+                                    }
+                                  }}
+                                  className="w-full py-2 px-2 text-left text-xs font-medium text-[#1d1d1f] hover:bg-[#F2F4F7] rounded-lg flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <span className="truncate">{p.name}</span>
+                                  <span className="text-[11px] text-[#2563EB] font-semibold shrink-0">
+                                    เลือกผูก
+                                  </span>
+                                </button>
+                              ))
+                            )}
                           </div>
                         </div>
                       )}

@@ -562,6 +562,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [linkSearch, setLinkSearch] = useState('');
   const [isBindingExisting, setIsBindingExisting] = useState(false);
 
+  const hasAnyUnlinkedExistingProduct = useMemo(
+    () => products.some((p) => p.isActive !== false && !p.barcode),
+    [products]
+  );
+
   const unlinkedExistingProducts = useMemo(() => {
     const base = products.filter((p) => p.isActive !== false && !p.barcode);
     const term = linkSearch.trim().toLowerCase();
@@ -2358,36 +2363,54 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               </div>
 
               {/* 1-Tap Bind Scanned Barcode to an Existing No-Barcode Product (zero re-typing!) */}
-              {!editingId && hasBarcodeInput && unlinkedExistingProducts.length > 0 && (
+              {!editingId && hasBarcodeInput && hasAnyUnlinkedExistingProduct && (
                 <div className="rounded-2xl bg-[#EEF5FF] border border-[#93C5FD] p-3.5 space-y-2">
                   <p className="text-xs font-bold text-[#1E3A8A]">
                     ผูกบาร์โค้ดนี้เข้ากับสินค้าเดิมที่ยังไม่มีบาร์โค้ด (ไม่ต้องพิมพ์ชื่อใหม่)
                   </p>
-                  <input
-                    type="text"
-                    value={linkSearch}
-                    onChange={(e) => setLinkSearch(e.target.value)}
-                    placeholder="พิมพ์หาชื่อเดิม เช่น เลย์, lay, ปูไทย, โค้ก, leo..."
-                    className="w-full h-9 px-3.5 rounded-full bg-white border border-[#93C5FD] text-xs text-[#1d1d1f] outline-none"
-                  />
-                  <div className="max-h-36 overflow-y-auto divide-y divide-[#93C5FD]/30 bg-white rounded-xl border border-[#93C5FD]/40">
-                    {unlinkedExistingProducts.map((p) => (
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={linkSearch}
+                      onChange={(e) => setLinkSearch(e.target.value)}
+                      placeholder="พิมพ์หาชื่อเดิม เช่น เลย์, lay, ปูไทย, โค้ก, leo..."
+                      className="w-full h-9 pl-3.5 pr-8 rounded-full bg-white border border-[#93C5FD] text-xs text-[#1d1d1f] outline-none"
+                    />
+                    {linkSearch && (
                       <button
-                        key={p.id}
                         type="button"
-                        disabled={isBindingExisting}
-                        onClick={() => void handleBindBarcodeToExisting(p)}
-                        className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#EEF5FF] cursor-pointer disabled:opacity-50"
+                        onClick={() => setLinkSearch('')}
+                        className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                        aria-label="ล้างคำค้นหา"
                       >
-                        <span className="font-medium text-[#1d1d1f] truncate">
-                          {p.name}
-                          {p.price > 0 ? ` (฿${p.price})` : ''}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white text-[11px] font-bold shrink-0">
-                          ผูกทันที
-                        </span>
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    ))}
+                    )}
+                  </div>
+                  <div className="max-h-36 overflow-y-auto divide-y divide-[#93C5FD]/30 bg-white rounded-xl border border-[#93C5FD]/40">
+                    {unlinkedExistingProducts.length === 0 ? (
+                      <p className="py-3 text-center text-[11px] text-[#667085]">
+                        ไม่พบ "{linkSearch.trim()}" ในรายการที่ยังไม่มีบาร์โค้ด
+                      </p>
+                    ) : (
+                      unlinkedExistingProducts.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          disabled={isBindingExisting}
+                          onClick={() => void handleBindBarcodeToExisting(p)}
+                          className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#EEF5FF] cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="font-medium text-[#1d1d1f] truncate">
+                            {p.name}
+                            {p.price > 0 ? ` (฿${p.price})` : ''}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white text-[11px] font-bold shrink-0">
+                            ผูกทันที
+                          </span>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
