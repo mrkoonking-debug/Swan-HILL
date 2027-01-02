@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Printer, Download, Copy, Check, X } from 'lucide-react';
 import { formatThaiDate } from '../../utils/dateUtils';
+import { formatReceiptProductName } from '../utils/posNameUtils';
 import type { PosSale } from '../types';
 
 interface PosReceiptModalProps {
@@ -42,7 +43,7 @@ const buildReceiptText = (sale: PosSale): string => {
 
   lines.push('--------------------------------');
   sale.items.forEach((item) => {
-    lines.push(`${item.name}`);
+    lines.push(`${formatReceiptProductName(item.name)}`);
     lines.push(
       `  ${item.qty} x ฿${formatMoney(item.price)} = ฿${formatMoney(item.subtotal)}`
     );
@@ -242,7 +243,7 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
               {sale.items.map((item, idx) => (
                 <div key={`${item.productId}-${idx}`} className="space-y-0.5">
                   <div className="font-medium leading-tight break-words">
-                    {item.name}
+                    {formatReceiptProductName(item.name)}
                   </div>
                   <div className="flex justify-between text-[11px]">
                     <span className="text-black/75">

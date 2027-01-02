@@ -18,7 +18,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'โค้ก ขวดเล็ก 10 บาท',
-    name: 'โค้ก ขวดเล็ก 10 บ. (Coca-Cola Mini)',
+    name: 'โค้ก ขวดเล็ก (Coca-Cola Mini)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,
@@ -54,7 +54,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'สไปรท์ ขวดเล็ก 10 บาท',
-    name: 'สไปรท์ ขวดเล็ก 10 บ. (Sprite Mini)',
+    name: 'สไปรท์ ขวดเล็ก (Sprite Mini)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,
@@ -72,7 +72,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'แฟนต้า น้ำส้ม ขวดเล็ก 10 บาท',
-    name: 'แฟนต้า ส้ม ขวดเล็ก 10 บ. (Fanta Orange Mini)',
+    name: 'แฟนต้า ส้ม ขวดเล็ก (Fanta Orange Mini)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,
@@ -126,7 +126,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'มิรินด้า น้ำแดง ขวดเล็ก 10 บาท',
-    name: 'มิรินด้า แดง 10 บ. (Mirinda Strawberry)',
+    name: 'มิรินด้า แดง ขวดเล็ก (Mirinda Strawberry)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,
@@ -135,7 +135,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'มิรินด้า น้ำเขียว ขวดเล็ก 10 บาท',
-    name: 'มิรินด้า เขียว 10 บ. (Mirinda Green)',
+    name: 'มิรินด้า เขียว ขวดเล็ก (Mirinda Green)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,
@@ -319,7 +319,7 @@ export const SWAN_HILL_FRIDGE_CATALOG_78: FridgeCatalogEntry[] = [
   },
   {
     legacyName: 'เย็นเย็น จับเลี้ยง 10 บาท',
-    name: 'เย็นเย็น จับเลี้ยง 10 บ. (YenYen)',
+    name: 'เย็นเย็น จับเลี้ยง ขวดเล็ก (YenYen)',
     category: 'เครื่องดื่ม',
     unit: 'ขวด',
     price: 0,

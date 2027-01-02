@@ -18,6 +18,7 @@ import {
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { formatThaiDate } from '../../utils/dateUtils';
+import { formatReceiptProductName } from '../utils/posNameUtils';
 import {
   createQuickPosDebtor,
   deleteDebtPayment,
@@ -79,7 +80,9 @@ const buildLineDebtSummary = (
     activeSales.forEach((s) => {
       lines.push(`• ${formatThaiDate(s.dateKey)} (${s.receiptNo}) ฿${formatMoney(s.totalAmount)}`);
       s.items.forEach((item) => {
-        lines.push(`   - ${item.name} x${item.qty} = ฿${formatMoney(item.subtotal)}`);
+        lines.push(
+          `   - ${formatReceiptProductName(item.name)} x${item.qty} = ฿${formatMoney(item.subtotal)}`
+        );
       });
     });
   }

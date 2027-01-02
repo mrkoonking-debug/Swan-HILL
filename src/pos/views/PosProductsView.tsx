@@ -36,6 +36,10 @@ import { PosCameraScanner } from '../components/PosCameraScanner';
 import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
 import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
+  cleanPriceFromCatalogName,
+  hasPriceInProductName,
+} from '../utils/posNameUtils';
+import {
   batchRenamePosProducts,
   batchUpdatePosProductCategory,
   batchUpdatePosProductUnit,
@@ -299,6 +303,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isUpdatingBulkQuick, setIsUpdatingBulkQuick] = useState(false);
   const [isMigratingPersonalCat, setIsMigratingPersonalCat] = useState(false);
   const [isMigratingSnackUnit, setIsMigratingSnackUnit] = useState(false);
+  const [isCleaningPriceNames, setIsCleaningPriceNames] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit form state
@@ -769,6 +774,36 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         .map((p) => p.id),
     [products]
   );
+
+  const priceInNameTargets = useMemo(() => {
+    const out: { id: string; name: string }[] = [];
+    products.forEach((p) => {
+      if (p.isActive === false) return;
+      if (!hasPriceInProductName(p.name)) return;
+      const cleaned = cleanPriceFromCatalogName(p.name, p.category);
+      if (cleaned && cleaned !== p.name) {
+        out.push({ id: p.id, name: cleaned });
+      }
+    });
+    return out;
+  }, [products]);
+
+  const handleCleanPriceInNames = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถแก้ไขชื่อสินค้าได้');
+      return;
+    }
+    if (priceInNameTargets.length === 0) return;
+    setIsCleaningPriceNames(true);
+    try {
+      const count = await batchRenamePosProducts(priceInNameTargets);
+      showToast('ok', `ลบตัวเลขราคาออกจากชื่อสินค้าแล้ว ${count} รายการ`);
+    } catch {
+      showToast('err', 'แก้ไขชื่อสินค้าไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsCleaningPriceNames(false);
+    }
+  };
 
   const handleMigrateSnackUnitToPack = async () => {
     if (!isOnline) {
@@ -2050,6 +2085,44 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               </button>
             )}
           </div>
+
+          {/* 1-Tap Quick Cleanup Bar (Visible ONLY when ซอง units or embedded XX บ. prices exist) */}
+          {(snackSachetUnitIds.length > 0 || priceInNameTargets.length > 0) && (
+            <div className="rounded-2xl bg-[#FFF7ED] border border-[#FDBA74]/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <p className="text-xs font-semibold text-[#9A3412]">
+                จัดระเบียบข้อมูลเดิมให้ตรงมาตรฐาน:
+                {snackSachetUnitIds.length > 0 && ` หน่วย "ซอง" ${snackSachetUnitIds.length} ตัว`}
+                {snackSachetUnitIds.length > 0 && priceInNameTargets.length > 0 && ' • '}
+                {priceInNameTargets.length > 0 && ` มีเลขราคาติดในชื่อ ${priceInNameTargets.length} ตัว`}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {snackSachetUnitIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isOnline || isMigratingSnackUnit}
+                    onClick={() => void handleMigrateSnackUnitToPack()}
+                    className="h-8 px-3.5 rounded-full bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    {isMigratingSnackUnit
+                      ? 'กำลังเปลี่ยนหน่วย...'
+                      : `เปลี่ยน "ซอง" → "ห่อ" ทั้งหมด (${snackSachetUnitIds.length})`}
+                  </button>
+                )}
+                {priceInNameTargets.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isOnline || isCleaningPriceNames}
+                    onClick={() => void handleCleanPriceInNames()}
+                    className="h-8 px-3.5 rounded-full bg-white hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FDBA74] text-xs font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    {isCleaningPriceNames
+                      ? 'กำลังล้างชื่อ...'
+                      : `ลบราคาออกจากชื่อ (${priceInNameTargets.length})`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 1-Tap Merge Legacy "ของใช้ส่วนตัว" -> "ของใช้" */}
           {personalCareLegacyIds.length > 0 && (
