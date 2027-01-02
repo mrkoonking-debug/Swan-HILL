@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShoppingCart,
   Package,
@@ -49,7 +49,6 @@ const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: strin
 ];
 
 const POS_LAST_TAB_KEY = 'swanhill_pos_last_tab_v1';
-const POS_RECACHE_TAB_KEY = 'swanhill_pos_recache_tab';
 const VALID_POS_TABS: PosTab[] = [
   'checkout',
   'products',
@@ -59,27 +58,24 @@ const VALID_POS_TABS: PosTab[] = [
   'finance',
 ];
 
-const readRecacheTabOnce = (): PosTab | null => {
-  try {
-    const saved = sessionStorage.getItem(POS_RECACHE_TAB_KEY) as PosTab | null;
-    if (saved) {
-      sessionStorage.removeItem(POS_RECACHE_TAB_KEY);
-      if (VALID_POS_TABS.includes(saved)) return saved;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
+const parsePosTabFromPath = (pathname: string): PosTab | null => {
+  const seg = pathname.replace(/^\/pos\/?/, '').split('/')[0] as PosTab;
+  return VALID_POS_TABS.includes(seg) ? seg : null;
 };
 
 export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const isOnline = useOnlineStatus();
-  const [initialRecacheTab] = useState<PosTab | null>(() => readRecacheTabOnce());
-  const [activeTab, setActiveTabState] = useState<PosTab>(
-    initialRecacheTab || 'checkout'
-  );
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Derive activeTab directly from browser URL (/pos/products, /pos/stock, etc.)
+  // so Recache / browser refresh ALWAYS stays on the exact same page!
+  const urlTab = parsePosTabFromPath(location.pathname);
+  const activeTab: PosTab = urlTab || 'checkout';
+
   const [resumePromptTab, setResumePromptTab] = useState<PosTab | null>(() => {
-    if (initialRecacheTab) return null;
+    // Only show resume prompt when opening bare /pos (not when already on a specific /pos/<tab>)
+    if (parsePosTabFromPath(window.location.pathname)) return null;
     try {
       const saved = localStorage.getItem(POS_LAST_TAB_KEY) as PosTab | null;
       if (saved && saved !== 'checkout' && VALID_POS_TABS.includes(saved)) {
@@ -92,13 +88,13 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   });
 
   const setActiveTab = (next: PosTab) => {
-    setActiveTabState(next);
     setResumePromptTab(null);
     try {
       localStorage.setItem(POS_LAST_TAB_KEY, next);
     } catch {
       // Ignore storage errors
     }
+    navigate(`/pos/${next}`);
   };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
@@ -129,10 +125,10 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
 
   const handleRecache = async () => {
     setIsClearingCache(true);
-    try {
-      sessionStorage.setItem(POS_RECACHE_TAB_KEY, activeTab);
-    } catch {
-      // Ignore storage errors
+    // Ensure current tab is in URL before reloading so browser lands right back on this page
+    const targetPath = `/pos/${activeTab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState(null, '', targetPath);
     }
     await clearAppCacheAndReload();
   };

@@ -8,6 +8,9 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   ClipboardPaste,
+  Copy,
+  Sparkles,
+  Check,
 } from 'lucide-react';
 import {
   importPosProductsBatch,
@@ -50,6 +53,26 @@ interface ParsedRow {
   selected: boolean;
   errors: string[];
 }
+
+const AI_SHELF_IMPORT_PROMPT = `ช่วยอ่านรายการสินค้าทั้งหมดจากรูปภาพที่แนบมา สำหรับนำเข้าสู่ระบบ POS ร้านมินิมาร์ทในประเทศไทย
+
+กฎเหล็ก (ต้องทำตามเป๊ะๆ):
+1. ตอบกลับเป็น "กล่องข้อความ (Code Block)" ล้วนๆ เท่านั้น ห้ามมีคำเกริ่น ห้ามมีคำอธิบายท้ายข้อความ ห้ามใส่เลขลำดับหน้าบรรทัด
+2. ใช้รูปแบบบรรทัดละ 1 สินค้า คั่นด้วยเครื่องหมาย | ดังนี้:
+   ชื่อสินค้าภาษาไทย รส/ขนาด (Brand English Name) | หมวดหมู่ | หน่วยนับ | ราคาขาย
+3. ชื่อสินค้า: ต้องสะกดชื่อแบรนด์ในไทยให้ถูกต้องตามจริง (ห้ามเดามั่ว) และต้องใส่ชื่อภาษาอังกฤษในวงเล็บต่อท้ายทุกตัวเพื่อให้ค้นหาได้ทั้งไทยและอังกฤษ เช่น คาราด้า รสโนริสาหร่าย (Carada Nori Seaweed)
+4. ถ้าสินค้าเดียวกันมีหลายสี หลายรส หรือหลายขนาด (เช่น 20 บ. / 32 บ. / ขวดเล็ก / ขวดใหญ่) ให้แยกคนละบรรทัดให้ชัดเจน
+5. หมวดหมู่ ต้องเลือกใช้เฉพาะ 5 คำนี้เท่านั้น:
+   เครื่องดื่ม / ขนม / อาหารสำเร็จรูป / ของใช้ / น้ำแข็ง/อื่นๆ
+6. หน่วยนับ ต้องเลือกใช้เฉพาะ 6 คำนี้เท่านั้น:
+   ชิ้น / ขวด / กระป๋อง / ซอง / แพ็ก / ถุง
+7. ราคาขาย: ให้อ่านจากสติกเกอร์ป้ายราคาหรือตัวเลขราคาบนซอง/ขวดในรูป (ใส่เฉพาะตัวเลข เช่น 20) ถ้ามองไม่เห็นราคาหรือป้ายไม่ชัด ให้ใส่ 0
+8. ห้ามใส่สินค้าซ้ำกันเองในรายการที่ตอบกลับมา
+
+ตัวอย่างผลลัพธ์ที่ต้องการ:
+เลย์ คลาสสิค รสเมี่ยงคำครบรส 32 บ. (Lay's Mieng Kam 32) | ขนม | ซอง | 32
+เคลียร์ เมน แชมพู สีน้ำเงิน (Clear Men Shampoo) | ของใช้ | ขวด | 25
+โค้ก กระป๋อง 325 มล. (Coca-Cola) | เครื่องดื่ม | กระป๋อง | 0`;
 
 const CSV_HEADERS = [
   'บาร์โค้ด',
@@ -209,6 +232,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const [pasteText, setPasteText] = useState('');
   const [isEditingPaste, setIsEditingPaste] = useState(true);
   const [showExactDuplicates, setShowExactDuplicates] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
@@ -296,6 +320,23 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   );
 
   if (!isOpen) return null;
+
+  const handleCopyAiPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_SHELF_IMPORT_PROMPT);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = AI_SHELF_IMPORT_PROMPT;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedPrompt(true);
+    window.setTimeout(() => setCopiedPrompt(false), 2600);
+  };
 
   const handleClose = () => {
     if (isImporting) return;
@@ -643,37 +684,63 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
           </div>
         )}
 
-        {/* Mode Switcher */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Mode Switcher + 1-Tap Copy AI Prompt Button */}
+        <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setInputMode('paste');
+                setParseError(null);
+              }}
+              className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                inputMode === 'paste'
+                  ? 'bg-[#1d1d1f] text-white'
+                  : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+              }`}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>วางรายการจากแชท</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInputMode('csv');
+                setParseError(null);
+              }}
+              className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                inputMode === 'csv'
+                  ? 'bg-[#1d1d1f] text-white'
+                  : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>เลือกไฟล์ CSV</span>
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => {
-              setInputMode('paste');
-              setParseError(null);
-            }}
-            className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              inputMode === 'paste'
-                ? 'bg-[#1d1d1f] text-white'
-                : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+            onClick={() => void handleCopyAiPrompt()}
+            className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs shrink-0 ${
+              copiedPrompt
+                ? 'bg-[#16A34A] text-white'
+                : 'bg-[#5856D6] hover:bg-[#4B49B8] text-white'
             }`}
+            title="คัดลอกคำสั่งไปวางพร้อมรูปใน Gemini / ChatGPT แล้วก๊อปผลลัพธ์มาวางช่องด้านล่าง"
           >
-            <ClipboardPaste className="w-3.5 h-3.5" />
-            <span>วางรายการจากแชท</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setInputMode('csv');
-              setParseError(null);
-            }}
-            className={`h-9 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              inputMode === 'csv'
-                ? 'bg-[#1d1d1f] text-white'
-                : 'bg-[#f2f2f7] text-[#6e6e73] hover:text-[#1d1d1f]'
-            }`}
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>เลือกไฟล์ CSV</span>
+            {copiedPrompt ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>คัดลอกคำสั่ง AI แล้ว!</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3.5 h-3.5" />
+                <Copy className="w-3 h-3" />
+                <span>คัดลอกคำสั่ง AI อ่านรูปชั้น</span>
+              </>
+            )}
           </button>
         </div>
 

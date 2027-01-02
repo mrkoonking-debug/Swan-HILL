@@ -175,12 +175,12 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={handleClearCacheAndReload}
             disabled={isClearing}
-            className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-[11px] font-medium flex items-center gap-1 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+            className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-[11px] font-medium flex items-center gap-1 active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
             title="ล้างแคชและโหลดข้อมูลล่าสุด (รีแคช)"
             aria-label="รีแคช"
           >
             <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearing ? 'animate-spin' : ''}`} />
-            <span className="hidden xs:inline">รีแคช</span>
+            <span>รีแคช</span>
           </button>
         </div>
       </div>
