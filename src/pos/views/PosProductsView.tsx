@@ -26,6 +26,7 @@ import {
   ShoppingBag,
   Globe,
   ClipboardPaste,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
@@ -282,6 +283,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [similarRemoveIds, setSimilarRemoveIds] = useState<Set<string>>(new Set());
   const [aiDuplicateGroups, setAiDuplicateGroups] = useState<PosProduct[][]>([]);
   const [isRunningAiDupScan, setIsRunningAiDupScan] = useState(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
   const thumbCameraInputRef = useRef<HTMLInputElement>(null);
   const thumbGalleryInputRef = useRef<HTMLInputElement>(null);
   const [scannerContext, setScannerContext] = useState<
@@ -1633,33 +1635,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         />
 
         {subTab === 'list' && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 relative">
             <button
               type="button"
-              onClick={() => {
-                setIsSelectMode((prev) => {
-                  if (prev) setSelectedIds(new Set());
-                  return !prev;
-                });
-              }}
-              className={`h-11 px-3.5 rounded-full border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
-                isSelectMode
-                  ? 'bg-[#b4232c] text-white border-[#b4232c]'
-                  : 'bg-white hover:bg-[#F2F4F7] text-[#334155] border-black/[0.08]'
-              }`}
-              title="เลือกสินค้าหลายรายการเพื่อลบรวดเดียว"
+              onClick={() => openNewForm('')}
+              className="h-11 px-5 rounded-full bg-[#D97706] hover:bg-[#B45309] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>{isSelectMode ? 'ยกเลิกเลือก' : 'เลือกเพื่อลบ'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportProductsCsv}
-              className="h-11 px-3.5 rounded-full bg-white hover:bg-[#F2F4F7] text-[#334155] border border-black/[0.08] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-              title="ส่งออกรายการสินค้าทั้งหมดเป็น CSV สำรองข้อมูล"
-            >
-              <Download className="w-4 h-4" />
-              <span className="hidden sm:inline">สำรอง CSV</span>
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มสินค้าใหม่</span>
             </button>
             <button
               type="button"
@@ -1669,14 +1652,174 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <Upload className="w-4 h-4" />
               <span>นำเข้า / วางรายการ</span>
             </button>
-            <button
-              type="button"
-              onClick={() => openNewForm('')}
-              className="h-11 px-5 rounded-full bg-[#D97706] hover:bg-[#B45309] active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>เพิ่มสินค้าใหม่</span>
-            </button>
+            {isSelectMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSelectMode(false);
+                  setSelectedIds(new Set());
+                }}
+                className="h-11 px-4 rounded-full bg-[#b4232c] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+                <span>ยกเลิกเลือก</span>
+              </button>
+            )}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsToolsMenuOpen((v) => !v)}
+                className={`h-11 px-3.5 rounded-full border text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                  isToolsMenuOpen
+                    ? 'bg-[#1d1d1f] text-white border-[#1d1d1f]'
+                    : 'bg-white hover:bg-[#F2F4F7] text-[#334155] border-black/[0.08]'
+                }`}
+                title="เครื่องมือจัดการสินค้า (ลบหลายตัว, ปิดดาว, ตรวจซ้ำ, สำรองข้อมูล)"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>จัดการ</span>
+              </button>
+
+              {isToolsMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setIsToolsMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-black/[0.08] shadow-[0_18px_40px_-12px_rgba(15,23,42,0.22)] py-1.5 z-50 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        setIsSelectMode((prev) => {
+                          if (prev) setSelectedIds(new Set());
+                          return !prev;
+                        });
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-[#b4232c] shrink-0" />
+                      <span>
+                        {isSelectMode ? 'ยกเลิกโหมดเลือกลบ' : 'เลือกหลายรายการเพื่อลบ'}
+                      </span>
+                    </button>
+
+                    {activeProducts.length >= 2 && (
+                      <button
+                        type="button"
+                        disabled={!isOnline || isRunningAiDupScan}
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          void handleRunAiDuplicateScan();
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer disabled:opacity-45"
+                      >
+                        {isRunningAiDupScan ? (
+                          <Loader2 className="w-4 h-4 text-[#6D28D9] animate-spin shrink-0" />
+                        ) : (
+                          <Sparkles className="w-4 h-4 text-[#6D28D9] shrink-0" />
+                        )}
+                        <span>
+                          {isRunningAiDupScan
+                            ? 'AI กำลังตรวจซ้ำ...'
+                            : 'ให้ AI ตรวจสินค้าชื่อซ้ำทั้งร้าน'}
+                        </span>
+                      </button>
+                    )}
+
+                    {starredWithBarcodeProducts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={!isOnline || isUpdatingBulkQuick}
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          void handleBulkClearStars('barcoded_only');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer disabled:opacity-45"
+                      >
+                        <Star className="w-4 h-4 text-[#D97706] shrink-0" />
+                        <span>
+                          ปิดดาวตัวที่มีบาร์โค้ดแล้ว ({starredWithBarcodeProducts.length})
+                        </span>
+                      </button>
+                    )}
+
+                    {starredActiveProducts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={!isOnline || isUpdatingBulkQuick}
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          void handleBulkClearStars('all');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#475467] font-medium cursor-pointer disabled:opacity-45"
+                      >
+                        <Star className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                        <span>
+                          ปิดดาวปุ่มลัดทั้งหมด ({starredActiveProducts.length})
+                        </span>
+                      </button>
+                    )}
+
+                    {barcodedProductsWithoutPhoto.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={!isOnline || isBulkFetchingPhotos}
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          void handleBulkFetchOnlinePhotos();
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer disabled:opacity-45"
+                      >
+                        {isBulkFetchingPhotos ? (
+                          <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
+                        ) : (
+                          <Globe className="w-4 h-4 text-[#2563EB] shrink-0" />
+                        )}
+                        <span>
+                          {isBulkFetchingPhotos
+                            ? `กำลังดึงรูป ${bulkPhotoProgress}...`
+                            : `ดึงรูปฟรีจากบาร์โค้ด (${barcodedProductsWithoutPhoto.length})`}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="my-1 border-t border-black/[0.06]" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        handleExportProductsCsv();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#1d1d1f] font-medium cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-[#16A34A] shrink-0" />
+                      <span>สำรองรายการสินค้า (CSV)</span>
+                    </button>
+
+                    {archivedProducts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsToolsMenuOpen(false);
+                          setShowArchived((prev) => !prev);
+                          setShowLowStockOnly(false);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#F2F4F7] flex items-center gap-2.5 text-[#475467] font-medium cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4 text-[#64748B] shrink-0" />
+                        <span>
+                          {showArchived
+                            ? `ซ่อนสินค้าที่ปิดขาย (${archivedProducts.length})`
+                            : `ดูสินค้าที่ปิดขาย (${archivedProducts.length})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1885,67 +2028,6 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   }`}
                 >
                   ยังไม่ตั้งราคา ฿0 ({filterCounts.noPrice})
-                </button>
-              )}
-              {barcodedProductsWithoutPhoto.length > 0 && (
-                <button
-                  type="button"
-                  disabled={!isOnline || isBulkFetchingPhotos}
-                  onClick={() => void handleBulkFetchOnlinePhotos()}
-                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#93C5FD] inline-flex items-center gap-1 disabled:opacity-45"
-                  title="ดึงรูปสินค้าขนาดเล็กอัตโนมัติจากอินเทอร์เน็ตให้ตัวที่มีบาร์โค้ดแล้ว"
-                >
-                  {isBulkFetchingPhotos ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Globe className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {isBulkFetchingPhotos
-                      ? `กำลังดึงรูป ${bulkPhotoProgress}...`
-                      : `ดึงรูปจากเน็ต (${barcodedProductsWithoutPhoto.length})`}
-                  </span>
-                </button>
-              )}
-              {starredWithBarcodeProducts.length > 0 && (
-                <button
-                  type="button"
-                  disabled={!isOnline || isUpdatingBulkQuick}
-                  onClick={() => void handleBulkClearStars('barcoded_only')}
-                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] inline-flex items-center gap-1 disabled:opacity-45"
-                  title="ปิดดาวปุ่มลัดของสินค้าที่มีบาร์โค้ดแล้วทั้งหมด"
-                >
-                  <Star className="w-3.5 h-3.5" />
-                  <span>ปิดดาวตัวที่มีบาร์โค้ดแล้ว ({starredWithBarcodeProducts.length})</span>
-                </button>
-              )}
-              {starredActiveProducts.length > 10 && (
-                <button
-                  type="button"
-                  disabled={!isOnline || isUpdatingBulkQuick}
-                  onClick={() => void handleBulkClearStars('all')}
-                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#475467] inline-flex items-center gap-1 disabled:opacity-45"
-                  title="ปิดดาวปุ่มลัดทั้งหมด แล้วค่อยไปติดดาวเฉพาะของไม่มีบาร์โค้ดจริงๆ"
-                >
-                  <span>ปิดดาวทั้งหมด ({starredActiveProducts.length})</span>
-                </button>
-              )}
-              {activeProducts.length >= 2 && (
-                <button
-                  type="button"
-                  disabled={!isOnline || isRunningAiDupScan}
-                  onClick={() => void handleRunAiDuplicateScan()}
-                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE] inline-flex items-center gap-1 disabled:opacity-45"
-                  title="ให้ AI ช่วยตรวจชื่อสินค้าทั้งร้าน (จับคู่ชื่อไทย-อังกฤษที่สะกดต่างกัน)"
-                >
-                  {isRunningAiDupScan ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {isRunningAiDupScan ? 'AI กำลังตรวจซ้ำ...' : 'AI ตรวจสินค้าซ้ำทั้งร้าน'}
-                  </span>
                 </button>
               )}
             </div>
