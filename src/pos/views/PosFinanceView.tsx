@@ -78,6 +78,53 @@ const formatMoney = (val: number): string =>
     maximumFractionDigits: 2,
   });
 
+const THAI_DAYS_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'] as const;
+const THAI_MONTHS_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+] as const;
+
+const shiftMonthStr = (ym: string, deltaMonths: number): string => {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return ym;
+  const d = new Date(y, m - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const formatShortMonthPill = (ym: string): string => {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return ym;
+  const beShort = String(y + 543).slice(-2);
+  return `${THAI_MONTHS_SHORT[m - 1] || ''} ${beShort}`;
+};
+
+const formatDayPillParts = (
+  dateStr: string,
+  todayKey: string,
+  yesterdayKey: string
+): { top: string; bottom: string } => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const top =
+    dateStr === todayKey
+      ? 'วันนี้'
+      : dateStr === yesterdayKey
+      ? 'เมื่อวาน'
+      : THAI_DAYS_SHORT[dt.getDay()] || '';
+  const bottom = `${d} ${THAI_MONTHS_SHORT[(m || 1) - 1] || ''}`;
+  return { top, bottom };
+};
+
 const formatMonthLabel = (ym: string): string => {
   const [y, m] = ym.split('-').map(Number);
   if (!y || !m) return ym;
@@ -113,6 +160,41 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
   >('dashboard');
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
+  const dayStripRef = useRef<HTMLDivElement>(null);
+  const monthStripRef = useRef<HTMLDivElement>(null);
+  const swipeTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const recentDays: string[] = [];
+  for (let i = 29; i >= 0; i--) {
+    recentDays.push(shiftDateStr(todayKey, -i));
+  }
+  if (selectedDateKey && !recentDays.includes(selectedDateKey)) {
+    recentDays.unshift(selectedDateKey);
+  }
+
+  const recentMonths: string[] = [];
+  for (let i = 11; i >= 0; i--) {
+    recentMonths.push(shiftMonthStr(defaultMonth, -i));
+  }
+  if (selectedMonth && !recentMonths.includes(selectedMonth)) {
+    recentMonths.unshift(selectedMonth);
+  }
+
+  useEffect(() => {
+    if (subTab !== 'dashboard') return;
+    const el = dayStripRef.current?.querySelector<HTMLElement>(
+      `[data-day="${selectedDateKey}"]`
+    );
+    el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [selectedDateKey, subTab]);
+
+  useEffect(() => {
+    if (subTab !== 'dashboard') return;
+    const el = monthStripRef.current?.querySelector<HTMLElement>(
+      `[data-month="${selectedMonth}"]`
+    );
+    el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [selectedMonth, subTab]);
 
   const [wallet, setWallet] = useState<PosStoreWallet>(DEFAULT_WALLET);
   const [selectedDaySummary, setSelectedDaySummary] =
@@ -946,11 +1028,11 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
         />
 
         {subTab === 'dashboard' && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="w-full flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleExportMonthSalesCsv}
-              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              className="h-9 px-3.5 rounded-full bg-white hover:bg-black/[0.04] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
               title="ส่งออกสรุปยอดขายรายวันของเดือนที่เลือกเป็น Excel/CSV"
             >
               <Download className="w-3.5 h-3.5 text-[#16A34A]" />
@@ -959,7 +1041,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             <button
               type="button"
               onClick={handleExportMonthExpensesCsv}
-              className="h-10 px-3.5 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              className="h-9 px-3.5 rounded-full bg-white hover:bg-black/[0.04] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
               title="ส่งออกรายการค่าใช้จ่ายของเดือนที่เลือกเป็น Excel/CSV"
             >
               <Download className="w-3.5 h-3.5 text-[#D97706]" />
@@ -971,10 +1053,10 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 setNewPinInput('');
                 setIsPinModalOpen(true);
               }}
-              className={`h-10 px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`h-9 px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-2xs ${
                 pinConfig.enabled
                   ? 'bg-[#EEF5FF] text-[#1D4ED8] border-[#93C5FD]'
-                  : 'bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border-black/[0.08]'
+                  : 'bg-white hover:bg-black/[0.04] text-[#1d1d1f] border-black/[0.08]'
               }`}
               title="ตั้งค่ารหัส PIN 4 หลักล็อกหน้าเงินทุนเมื่อให้คนอื่นช่วยขาย"
             >
@@ -985,7 +1067,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               <button
                 type="button"
                 onClick={handleLockFinanceNow}
-                className="h-10 px-3 rounded-full bg-[#1d1d1f] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                className="h-9 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                 title="ล็อกหน้าเงินทุนทันที"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -996,11 +1078,11 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
               type="button"
               disabled={!isOnline || isRecalculating}
               onClick={() => void handleRecalculateWallet()}
-              className="h-10 px-4 rounded-full bg-[#fbfbfd] hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              className="h-9 px-3.5 rounded-full bg-white hover:bg-black/[0.04] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
               title="คำนวณยอดสต็อก ลูกหนี้ และเงินยืมลงทุนใน Wallet ใหม่จากข้อมูลจริง"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${isRecalculating ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 text-[#2563EB] ${isRecalculating ? 'animate-spin' : ''}`}
               />
               <span>
                 {isRecalculating ? 'กำลังคำนวณ...' : 'คำนวณยอด Wallet ใหม่'}
@@ -1014,7 +1096,7 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
                 setResetConfirmText('');
                 setIsResetModalOpen(true);
               }}
-              className="h-10 px-3.5 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] border border-[#d70015]/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              className="h-9 px-3.5 rounded-full bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
               title="ล้างข้อมูลทดสอบทั้งหมดก่อนเปิดร้านจริง"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1036,141 +1118,248 @@ export const PosFinanceView: React.FC<PosFinanceViewProps> = ({
             </div>
           )}
 
-          {/* Store Health (Net Worth Check) */}
-          <div className="bg-gradient-to-br from-[#0E2235] via-[#122D46] to-[#0E3333] text-[#fbfbfd] rounded-[28px] p-5 sm:p-6 shadow-xl border border-white/10 space-y-5 tabular-nums">
+          {/* Store Health (Net Worth Check) - Bright Apple Light Theme */}
+          <div className="bg-white text-[#1d1d1f] rounded-[28px] p-5 sm:p-6 shadow-sm border border-black/[0.08] space-y-5 tabular-nums">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <span className="inline-flex items-center gap-1.5 text-xs text-white/80 font-medium">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#30d158]" />
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ECFDF3] text-[#15803D] text-xs font-semibold">
+                  <TrendingUp className="w-3.5 h-3.5" />
                   <span>สรุปฐานะเงินร้าน (กำไรสะสมจริง)</span>
                 </span>
-                <p className="text-3xl sm:text-4xl font-bold tracking-tight">
+                <p
+                  className={`text-3xl sm:text-4xl font-extrabold tracking-tight ${
+                    storeHealth.netWorth < 0 ? 'text-[#C92A2A]' : 'text-[#1d1d1f]'
+                  }`}
+                >
                   {storeHealth.netWorth < 0 ? '-' : ''}฿
                   {formatMoney(Math.abs(storeHealth.netWorth))}
                 </p>
-                <p className="text-[11px] text-white/65">
+                <p className="text-xs text-[#667085]">
                   ถ้าขายของในร้านหมด + เก็บหนี้ครบ - คืนเงินยืมทุนทั้งหมด จะเหลือกำไรสุทธิของร้านเท่านี้
                 </p>
               </div>
-              <div className="rounded-2xl bg-white/10 px-4 py-3 text-xs space-y-0.5 shrink-0">
-                <p className="text-white/70">ทรัพย์สินรวมของร้าน</p>
-                <p className="text-base font-bold">
-                  ฿{formatMoney(storeHealth.totalAssets)}
+              <div className="rounded-2xl bg-[#F2F4F7] border border-black/[0.05] px-4 py-3 text-xs space-y-0.5 shrink-0">
+                <p className="text-[#475467] font-medium">ทรัพย์สินรวมของร้าน</p>
+                <p className="text-lg font-bold text-[#1d1d1f]">
+                  {storeHealth.totalAssets < 0 ? '-' : ''}฿
+                  {formatMoney(Math.abs(storeHealth.totalAssets))}
                 </p>
-                <p className="text-[10px] text-white/55">เงินสด + บัญชี + สต็อก + ลูกหนี้</p>
+                <p className="text-[11px] text-[#667085]">เงินสด + บัญชี + สต็อก + ลูกหนี้</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-              <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/70 text-[11px] font-medium">เงินสดในเก๊ะ</p>
-                <p className="text-sm font-semibold mt-0.5">
-                  ฿{formatMoney(wallet.cashBalance)}
+              <div className="rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0]/80 p-3.5">
+                <p className="text-[#166534] text-[11px] font-semibold">เงินสดในเก๊ะ</p>
+                <p
+                  className={`text-base font-bold mt-1 ${
+                    wallet.cashBalance < 0 ? 'text-[#C92A2A]' : 'text-[#14532D]'
+                  }`}
+                >
+                  {wallet.cashBalance < 0 ? '-' : ''}฿
+                  {formatMoney(Math.abs(wallet.cashBalance))}
                 </p>
-                <p className="text-[10px] text-white/50 mt-0.5">เงินสดหน้าร้านที่มีตอนนี้</p>
+                <p className="text-[11px] text-[#475467] mt-0.5">เงินสดหน้าร้านที่มีตอนนี้</p>
               </div>
-              <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/70 text-[11px] font-medium">เงินในบัญชีร้าน</p>
-                <p className="text-sm font-semibold mt-0.5">
-                  ฿{formatMoney(wallet.bankBalance)}
+              <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE]/80 p-3.5">
+                <p className="text-[#1E40AF] text-[11px] font-semibold">เงินในบัญชีร้าน</p>
+                <p
+                  className={`text-base font-bold mt-1 ${
+                    wallet.bankBalance < 0 ? 'text-[#C92A2A]' : 'text-[#1E3A8A]'
+                  }`}
+                >
+                  {wallet.bankBalance < 0 ? '-' : ''}฿
+                  {formatMoney(Math.abs(wallet.bankBalance))}
                 </p>
-                <p className="text-[10px] text-white/50 mt-0.5">เงินโอนเข้าบัญชีร้าน</p>
+                <p className="text-[11px] text-[#475467] mt-0.5">เงินโอนเข้าบัญชีร้าน</p>
               </div>
-              <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/70 text-[11px] font-medium">มูลค่าสต็อก (ทุน)</p>
-                <p className="text-sm font-semibold mt-0.5">
+              <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A]/90 p-3.5">
+                <p className="text-[#B45309] text-[11px] font-semibold">มูลค่าสต็อก (ทุน)</p>
+                <p className="text-base font-bold text-[#78350F] mt-1">
                   ฿{formatMoney(wallet.totalInventoryCostValue)}
                 </p>
-                <p className="text-[10px] text-white/50 mt-0.5">ราคาทุนของที่ยังอยู่บนชั้น</p>
+                <p className="text-[11px] text-[#475467] mt-0.5">ราคาทุนของที่ยังอยู่บนชั้น</p>
               </div>
-              <div className="rounded-2xl bg-white/[0.08] p-3">
-                <p className="text-white/70 text-[11px] font-medium">ลูกหนี้ค้างรับ</p>
-                <p className="text-sm font-semibold mt-0.5">
+              <div className="rounded-2xl bg-[#FDF2F8] border border-[#FBCFE8]/90 p-3.5">
+                <p className="text-[#9D174D] text-[11px] font-semibold">ลูกหนี้ค้างรับ</p>
+                <p className="text-base font-bold text-[#831843] mt-1">
                   ฿{formatMoney(wallet.totalReceivables)}
                 </p>
-                <p className="text-[10px] text-white/50 mt-0.5">ยอดลงบิลที่ยังเก็บไม่ได้</p>
+                <p className="text-[11px] text-[#475467] mt-0.5">ยอดลงบิลที่ยังเก็บไม่ได้</p>
               </div>
-              <div className="rounded-2xl bg-[#ff453a]/20 border border-[#ff453a]/30 p-3 col-span-2 lg:col-span-1">
-                <p className="text-[#ffd2cf] text-[11px] font-medium">- เงินยืมลงทุนคงค้าง</p>
-                <p className="text-sm font-semibold text-[#ff9f9a] mt-0.5">
+              <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 col-span-2 lg:col-span-1">
+                <p className="text-[#B91C1C] text-[11px] font-semibold">- เงินยืมลงทุนคงค้าง</p>
+                <p className="text-base font-bold text-[#991B1B] mt-1">
                   -฿{formatMoney(wallet.totalLoanOutstanding)}
                 </p>
-                <p className="text-[10px] text-[#ffd2cf]/75 mt-0.5">เงินทุนที่ยืมมา ยังไม่คืน</p>
+                <p className="text-[11px] text-[#7F1D1D]/80 mt-0.5">เงินทุนที่ยืมมา ยังไม่คืน</p>
               </div>
             </div>
           </div>
 
-          {/* Date & Month Pickers for P&L Cards */}
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-3 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5 mr-1">
-                <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>ดูยอดรายวัน:</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, -1))}
-                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
-                title="วันก่อนหน้า"
+          {/* Swipeable Horizontal Date & Month Strips */}
+          <div className="bg-white rounded-[24px] border border-black/[0.08] p-3.5 shadow-2xs space-y-3">
+            {/* Day Strip */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1d1d1f] inline-flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>ดูยอดรายวัน</span>
+                  <span className="text-[11px] font-normal text-[#667085]">
+                    (ปัดซ้าย-ขวาเลือกวันได้)
+                  </span>
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, -1))}
+                    className="w-7 h-7 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                    title="วันก่อนหน้า"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedDateKey >= todayKey}
+                    onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, 1))}
+                    className="w-7 h-7 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    title="วันถัดไป"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <label
+                    className="relative h-7 px-2.5 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    title="เลือกจากปฏิทิน"
+                  >
+                    <Calendar className="w-3 h-3" />
+                    <span>ปฏิทิน</span>
+                    <input
+                      type="date"
+                      max={todayKey}
+                      value={selectedDateKey}
+                      onChange={(e) => {
+                        if (e.target.value) setSelectedDateKey(e.target.value);
+                      }}
+                      className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div
+                ref={dayStripRef}
+                className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedDateKey(yesterdayKey)}
-                className={`h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                  selectedDateKey === yesterdayKey
-                    ? 'bg-[#1d1d1f] text-white'
-                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
-                }`}
-              >
-                เมื่อวาน
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedDateKey(todayKey)}
-                className={`h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                  selectedDateKey === todayKey
-                    ? 'bg-[#1d1d1f] text-white'
-                    : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
-                }`}
-              >
-                วันนี้
-              </button>
-              <button
-                type="button"
-                disabled={selectedDateKey >= todayKey}
-                onClick={() => setSelectedDateKey(shiftDateStr(selectedDateKey, 1))}
-                className="w-8 h-8 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                title="วันถัดไป"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <input
-                type="date"
-                max={todayKey}
-                value={selectedDateKey}
-                onChange={(e) => {
-                  if (e.target.value) setSelectedDateKey(e.target.value);
-                }}
-                className="h-8 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
-              />
+                {recentDays.map((dKey) => {
+                  const active = dKey === selectedDateKey;
+                  const { top, bottom } = formatDayPillParts(
+                    dKey,
+                    todayKey,
+                    yesterdayKey
+                  );
+                  return (
+                    <button
+                      key={dKey}
+                      type="button"
+                      data-day={dKey}
+                      onClick={() => setSelectedDateKey(dKey)}
+                      className={`shrink-0 snap-center min-w-[64px] px-3 py-2 rounded-2xl text-center transition-all cursor-pointer tabular-nums ${
+                        active
+                          ? 'bg-[#2563EB] text-white shadow-sm'
+                          : 'bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f]'
+                      }`}
+                    >
+                      <div
+                        className={`text-[10px] font-semibold leading-tight ${
+                          active ? 'text-white/85' : 'text-[#667085]'
+                        }`}
+                      >
+                        {top}
+                      </div>
+                      <div className="text-xs font-bold leading-tight mt-0.5 whitespace-nowrap">
+                        {bottom}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-medium text-[#6e6e73]">ดูยอดรายเดือน:</span>
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => {
-                  if (e.target.value) setSelectedMonth(e.target.value);
-                }}
-                className="h-8 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
-              />
+            {/* Month Strip */}
+            <div className="pt-2.5 border-t border-black/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#1d1d1f]">
+                  ดูยอดรายเดือน
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonth(shiftMonthStr(selectedMonth, -1))}
+                    className="w-7 h-7 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
+                    title="เดือนก่อนหน้า"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedMonth >= defaultMonth}
+                    onClick={() => setSelectedMonth(shiftMonthStr(selectedMonth, 1))}
+                    className="w-7 h-7 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    title="เดือนถัดไป"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                ref={monthStripRef}
+                className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {recentMonths.map((ym) => {
+                  const active = ym === selectedMonth;
+                  return (
+                    <button
+                      key={ym}
+                      type="button"
+                      data-month={ym}
+                      onClick={() => setSelectedMonth(ym)}
+                      className={`shrink-0 snap-center h-8 px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap tabular-nums ${
+                        active
+                          ? 'bg-[#16A34A] text-white shadow-xs'
+                          : 'bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#344054]'
+                      }`}
+                    >
+                      {formatShortMonthPill(ym)}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div
+            className="grid grid-cols-1 md:grid-cols-2 gap-4"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (t) swipeTouchStartRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              const start = swipeTouchStartRef.current;
+              swipeTouchStartRef.current = null;
+              const t = e.changedTouches[0];
+              if (!start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dx) >= 65 && Math.abs(dx) > Math.abs(dy) * 2) {
+                if (dx > 0) {
+                  setSelectedDateKey(shiftDateStr(selectedDateKey, -1));
+                } else if (selectedDateKey < todayKey) {
+                  setSelectedDateKey(shiftDateStr(selectedDateKey, 1));
+                }
+              }
+            }}
+          >
             {renderPnlCard(
               selectedDateKey === todayKey
                 ? 'ยอดขาย & กำไรวันนี้'
