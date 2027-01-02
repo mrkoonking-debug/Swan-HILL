@@ -9,7 +9,10 @@ import {
   MapPin,
   Phone,
   ExternalLink,
+  Store,
+  RotateCw,
 } from 'lucide-react';
+import { clearAppCacheAndReload } from './utils/cacheUtils';
 import type { PublicAvailabilitySlot, PublicRoomInfo } from './types/pms';
 import { initialRooms } from './data/initialData';
 import {
@@ -79,6 +82,12 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
   const [selectedRoomNumber, setSelectedRoomNumber] = useState<string>('S1');
   const [calendarYear, setCalendarYear] = useState<number>(todayDate.getFullYear());
   const [calendarMonth, setCalendarMonth] = useState<number>(todayDate.getMonth());
+  const [isClearingCache, setIsClearingCache] = useState(false);
+
+  const handleRecache = async () => {
+    setIsClearingCache(true);
+    await clearAppCacheAndReload();
+  };
 
   useEffect(() => {
     const unsubRooms = subscribeToPublicRooms((liveRooms) => {
@@ -176,10 +185,10 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
   const isViewingToday = selectedDate === todayStr;
 
   return (
-    <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] font-['Prompt'] flex flex-col">
-      {/* Sticky Minimal Glass Header (No prominent guest login button) */}
-      <header className="sticky top-0 z-40 bg-[#fbfbfd]/85 backdrop-blur-xl border-b border-black/[0.06]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+    <div className="min-h-[100dvh] bg-[#f5f5f7] text-[#1d1d1f] font-['Prompt'] flex flex-col">
+      {/* Permanently Fixed Minimal Glass Header (never disappears on mobile scroll) */}
+      <header className="fixed top-0 inset-x-0 z-40 pt-[env(safe-area-inset-top)] bg-[#fbfbfd]/90 backdrop-blur-xl border-b border-black/[0.06] shadow-[0_2px_12px_-6px_rgba(0,0,0,0.06)]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
           <Link to="/" className="flex items-center shrink-0">
             <img
               src="/swan-hill-dark.png"
@@ -189,19 +198,39 @@ export const PublicHomePage: React.FC<PublicHomePageProps> = ({ isAuthenticated 
           </Link>
 
           {isAuthenticated && (
-            <Link
-              to="/dashboard"
-              className="h-9 px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs sm:text-[13px] font-medium flex items-center gap-1.5 transition-all shadow-xs shrink-0"
-            >
-              <span>ไปหน้าจัดการ</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleRecache()}
+                disabled={isClearingCache}
+                className="h-9 px-2.5 sm:px-3 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-95 text-[#1d1d1f] text-xs font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                title="ล้างแคชและโหลดข้อมูลล่าสุด (รีแคช)"
+                aria-label="รีแคช"
+              >
+                <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearingCache ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">รีแคช</span>
+              </button>
+              <Link
+                to="/pos"
+                className="h-9 px-3.5 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] active:scale-[0.98] text-[#1d6f3a] border border-[#248a3d]/20 text-xs sm:text-[13px] font-semibold flex items-center gap-1.5 transition-all shrink-0"
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>POS</span>
+              </Link>
+              <Link
+                to="/dashboard"
+                className="h-9 px-3.5 sm:px-4 rounded-full bg-[#1d1d1f] hover:bg-black active:scale-[0.98] text-[#fbfbfd] text-xs sm:text-[13px] font-medium flex items-center gap-1.5 transition-all shadow-xs shrink-0"
+              >
+                <span>หน้าจัดการ</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           )}
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-[calc(5.25rem+env(safe-area-inset-top))] pb-7 sm:pt-[calc(6rem+env(safe-area-inset-top))] sm:pb-10 space-y-6">
         {/* Hero Title & Zero-Shift Capsule Date Control */}
         <section className="text-center space-y-4">
           <div className="space-y-2">

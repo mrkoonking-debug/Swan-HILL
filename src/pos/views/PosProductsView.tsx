@@ -61,6 +61,37 @@ interface PosProductsViewProps {
   userName: string;
 }
 
+/** Compress a product photo in-browser to a crisp ~10KB 180px JPEG thumbnail (Spark plan free + offline-safe) */
+const compressProductThumbnail = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('โหลดรูปไม่สำเร็จ'));
+      img.onload = () => {
+        const MAX_DIM = 180;
+        const scale = Math.min(1, MAX_DIM / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('ไม่สามารถย่อรูปได้'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+
 export const PosProductsView: React.FC<PosProductsViewProps> = ({
   products,
   isOnline,
@@ -107,6 +138,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [packBarcodeInput, setPackBarcodeInput] = useState('');
   const [packSizeInput, setPackSizeInput] = useState('');
   const [packPriceInput, setPackPriceInput] = useState('');
+  const [imageDataUrl, setImageDataUrl] = useState('');
+  const thumbCameraInputRef = useRef<HTMLInputElement>(null);
+  const thumbGalleryInputRef = useRef<HTMLInputElement>(null);
   const [scannerContext, setScannerContext] = useState<
     null | 'search' | 'form' | 'pack_form' | 'stock_in'
   >(null);
@@ -243,6 +277,47 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   });
   const [nameDraft, setNameDraft] = useState('');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [isBindingExisting, setIsBindingExisting] = useState(false);
+
+  const unlinkedExistingProducts = useMemo(() => {
+    const base = products.filter((p) => p.isActive !== false && !p.barcode);
+    const term = linkSearch.trim().toLowerCase();
+    if (!term) return base.slice(0, 10);
+    return base
+      .filter((p) => p.name.toLowerCase().includes(term))
+      .slice(0, 10);
+  }, [products, linkSearch]);
+
+  const handleBindBarcodeToExisting = async (target: PosProduct) => {
+    const code = (barcodeInputRef.current?.value ?? barcodeQuery).trim();
+    if (!code) return;
+    setIsBindingExisting(true);
+    try {
+      await savePosProduct({
+        existingId: target.id,
+        barcode: code,
+        packBarcode: target.packBarcode,
+        packSize: target.packSize,
+        packPrice: target.packPrice,
+        imageDataUrl: imageDataUrl || target.imageDataUrl,
+        name: target.name,
+        category: target.category,
+        price: target.price,
+        minStock: target.minStock,
+        unit: target.unit,
+        isQuickItem: target.isQuickItem,
+        isActive: true,
+      });
+      setIsFormOpen(false);
+      setLinkSearch('');
+      showToast('ok', `ผูกบาร์โค้ด ${code} เข้ากับ "${target.name}" แล้ว`);
+    } catch {
+      showToast('err', 'ผูกบาร์โค้ดไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsBindingExisting(false);
+    }
+  };
 
   const similarNameMatches = useMemo(() => {
     if (editingId) return [];
@@ -387,6 +462,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 
     setIsAnalyzingPhoto(true);
     setLookupSourceHint(null);
+    if (!imageDataUrl) {
+      compressProductThumbnail(file)
+        .then((thumb) => setImageDataUrl(thumb))
+        .catch(() => {});
+    }
     try {
       const result = await identifyProductFromImage(file, geminiApiKey);
       if (nameInputRef.current) {
@@ -425,14 +505,34 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   };
 
+  const handleProductThumbSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressProductThumbnail(file);
+      setImageDataUrl(compressed);
+      showToast('ok', 'เพิ่มรูปสินค้าแล้ว (ย่อขนาดประหยัดพื้นที่ให้อัตโนมัติ)');
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'เพิ่มรูปสินค้าไม่สำเร็จ'
+      );
+    }
+  };
+
   const openNewForm = (prefillBarcode = '') => {
     setEditingId(undefined);
     setFormDefaults({ barcode: prefillBarcode, name: '', price: '', minStock: '5' });
     setBarcodeQuery(prefillBarcode.trim());
     setNameDraft('');
+    setLinkSearch('');
     setPackBarcodeInput('');
     setPackSizeInput('');
     setPackPriceInput('');
+    setImageDataUrl('');
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(POS_CATEGORIES[0]);
@@ -458,6 +558,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setPackBarcodeInput(product.packBarcode || '');
     setPackSizeInput(product.packSize ? String(product.packSize) : '');
     setPackPriceInput(product.packPrice ? String(product.packPrice) : '');
+    setImageDataUrl(product.imageDataUrl || '');
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(product.category || POS_CATEGORIES[0]);
@@ -594,6 +695,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         packBarcode: cleanPackBarcode,
         packSize: cleanPackBarcode ? Math.max(2, Math.floor(Number(packSizeInput) || 6)) : 0,
         packPrice: cleanPackBarcode ? Math.max(0, Number(packPriceInput) || 0) : 0,
+        imageDataUrl,
         name: rawName,
         category,
         price: priceNum,
@@ -832,7 +934,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   return (
     <div className="space-y-4 font-['Prompt'] pb-24 md:pb-10">
       {/* Top Sub-Tab Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <PosSegmentedControl<'list' | 'stock_in'>
           options={[
             { value: 'list', label: `รายการสินค้า (${activeProducts.length})`, icon: <Box className="w-4 h-4" /> },
@@ -844,7 +946,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         />
 
         {subTab === 'list' && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -1043,6 +1145,41 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              {/* 1-Tap Bind Scanned Barcode to an Existing No-Barcode Product (zero re-typing!) */}
+              {!editingId && hasBarcodeInput && unlinkedExistingProducts.length > 0 && (
+                <div className="rounded-2xl bg-[#EEF5FF] border border-[#93C5FD] p-3.5 space-y-2">
+                  <p className="text-xs font-bold text-[#1E3A8A]">
+                    ผูกบาร์โค้ดนี้เข้ากับสินค้าเดิมที่ยังไม่มีบาร์โค้ด (ไม่ต้องพิมพ์ชื่อใหม่)
+                  </p>
+                  <input
+                    type="text"
+                    value={linkSearch}
+                    onChange={(e) => setLinkSearch(e.target.value)}
+                    placeholder="พิมพ์หาชื่อเดิม เช่น เลย์, lay, ปูไทย, โค้ก, leo..."
+                    className="w-full h-9 px-3.5 rounded-full bg-white border border-[#93C5FD] text-xs text-[#1d1d1f] outline-none"
+                  />
+                  <div className="max-h-36 overflow-y-auto divide-y divide-[#93C5FD]/30 bg-white rounded-xl border border-[#93C5FD]/40">
+                    {unlinkedExistingProducts.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={isBindingExisting}
+                        onClick={() => void handleBindBarcodeToExisting(p)}
+                        className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#EEF5FF] cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="font-medium text-[#1d1d1f] truncate">
+                          {p.name}
+                          {p.price > 0 ? ` (฿${p.price})` : ''}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white text-[11px] font-bold shrink-0">
+                          ผูกทันที
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
@@ -1243,6 +1380,68 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     value={unit}
                     onChange={setUnit}
                     options={POS_UNITS.map((u) => ({ value: u, label: u }))}
+                  />
+                </div>
+
+                {/* Product Photo Thumbnail Picker (compressed ~10KB JPEG, free on Spark plan & offline-safe) */}
+                <div className="sm:col-span-2 rounded-2xl bg-[#F8FAFC] border border-black/[0.07] p-3.5 flex flex-wrap items-center gap-3">
+                  <div className="w-16 h-16 rounded-2xl bg-white border border-black/[0.08] overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
+                    {imageDataUrl ? (
+                      <img
+                        src={imageDataUrl}
+                        alt="รูปสินค้า"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ImagePlus className="w-6 h-6 text-[#94A3B8]" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-[180px] space-y-1.5">
+                    <p className="text-xs font-semibold text-[#1d1d1f]">
+                      รูปสินค้า (ช่วยให้มองเห็นของชัดตอนขาย ไม่หยิบผิดตัว)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => thumbCameraInputRef.current?.click()}
+                        className="h-8 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>ถ่ายรูป</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => thumbGalleryInputRef.current?.click()}
+                        className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>เลือกรูป</span>
+                      </button>
+                      {imageDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setImageDataUrl('')}
+                          className="h-8 px-3 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-semibold cursor-pointer"
+                        >
+                          ลบรูป
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    ref={thumbCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => void handleProductThumbSelected(e)}
+                    className="hidden"
+                  />
+                  <input
+                    ref={thumbGalleryInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleProductThumbSelected(e)}
+                    className="hidden"
                   />
                 </div>
 
@@ -1460,6 +1659,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                             onChange={() => toggleSelectId(p.id)}
                             onClick={(e) => e.stopPropagation()}
                             className="w-5 h-5 mt-0.5 accent-[#b4232c] cursor-pointer shrink-0"
+                          />
+                        )}
+                        {p.imageDataUrl && (
+                          <img
+                            src={p.imageDataUrl}
+                            alt={p.name}
+                            className="w-12 h-12 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
                           />
                         )}
                         <div className="min-w-0 space-y-0.5">

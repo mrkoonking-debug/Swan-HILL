@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Calendar, RotateCw, Menu, X, ClipboardCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Search, Calendar, RotateCw, Menu, X, ClipboardCheck, Store } from 'lucide-react';
 import { clearAppCacheAndReload } from '../utils/cacheUtils';
 import type { ActiveTab } from './Sidebar';
 
@@ -98,8 +99,8 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-[#fbfbfd]/85 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-30">
-      {/* Mobile Top App Bar (Clean, zero overlap) */}
+    <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-[#fbfbfd]/95 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-30 shadow-[0_2px_10px_-6px_rgba(0,0,0,0.06)]">
+      {/* Mobile Top App Bar (Clean, locked at top, zero overlap) */}
       <div className="md:hidden px-3 py-2.5 bg-[#fbfbfd] text-[#1d1d1f] border-b border-black/[0.05] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 shrink-0">
           {onOpenMobileDrawer && (
@@ -137,6 +138,15 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right Action Capsules (Mobile — airy, minimal, zero overlap) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <Link
+            to="/pos"
+            className="h-8 px-2.5 rounded-full bg-[#edf8f0] hover:bg-[#dff2e5] active:scale-95 text-[#1d6f3a] border border-[#248a3d]/20 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-all"
+            title="สลับไปหน้ามินิมาร์ท POS"
+          >
+            <Store className="w-3 h-3 shrink-0" />
+            <span>POS</span>
+          </Link>
+
           {onOpenQuickChecker && (
             <button
               type="button"
@@ -160,6 +170,18 @@ export const Header: React.FC<HeaderProps> = ({
               <ClipboardCheck className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleClearCacheAndReload}
+            disabled={isClearing}
+            className="h-8 px-2.5 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] text-[11px] font-medium flex items-center gap-1 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+            title="ล้างแคชและโหลดข้อมูลล่าสุด (รีแคช)"
+            aria-label="รีแคช"
+          >
+            <RotateCw className={`w-3.5 h-3.5 shrink-0 ${isClearing ? 'animate-spin' : ''}`} />
+            <span className="hidden xs:inline">รีแคช</span>
+          </button>
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import {
   Settings,
   RotateCw,
   Store,
+  Globe,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { auth } from '../lib/firebase';
@@ -101,6 +102,15 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
         >
           <Store className="w-3.5 h-3.5" />
           <span>มินิมาร์ท (POS)</span>
+        </Link>
+
+        <Link
+          to="/"
+          onClick={onClose}
+          className="w-full h-9 px-4 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-[0.985] text-[#1d1d1f] font-medium text-xs flex items-center justify-center gap-1.5 transition-all"
+        >
+          <Globe className="w-3.5 h-3.5 text-[#6e6e73]" />
+          <span>ดูหน้าเว็บลูกค้า</span>
         </Link>
       </div>
 

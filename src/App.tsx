@@ -814,7 +814,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
   };
 
   return (
-    <div className="flex h-screen bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden font-['Prompt'] select-none">
+    <div className="fixed inset-0 md:static flex h-[100dvh] w-full max-w-[100vw] bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt'] select-none">
       {/* Desktop Navigation Sidebar */}
       <Sidebar 
         activeTab={activeTab} 
@@ -861,7 +861,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         />
 
         {/* Dynamic Viewport Container */}
-        <main className="flex-1 p-2 sm:p-4 md:p-6 overflow-y-auto overflow-x-hidden max-w-7xl mx-auto w-full">
+        <main className="flex-1 min-w-0 p-2 sm:p-4 md:p-6 pb-24 md:pb-6 overflow-y-auto overflow-x-hidden overscroll-y-contain max-w-7xl mx-auto w-full">
           <div key={activeTab} className="animate-view-transition">
             {activeTab === 'dashboard' && (
               <DashboardView

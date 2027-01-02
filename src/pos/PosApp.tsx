@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   RotateCw,
+  Globe,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { clearAppCacheAndReload } from '../utils/cacheUtils';
@@ -130,14 +131,21 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
           </div>
         </div>
 
-        {/* Mode Switcher back to Resort PMS */}
-        <div className="p-3.5 border-b border-[#E5E8EE]">
+        {/* Mode Switcher back to Resort PMS & Public Page */}
+        <div className="p-3.5 border-b border-[#E5E8EE] space-y-2">
           <Link
             to="/dashboard"
             className="w-full h-11 px-4 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#1d1d1f] text-[13px] font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <Home className="w-4 h-4 text-[#007AFF]" />
             <span>สลับไประบบบ้านพัก</span>
+          </Link>
+          <Link
+            to="/"
+            className="w-full h-9 px-4 rounded-full bg-white hover:bg-[#F2F4F7] text-[#475467] border border-black/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Globe className="w-3.5 h-3.5 text-[#667085]" />
+            <span>ดูหน้าเว็บลูกค้า</span>
           </Link>
         </div>
 
@@ -190,8 +198,8 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#ECEEF2]">
-        {/* Top Bar */}
-        <header className="bg-white/95 backdrop-blur-xl border-b border-[#D5D9E0] sticky top-0 z-30 shadow-[0_2px_12px_-6px_rgba(15,23,42,0.08)]">
+        {/* Top Bar (Permanently locked at top — never scrolls out of view) */}
+        <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-xl border-b border-[#D5D9E0] sticky top-0 z-30 shadow-[0_2px_12px_-6px_rgba(15,23,42,0.08)]">
           <div className="px-3 sm:px-4 md:px-6 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               {/* Mobile Hamburger Button */}
@@ -222,7 +230,17 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Quick 1-Tap Switch to Resort Dashboard */}
+              <Link
+                to="/dashboard"
+                className="h-9 px-2.5 sm:px-3 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] active:scale-95 text-[#1D4ED8] border border-[#93C5FD]/60 text-xs font-semibold inline-flex items-center gap-1.5 transition-all shrink-0"
+                title="สลับไปหน้าระบบบ้านพัก"
+              >
+                <Home className="w-3.5 h-3.5 shrink-0" />
+                <span>บ้านพัก</span>
+              </Link>
+
               {/* Recache Button (Mobile & Desktop) */}
               <button
                 type="button"
@@ -497,7 +515,7 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               );
             })}
 
-            <div className="border-t border-[#E5E8EE] my-3 pt-3">
+            <div className="border-t border-[#E5E8EE] my-3 pt-3 space-y-2">
               <Link
                 to="/dashboard"
                 onClick={() => setIsMobileDrawerOpen(false)}
@@ -505,6 +523,14 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               >
                 <Home className="w-4 h-4 text-[#2563EB]" />
                 <span>สลับไประบบบ้านพัก</span>
+              </Link>
+              <Link
+                to="/"
+                onClick={() => setIsMobileDrawerOpen(false)}
+                className="w-full h-10 px-4 rounded-full bg-white hover:bg-[#F2F4F7] text-[#475467] border border-black/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#667085]" />
+                <span>ดูหน้าเว็บลูกค้า</span>
               </Link>
             </div>
           </div>

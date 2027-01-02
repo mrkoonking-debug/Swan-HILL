@@ -18,6 +18,8 @@ export interface PosProduct {
   packBarcode?: string;
   packSize?: number;
   packPrice?: number;
+  /** Compact compressed JPEG thumbnail (base64 data URL, ~10KB) — works offline & free on Spark plan */
+  imageDataUrl?: string;
   name: string;
   category: string;
   price: number;

@@ -215,6 +215,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [inputMode, setInputMode] = useState<'paste' | 'csv'>('paste');
   const [pasteText, setPasteText] = useState('');
+  const [isEditingPaste, setIsEditingPaste] = useState(true);
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
@@ -289,6 +290,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     if (isImporting) return;
     setFileName('');
     setPasteText('');
+    setIsEditingPaste(true);
     setParsedRows([]);
     setParseError(null);
     onClose();
@@ -394,11 +396,11 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     });
   };
 
-  const handleParsePastedText = () => {
+  const parseTextAndSetRows = (rawInput: string, collapseBox: boolean) => {
     setParseError(null);
-    const trimmed = pasteText.trim();
+    const trimmed = rawInput.trim();
     if (!trimmed) {
-      setParseError('กรุณาวางรายการสินค้าก่อนกดตรวจเช็ก');
+      setParsedRows([]);
       return;
     }
 
@@ -408,7 +410,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       .filter((l) => l && !l.startsWith('#') && !l.startsWith('//'));
 
     if (rawLines.length === 0) {
-      setParseError('ไม่พบรายการสินค้าในข้อความที่วาง');
+      setParsedRows([]);
       return;
     }
 
@@ -429,6 +431,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         secondCell.toLowerCase().includes('name');
       const dataLines = hasHeader ? allLines.slice(1) : allLines;
       setParsedRows(buildRowsFromMatrix(dataLines, hasHeader ? 2 : 1, false));
+      if (collapseBox && dataLines.length > 0) setIsEditingPaste(false);
       return;
     }
 
@@ -441,6 +444,15 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         : [line]
     );
     setParsedRows(buildRowsFromMatrix(matrix, 1, true));
+    if (collapseBox && matrix.length > 0) setIsEditingPaste(false);
+  };
+
+  const handleParsePastedText = () => {
+    if (!pasteText.trim()) {
+      setParseError('กรุณาวางรายการสินค้าก่อนกดตรวจเช็ก');
+      return;
+    }
+    parseTextAndSetRows(pasteText, true);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -648,31 +660,53 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
           </button>
         </div>
 
-        {/* Paste Mode Input */}
+        {/* Paste Mode Input — auto-parses immediately on paste so checklist shows right away */}
         {inputMode === 'paste' && (
-          <div className="space-y-2 shrink-0">
-            <textarea
-              rows={parsedRows.length > 0 ? 2 : 4}
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              placeholder={
-                'วางรายการสินค้าทีละบรรทัด เช่น:\nเลย์ รสโนริสาหร่าย (Lay\'s Nori) | ขนม | ซอง | 20\nมาม่า ต้มยำกุ้ง (Mama Tom Yum) | อาหารสำเร็จรูป | ซอง | 7'
-              }
-              className="w-full rounded-2xl bg-white border border-black/[0.1] px-3.5 py-2.5 text-xs text-[#1d1d1f] outline-none focus:border-[#2563EB] resize-none"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#6e6e73]">
-                รูปแบบ: ชื่อสินค้า | หมวดหมู่ | หน่วยนับ | ราคา (ใส่แค่ชื่ออย่างเดียวก็ได้)
+          isEditingPaste || parsedRows.length === 0 ? (
+            <div className="space-y-2 shrink-0">
+              <textarea
+                rows={4}
+                value={pasteText}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setPasteText(next);
+                  // Auto-preview immediately when pasting multi-line or pipe-formatted text
+                  if (next.includes('\n') || next.includes('|')) {
+                    parseTextAndSetRows(next, true);
+                  }
+                }}
+                placeholder={
+                  'วางรายการที่คัดลอกจากแชทลงช่องนี้ได้เลย ระบบจะแยกเป็นรายการให้ติ๊กเลือกอัตโนมัติทันที...'
+                }
+                className="w-full rounded-2xl bg-white border-2 border-[#2563EB]/30 focus:border-[#2563EB] px-3.5 py-3 text-sm text-[#1d1d1f] outline-none resize-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#6e6e73]">
+                  วางข้อความแล้วรายการติ๊กเลือกจะขึ้นทันทีอัตโนมัติ
+                </span>
+                <button
+                  type="button"
+                  onClick={handleParsePastedText}
+                  className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  ตรวจเช็กและแสดงรายการ
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EEF5FF] border border-[#93C5FD]/60 px-3.5 py-2 text-xs shrink-0">
+              <span className="text-[#1D4ED8] font-medium truncate">
+                อ่านรายการจากข้อความแล้ว {parsedRows.length} รายการ — แตะติ๊กเลือกด้านล่างได้เลย
               </span>
               <button
                 type="button"
-                onClick={handleParsePastedText}
-                className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer shrink-0"
+                onClick={() => setIsEditingPaste(true)}
+                className="h-7 px-3 rounded-full bg-white text-[#1D4ED8] font-semibold text-[11px] border border-[#93C5FD] cursor-pointer shrink-0"
               >
-                ตรวจเช็กซ้ำและพรีวิว
+                วางข้อความใหม่
               </button>
             </div>
-          </div>
+          )
         )}
 
         {/* CSV Upload Mode */}
@@ -874,98 +908,77 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
               </div>
             )}
 
-            {/* Preview Checklist Table */}
-            <div className="flex-1 overflow-auto rounded-2xl border border-black/[0.06] bg-white">
-              <table className="w-full text-left text-xs border-collapse tabular-nums">
-                <thead className="sticky top-0 bg-[#f5f5f7] text-[#6e6e73] text-[11px]">
-                  <tr>
-                    <th className="py-2 px-3 font-medium w-10 text-center">เลือก</th>
-                    <th className="py-2 px-2.5 font-medium">สถานะ</th>
-                    <th className="py-2 px-2.5 font-medium">ชื่อสินค้า</th>
-                    <th className="py-2 px-2.5 font-medium">หมวด/หน่วย</th>
-                    <th className="py-2 px-2.5 font-medium text-right">ขาย</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-black/[0.05]">
-                  {parsedRows.map((r) => {
-                    const hasErr = r.errors.length > 0;
-                    const hasWarn = Boolean(r.matchKind);
-                    return (
-                      <tr
-                        key={r.lineNo}
-                        onClick={() => toggleRowSelection(r.lineNo)}
-                        className={`transition-colors ${
-                          hasErr
-                            ? 'bg-[#fdeff0]/45'
-                            : hasWarn
-                            ? r.selected
-                              ? 'bg-[#fff6e5]/70 cursor-pointer'
-                              : 'bg-[#fff6e5]/30 opacity-75 cursor-pointer'
-                            : r.selected
-                            ? 'hover:bg-[#f5f5f7] cursor-pointer'
-                            : 'opacity-55 hover:bg-[#f5f5f7] cursor-pointer'
-                        }`}
-                      >
-                        <td
-                          className="py-2.5 px-3 text-center"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={hasErr}
-                            checked={r.selected}
-                            onChange={() => toggleRowSelection(r.lineNo)}
-                            className="w-4 h-4 accent-[#16A34A] cursor-pointer"
-                          />
-                        </td>
-                        <td className="py-2.5 px-2.5 whitespace-nowrap">
-                          {hasErr ? (
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
-                              {r.errors.join(', ')}
-                            </span>
-                          ) : hasWarn ? (
-                            <div className="space-y-0.5">
-                              <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
-                                {r.matchKind === 'barcode'
-                                  ? 'บาร์โค้ดซ้ำ'
-                                  : r.matchKind === 'exact_name'
-                                  ? 'มีอยู่แล้ว'
-                                  : 'คล้ายของเดิม'}
-                              </span>
-                              {r.matchedExistingName && (
-                                <p className="text-[10px] text-[#9a5b00] max-w-[160px] truncate">
-                                  เดิม: {r.matchedExistingName}
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
-                              <CheckCircle2 className="w-3 h-3" />
-                              ใหม่
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2.5">
-                          <p className="font-medium text-[#1d1d1f] leading-snug">
-                            {r.name || '-'}
-                          </p>
-                          {r.barcode && (
-                            <p className="font-mono text-[10px] text-[#86868b]">
-                              {r.barcode}
-                            </p>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2.5 text-[#6e6e73] whitespace-nowrap">
-                          {r.category} / {r.unit}
-                        </td>
-                        <td className="py-2.5 px-2.5 text-right font-semibold">
+            {/* Clean Card Checklist (easy to read & tap on mobile, Fold & desktop) */}
+            <div className="flex-1 overflow-y-auto rounded-2xl border border-black/[0.08] bg-white divide-y divide-black/[0.06] tabular-nums">
+              {parsedRows.map((r) => {
+                const hasErr = r.errors.length > 0;
+                const hasWarn = Boolean(r.matchKind);
+                return (
+                  <div
+                    key={r.lineNo}
+                    onClick={() => toggleRowSelection(r.lineNo)}
+                    className={`px-3.5 py-3 flex items-start gap-3 transition-colors ${
+                      hasErr
+                        ? 'bg-[#fdeff0]/45'
+                        : hasWarn
+                        ? r.selected
+                          ? 'bg-[#fff6e5]/75 cursor-pointer'
+                          : 'bg-[#fff6e5]/30 opacity-75 cursor-pointer'
+                        : r.selected
+                        ? 'bg-white hover:bg-[#f5f5f7] cursor-pointer'
+                        : 'bg-[#f8f9fa] opacity-60 hover:bg-[#f2f2f7] cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={hasErr}
+                      checked={r.selected}
+                      onChange={() => toggleRowSelection(r.lineNo)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-5 h-5 mt-0.5 accent-[#16A34A] cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-semibold text-[#1d1d1f] leading-snug break-words">
+                          {r.name || '-'}
+                        </p>
+                        <span className="text-sm font-extrabold text-[#1d1d1f] shrink-0">
                           ฿{r.priceRaw || '0'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {hasErr ? (
+                          <span className="font-semibold px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
+                            {r.errors.join(', ')}
+                          </span>
+                        ) : hasWarn ? (
+                          <span className="font-semibold px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+                            {r.matchKind === 'barcode'
+                              ? 'บาร์โค้ดซ้ำ'
+                              : r.matchKind === 'exact_name'
+                              ? 'มีอยู่แล้ว'
+                              : 'คล้ายของเดิม'}
+                            {r.matchedExistingName ? ` • เดิม: ${r.matchedExistingName}` : ''}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+                            <CheckCircle2 className="w-3 h-3" />
+                            รายการใหม่
+                          </span>
+                        )}
+                        <span className="text-[#667085]">
+                          {r.category} • {r.unit}
+                        </span>
+                        {r.barcode && (
+                          <span className="font-mono text-[#86868b]">
+                            • {r.barcode}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </>
         )}

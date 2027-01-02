@@ -1284,13 +1284,22 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       }}
                       className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#f5f5f7] cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-[#1d1d1f] truncate">
-                          {p.name}
-                        </p>
-                        <p className="text-[11px] text-[#86868b] font-mono tabular-nums">
-                          {p.barcode || 'ไม่มีบาร์โค้ด'} • คงเหลือ {p.stockQty} {p.unit}
-                        </p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {p.imageDataUrl && (
+                          <img
+                            src={p.imageDataUrl}
+                            alt={p.name}
+                            className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] bg-white shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[#1d1d1f] truncate">
+                            {p.name}
+                          </p>
+                          <p className="text-[11px] text-[#86868b] font-mono tabular-nums">
+                            {p.barcode || 'ไม่มีบาร์โค้ด'} • คงเหลือ {p.stockQty} {p.unit}
+                          </p>
+                        </div>
                       </div>
                       <span className="text-sm font-semibold text-[#1d1d1f] tabular-nums shrink-0">
                         ฿{formatMoney(p.price)}
@@ -1387,11 +1396,20 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                         className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
                       >
                         <div className="space-y-1.5">
-                          <span
-                            className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
-                          >
-                            {p.category}
-                          </span>
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
+                            >
+                              {p.category}
+                            </span>
+                            {p.imageDataUrl && (
+                              <img
+                                src={p.imageDataUrl}
+                                alt={p.name}
+                                className="w-11 h-11 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
+                              />
+                            )}
+                          </div>
                           <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug">
                             {p.name}
                           </p>

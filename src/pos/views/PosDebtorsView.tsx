@@ -549,7 +549,7 @@ export const PosDebtorsView: React.FC<PosDebtorsViewProps> = ({
       </div>
 
       {/* Filter & Add Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <PosSegmentedControl<'all' | 'resort_guest' | 'general'>
           options={[
             { value: 'all', label: 'ทั้งหมด' },

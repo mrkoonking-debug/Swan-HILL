@@ -10,6 +10,7 @@ import {
   Settings,
   Download,
   Store,
+  Globe,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { auth } from '../lib/firebase';
@@ -80,6 +81,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <Store className="w-3.5 h-3.5" />
           <span>มินิมาร์ท (POS)</span>
+        </Link>
+
+        <Link
+          to="/"
+          className="w-full h-9 flex items-center justify-center gap-1.5 bg-[#f2f2f7] hover:bg-black/[0.08] active:scale-[0.985] text-[#1d1d1f] font-medium text-xs px-4 rounded-full transition-all"
+        >
+          <Globe className="w-3.5 h-3.5 text-[#6e6e73]" />
+          <span>ดูหน้าเว็บลูกค้า</span>
         </Link>
       </div>
 

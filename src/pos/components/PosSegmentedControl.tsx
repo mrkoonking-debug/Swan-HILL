@@ -89,7 +89,7 @@ export function PosSegmentedControl<T extends string>({
     <div
       ref={trackRef}
       role="tablist"
-      className={`relative p-1 rounded-full bg-[#E5E8EE] items-center ${
+      className={`relative p-1 rounded-full bg-[#E5E8EE] items-center shrink-0 ${
         fullWidth ? 'flex w-full' : 'inline-flex max-w-full overflow-x-auto no-scrollbar'
       } ${className}`}
       style={{ WebkitTapHighlightColor: 'transparent' }}

@@ -127,6 +127,7 @@ export interface SavePosProductInput {
   packBarcode?: string;
   packSize?: number;
   packPrice?: number;
+  imageDataUrl?: string;
   name: string;
   category: string;
   price: number;
@@ -179,6 +180,9 @@ export const savePosProduct = async (
             packPrice: cleanPackPrice,
           }
         : {}),
+      ...(input.imageDataUrl !== undefined
+        ? { imageDataUrl: input.imageDataUrl }
+        : {}),
       ...(cleanMinStock !== undefined ? { minStock: cleanMinStock } : {}),
     };
     await setDoc(ref, patch, { merge: true });
@@ -216,6 +220,7 @@ export const savePosProduct = async (
           packPrice: cleanPackPrice,
         }
       : {}),
+    ...(input.imageDataUrl ? { imageDataUrl: input.imageDataUrl } : {}),
     name: input.name.trim(),
     category: input.category,
     price: round2(Math.max(0, input.price)),
