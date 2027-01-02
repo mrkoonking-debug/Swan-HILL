@@ -50,6 +50,7 @@ import {
 } from '../services/posFirestore';
 import {
   compressImageUrlToThumbnail,
+  detectDuplicateProductGroupsWithAi,
   identifyProductFromImage,
   lookupBarcodeMultiSource,
   savePosAiApiKey,
@@ -69,6 +70,115 @@ interface PosProductsViewProps {
   isOnline: boolean;
   userName: string;
 }
+
+const productKeepScore = (x: PosProduct): number =>
+  (x.barcode ? 16 : 0) +
+  (x.imageDataUrl ? 8 : 0) +
+  ((x.stockQty || 0) > 0 ? 6 : 0) +
+  ((x.price || 0) > 0 ? 4 : 0) +
+  ((x.costAvg || 0) > 0 ? 2 : 0) +
+  (/\([A-Za-z]/.test(x.name) ? 1 : 0);
+
+const extractNameFeatures = (rawName: string) => {
+  const lower = rawName.trim().toLowerCase();
+  const sizeNums = new Set(
+    (lower.match(/\d+(?:\.\d+)?/g) || []).filter((n) => n.length <= 4)
+  );
+  const parenMatches = lower.match(/\(([^)]+)\)/g) || [];
+  const engRaw =
+    parenMatches
+      .map((m) => m.slice(1, -1))
+      .join(' ')
+      .trim() || (lower.match(/[a-z][a-z0-9'-]*/g) || []).join(' ');
+  const engCompact = engRaw
+    .replace(/\b(ml|g|l|oz|pack|cup|can|bottle|original|flavor|flavour)\b/g, ' ')
+    .replace(/[^a-z]/g, '');
+
+  const thaiWithoutParen = lower
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\d+(?:\.\d+)?\s*(?:มล\.?|ml|ก\.?|กรัม|g|ลิตร|l|ขวด|ซอง|ชิ้น|กระป๋อง|ถ้วย|แพ็ก|แพ็ค|บาท|฿)?/g, ' ')
+    .replace(
+      /เครื่องดื่มวิตามินซี|เครื่องดื่ม|บะหมี่กึ่งสำเร็จรูป|ชนิดถ้วย|รสชาติ|กลิ่น|สูตร|ขนาด|ตรา|รส/g,
+      ' '
+    )
+    .replace(/[^ก-๙a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const thaiCompact = thaiWithoutParen.replace(/\s+/g, '');
+  const tokens = Array.from(
+    new Set(
+      `${thaiWithoutParen} ${engRaw
+        .replace(/[^a-z\s]/g, ' ')
+        .replace(/\s+/g, ' ')}`
+        .trim()
+        .split(/\s+/)
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  return { lower, sizeNums, thaiCompact, engCompact, tokens };
+};
+
+const areProductsLikelyDuplicate = (
+  a: ReturnType<typeof extractNameFeatures>,
+  b: ReturnType<typeof extractNameFeatures>
+): boolean => {
+  if (a.lower === b.lower) return true;
+
+  // If BOTH explicitly mention sizes (e.g. 325 vs 1250 or 20 vs 32) and share none, they are different sizes
+  if (a.sizeNums.size > 0 && b.sizeNums.size > 0) {
+    let sharedSize = false;
+    a.sizeNums.forEach((n) => {
+      if (b.sizeNums.has(n)) sharedSize = true;
+    });
+    if (!sharedSize) return false;
+  }
+
+  // Exact or substring Thai core match
+  if (a.thaiCompact.length >= 4 && b.thaiCompact.length >= 4) {
+    if (a.thaiCompact === b.thaiCompact) return true;
+    const shorter =
+      a.thaiCompact.length <= b.thaiCompact.length
+        ? a.thaiCompact
+        : b.thaiCompact;
+    const longer =
+      a.thaiCompact.length > b.thaiCompact.length
+        ? a.thaiCompact
+        : b.thaiCompact;
+    if (shorter.length >= 5 && longer.includes(shorter)) {
+      // Avoid merging brand-only short names if extra flavor tokens exist on both
+      if (longer.length <= shorter.length * 1.65) return true;
+    }
+  }
+
+  // Exact English core match
+  if (a.engCompact.length >= 5 && b.engCompact.length >= 5) {
+    if (a.engCompact === b.engCompact) return true;
+    const shorter =
+      a.engCompact.length <= b.engCompact.length ? a.engCompact : b.engCompact;
+    const longer =
+      a.engCompact.length > b.engCompact.length ? a.engCompact : b.engCompact;
+    if (shorter.length >= 6 && longer.includes(shorter) && longer.length <= shorter.length * 1.5) {
+      return true;
+    }
+  }
+
+  // Token overlap (Jaccard >= 0.65 with at least 2 shared tokens)
+  if (a.tokens.length >= 2 && b.tokens.length >= 2) {
+    const bSet = new Set(b.tokens);
+    let overlap = 0;
+    a.tokens.forEach((t) => {
+      if (bSet.has(t)) overlap += 1;
+    });
+    const union = a.tokens.length + b.tokens.length - overlap;
+    if (overlap >= 2 && union > 0 && overlap / union >= 0.65) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 /** Compress a product photo in-browser to a crisp ~10KB 180px JPEG thumbnail (Spark plan free + offline-safe) */
 const compressProductThumbnail = (file: File): Promise<string> =>
@@ -168,6 +278,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isBulkFetchingPhotos, setIsBulkFetchingPhotos] = useState(false);
   const [bulkPhotoProgress, setBulkPhotoProgress] = useState('');
   const [isCleaningDuplicates, setIsCleaningDuplicates] = useState(false);
+  const [isSimilarDupModalOpen, setIsSimilarDupModalOpen] = useState(false);
+  const [similarRemoveIds, setSimilarRemoveIds] = useState<Set<string>>(new Set());
+  const [aiDuplicateGroups, setAiDuplicateGroups] = useState<PosProduct[][]>([]);
+  const [isRunningAiDupScan, setIsRunningAiDupScan] = useState(false);
   const thumbCameraInputRef = useRef<HTMLInputElement>(null);
   const thumbGalleryInputRef = useRef<HTMLInputElement>(null);
   const [scannerContext, setScannerContext] = useState<
@@ -372,19 +486,177 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     const extras: PosProduct[] = [];
     groups.forEach((list) => {
       if (list.length <= 1) return;
-      const ranked = [...list].sort((a, b) => {
-        const score = (x: PosProduct) =>
-          (x.barcode ? 8 : 0) +
-          (x.imageDataUrl ? 4 : 0) +
-          ((x.stockQty || 0) > 0 ? 3 : 0) +
-          ((x.price || 0) > 0 ? 2 : 0) +
-          ((x.costAvg || 0) > 0 ? 1 : 0);
-        return score(b) - score(a);
-      });
+      const ranked = [...list].sort(
+        (a, b) => productKeepScore(b) - productKeepScore(a)
+      );
       extras.push(...ranked.slice(1));
     });
     return extras;
   }, [products]);
+
+  const similarDuplicateGroups = useMemo(() => {
+    const active = products.filter((p) => p.isActive !== false);
+    const n = active.length;
+    if (n < 2) return [] as PosProduct[][];
+    const feats = active.map((p) => extractNameFeatures(p.name));
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (i: number): number => {
+      let r = i;
+      while (parent[r] !== r) r = parent[r];
+      let cur = i;
+      while (parent[cur] !== r) {
+        const next = parent[cur];
+        parent[cur] = r;
+        cur = next;
+      }
+      return r;
+    };
+    const unite = (i: number, j: number) => {
+      const ri = find(i);
+      const rj = find(j);
+      if (ri !== rj) parent[ri] = rj;
+    };
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (areProductsLikelyDuplicate(feats[i], feats[j])) {
+          unite(i, j);
+        }
+      }
+    }
+
+    const clusters = new Map<number, PosProduct[]>();
+    for (let i = 0; i < n; i++) {
+      const root = find(i);
+      const list = clusters.get(root) || [];
+      list.push(active[i]);
+      clusters.set(root, list);
+    }
+
+    const result: PosProduct[][] = [];
+    clusters.forEach((list) => {
+      if (list.length <= 1) return;
+      const ranked = [...list].sort(
+        (a, b) => productKeepScore(b) - productKeepScore(a)
+      );
+      result.push(ranked);
+    });
+    return result;
+  }, [products]);
+
+  const mergedDuplicateGroups = useMemo(() => {
+    if (aiDuplicateGroups.length === 0) return similarDuplicateGroups;
+    const activeById = new Map(
+      products.filter((p) => p.isActive !== false).map((p) => [p.id, p])
+    );
+    const seenPairs = new Set<string>();
+    const out: PosProduct[][] = [];
+    const addGroup = (rawList: PosProduct[]) => {
+      const live = rawList
+        .map((p) => activeById.get(p.id))
+        .filter((p): p is PosProduct => Boolean(p));
+      if (live.length < 2) return;
+      const ranked = [...live].sort(
+        (a, b) => productKeepScore(b) - productKeepScore(a)
+      );
+      const sig = ranked.map((p) => p.id).sort().join('|');
+      if (seenPairs.has(sig)) return;
+      seenPairs.add(sig);
+      out.push(ranked);
+    };
+    similarDuplicateGroups.forEach(addGroup);
+    aiDuplicateGroups.forEach(addGroup);
+    return out;
+  }, [similarDuplicateGroups, aiDuplicateGroups, products]);
+
+  const openSimilarDuplicateModal = () => {
+    const preselected = new Set<string>();
+    mergedDuplicateGroups.forEach((group) => {
+      // Keep group[0] (highest score), pre-check duplicates group[1..]
+      group.slice(1).forEach((p) => preselected.add(p.id));
+    });
+    setSimilarRemoveIds(preselected);
+    setIsSimilarDupModalOpen(true);
+  };
+
+  const handleRunAiDuplicateScan = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถใช้ AI ตรวจซ้ำได้');
+      return;
+    }
+    if (!geminiApiKey.trim()) {
+      openAiKeyModal();
+      showToast('err', 'กรุณาใส่ Gemini API Key ฟรีก่อนใช้ AI ตรวจสินค้าซ้ำ');
+      return;
+    }
+    const activeList = products.filter((p) => p.isActive !== false);
+    if (activeList.length < 2) return;
+    setIsRunningAiDupScan(true);
+    try {
+      const idGroups = await detectDuplicateProductGroupsWithAi(
+        activeList.map((p) => ({ id: p.id, name: p.name })),
+        geminiApiKey
+      );
+      const byId = new Map(activeList.map((p) => [p.id, p]));
+      const resolvedGroups = idGroups
+        .map((ids) =>
+          ids
+            .map((id) => byId.get(id))
+            .filter((p): p is PosProduct => Boolean(p))
+            .sort((a, b) => productKeepScore(b) - productKeepScore(a))
+        )
+        .filter((g) => g.length >= 2);
+      setAiDuplicateGroups(resolvedGroups);
+
+      const preselected = new Set(similarRemoveIds);
+      resolvedGroups.forEach((g) => g.slice(1).forEach((p) => preselected.add(p.id)));
+      setSimilarRemoveIds(preselected);
+      setIsSimilarDupModalOpen(true);
+      if (resolvedGroups.length > 0) {
+        showToast('ok', `AI ตรวจพบสินค้าซ้ำเพิ่มอีก ${resolvedGroups.length} กลุ่ม`);
+      } else {
+        showToast('ok', 'AI ตรวจทั้งร้านแล้ว ไม่พบสินค้าซ้ำเพิ่มเติมครับ');
+      }
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'AI ตรวจสินค้าซ้ำไม่สำเร็จ'
+      );
+    } finally {
+      setIsRunningAiDupScan(false);
+    }
+  };
+
+  const handleConfirmDeleteSimilarDuplicates = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถลบสินค้าซ้ำได้');
+      return;
+    }
+    const targets = products.filter((p) => similarRemoveIds.has(p.id));
+    if (targets.length === 0) {
+      setIsSimilarDupModalOpen(false);
+      return;
+    }
+    setIsCleaningDuplicates(true);
+    try {
+      const res = await bulkDeleteOrArchivePosProducts(targets);
+      setIsSimilarDupModalOpen(false);
+      setSimilarRemoveIds(new Set());
+      showToast(
+        'ok',
+        `ลบตัวซ้ำที่เลือกเรียบร้อย (ลบขาด ${res.deletedCount} ตัว${
+          res.archivedCount > 0 ? `, ซ่อน ${res.archivedCount} ตัว` : ''
+        })`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบตัวซ้ำไม่สำเร็จ'
+      );
+    } finally {
+      setIsCleaningDuplicates(false);
+    }
+  };
 
   const barcodedProductsWithoutPhoto = useMemo(
     () =>
@@ -1516,29 +1788,53 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             </div>
           )}
 
-          {/* One-Tap Duplicate Name Cleanup Banner */}
-          {duplicateProductsToRemove.length > 0 && (
+          {/* One-Tap Duplicate Name Cleanup Banner (Exact + Similar Names) */}
+          {(duplicateProductsToRemove.length > 0 ||
+            similarDuplicateGroups.length > 0) && (
             <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
               <p className="text-xs text-[#991B1B] font-medium">
-                พบสินค้าชื่อซ้ำกันในร้าน{' '}
-                <strong className="font-bold">
-                  {duplicateProductsToRemove.length} ตัว
-                </strong>{' '}
-                (ระบบจะเก็บตัวที่มีบาร์โค้ด/สต็อก/ราคาไว้ให้ แล้วลบตัวซ้ำทิ้งทั้งหมด)
+                {similarDuplicateGroups.length > 0 ? (
+                  <>
+                    พบสินค้าชื่อซ้ำ / สะกดคล้ายกัน{' '}
+                    <strong className="font-bold">
+                      {similarDuplicateGroups.length} กลุ่ม
+                    </strong>{' '}
+                    (เช่น สะกดไทย-อังกฤษต่างกันนิดหน่อย) — กดดูแล้วเลือกเก็บเฉพาะตัวจริงได้เลย
+                  </>
+                ) : (
+                  <>
+                    พบสินค้าชื่อซ้ำกันเป๊ะในร้าน{' '}
+                    <strong className="font-bold">
+                      {duplicateProductsToRemove.length} ตัว
+                    </strong>
+                  </>
+                )}
               </p>
-              <button
-                type="button"
-                disabled={!isOnline || isCleaningDuplicates}
-                onClick={() => void handleCleanupDuplicateNames()}
-                className="h-8 px-3.5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>
-                  {isCleaningDuplicates
-                    ? 'กำลังลบตัวซ้ำ...'
-                    : `ลบสินค้าชื่อซ้ำทั้งหมด (${duplicateProductsToRemove.length})`}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {similarDuplicateGroups.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isOnline || isCleaningDuplicates}
+                    onClick={openSimilarDuplicateModal}
+                    className="h-8 px-3.5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      ตรวจและลบตัวซ้ำ ({similarDuplicateGroups.length} กลุ่ม)
+                    </span>
+                  </button>
+                )}
+                {duplicateProductsToRemove.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isOnline || isCleaningDuplicates}
+                    onClick={() => void handleCleanupDuplicateNames()}
+                    className="h-8 px-3 rounded-full bg-white hover:bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA] text-xs font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    ลบเฉพาะตัวซ้ำเป๊ะ ({duplicateProductsToRemove.length})
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1632,6 +1928,24 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   title="ปิดดาวปุ่มลัดทั้งหมด แล้วค่อยไปติดดาวเฉพาะของไม่มีบาร์โค้ดจริงๆ"
                 >
                   <span>ปิดดาวทั้งหมด ({starredActiveProducts.length})</span>
+                </button>
+              )}
+              {activeProducts.length >= 2 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || isRunningAiDupScan}
+                  onClick={() => void handleRunAiDuplicateScan()}
+                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE] inline-flex items-center gap-1 disabled:opacity-45"
+                  title="ให้ AI ช่วยตรวจชื่อสินค้าทั้งร้าน (จับคู่ชื่อไทย-อังกฤษที่สะกดต่างกัน)"
+                >
+                  {isRunningAiDupScan ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isRunningAiDupScan ? 'AI กำลังตรวจซ้ำ...' : 'AI ตรวจสินค้าซ้ำทั้งร้าน'}
+                  </span>
                 </button>
               )}
             </div>
@@ -3130,6 +3444,144 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         onClose={() => setScannerContext(null)}
         onScanSingle={handleCameraBarcodeScanned}
       />
+
+      {/* Similar-Name Duplicate Review & Cleanup Modal */}
+      {isSimilarDupModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!isCleaningDuplicates) setIsSimilarDupModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-2xl bg-white rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] p-5 shadow-2xl flex flex-col max-h-[90dvh] space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-[#1d1d1f]">
+                  ตรวจรายการสินค้าชื่อคล้ายกัน ({mergedDuplicateGroups.length} กลุ่ม)
+                </h3>
+                <p className="text-xs text-[#667085] mt-0.5">
+                  ระบบติ๊กสีแดงให้เฉพาะตัวซ้ำที่ควรลบ (เก็บตัวที่มีบาร์โค้ด/สต็อก/ราคาไว้) — แตะสลับได้ทุกตัวครับ
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isCleaningDuplicates}
+                onClick={() => setIsSimilarDupModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F2F4F7] flex items-center justify-center text-[#475467] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+              {mergedDuplicateGroups.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#667085]">
+                  ไม่พบสินค้าชื่อซ้ำหรือคล้ายกันในร้านแล้วครับ
+                </div>
+              ) : (
+                mergedDuplicateGroups.map((group, gIdx) => (
+                <div
+                  key={group.map((p) => p.id).join('-')}
+                  className="rounded-2xl bg-[#F8FAFC] border border-black/[0.07] p-3 space-y-2"
+                >
+                  <p className="text-[11px] font-bold text-[#475467]">
+                    กลุ่มที่ {gIdx + 1} ({group.length} รายการคล้ายกัน)
+                  </p>
+                  <div className="space-y-1.5">
+                    {group.map((p, idx) => {
+                      const markedRemove = similarRemoveIds.has(p.id);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSimilarRemoveIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(p.id)) next.delete(p.id);
+                              else next.add(p.id);
+                              return next;
+                            });
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                            markedRemove
+                              ? 'bg-[#FEF2F2] border-[#FECACA]'
+                              : 'bg-white border-[#BBF7D0]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`text-xs font-bold ${
+                                  markedRemove
+                                    ? 'text-[#991B1B] line-through'
+                                    : 'text-[#1d1d1f]'
+                                }`}
+                              >
+                                {p.name}
+                              </span>
+                              {idx === 0 && !markedRemove && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#ECFDF3] text-[#15803D] text-[10px] font-bold">
+                                  แนะนำเก็บตัวนี้
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[#667085] tabular-nums">
+                              {p.barcode ? `บาร์โค้ด ${p.barcode}` : 'ไม่มีบาร์โค้ด'} •
+                              ขาย ฿{p.price} • สต็อก {p.stockQty} {p.unit}
+                              {p.costAvg > 0 ? ` • ทุน ฿${p.costAvg}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                              markedRemove
+                                ? 'bg-[#DC2626] text-white'
+                                : 'bg-[#ECFDF3] text-[#15803D]'
+                            }`}
+                          >
+                            {markedRemove ? 'จะลบทิ้ง' : 'เก็บไว้'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.06] shrink-0">
+              <span className="text-xs font-semibold text-[#475467] tabular-nums">
+                เลือกจะลบ{' '}
+                <strong className="text-[#DC2626]">{similarRemoveIds.size}</strong>{' '}
+                รายการ
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isCleaningDuplicates}
+                  onClick={() => setIsSimilarDupModalOpen(false)}
+                  className="h-10 px-4 rounded-full bg-[#F2F4F7] text-xs font-semibold text-[#1d1d1f] cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={isCleaningDuplicates || similarRemoveIds.size === 0}
+                  onClick={() => void handleConfirmDeleteSimilarDuplicates()}
+                  className="h-10 px-5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                >
+                  {isCleaningDuplicates
+                    ? 'กำลังลบ...'
+                    : `ยืนยันลบตัวซ้ำ (${similarRemoveIds.size})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Apple Minimal Capsule Notification */}
       <PosDynamicCapsule toast={toast} onDismiss={() => setToast(null)} />

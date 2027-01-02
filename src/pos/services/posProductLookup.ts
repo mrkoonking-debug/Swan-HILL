@@ -616,6 +616,101 @@ export const identifyProductFromImage = async (
 };
 
 /**
+ * Use Gemini (free store API key) to inspect the store's product list and detect
+ * duplicates spelled differently (e.g. Thai vs English, brand aliases, short vs full names).
+ */
+export const detectDuplicateProductGroupsWithAi = async (
+  items: Array<{ id: string; name: string }>,
+  apiKey: string
+): Promise<string[][]> => {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key (กดปุ่มตั้งค่า AI เพื่อใส่ Key ฟรี)');
+  }
+  if (items.length < 2) return [];
+
+  const listText = items.map((it, idx) => `${idx}: ${it.name}`).join('\n');
+  const prompt = [
+    'คุณคือผู้เชี่ยวชาญสินค้ามินิมาร์ทไทย ตรวจสอบรายชื่อสินค้าต่อไปนี้แล้วหาว่าตัวไหนคือ "สินค้าตัวเดียวกันที่ลงซ้ำ" แม้จะสะกดต่างกัน เช่น ภาษาไทย vs อังกฤษ (โค้ก vs Coca-Cola), ชื่อสั้น vs ชื่อเต็ม, หรือคำผิดเล็กน้อย',
+    'กติกาสำคัญ:',
+    '- ถ้ารสชาติต่างกัน หรือขนาดต่างกันชัดเจน (เช่น 325 มล. กับ 1.25 ลิตร หรือ 20 บาท กับ 32 บาท) ห้ามจัดเป็นกลุ่มเดียวกันเด็ดขาด',
+    '- ตอบกลับเป็น JSON เท่านั้น ในรูปแบบ {"groups": [[0, 5], [12, 18]]} โดยใช้เลข index ข้างหน้า ถ้าไม่มีตัวซ้ำให้ตอบ {"groups": []}',
+    '',
+    listText,
+  ].join('\n');
+
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    },
+  });
+
+  let lastError: Error | null = null;
+  for (let i = 0; i < GEMINI_MODELS.length; i++) {
+    const model = GEMINI_MODELS[i];
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          cleanKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok) {
+        if (res.status === 404 && i < GEMINI_MODELS.length - 1) continue;
+        if (res.status === 400 || res.status === 403) {
+          throw new Error('Gemini API Key ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน');
+        }
+        if (res.status === 429) {
+          throw new Error('ใช้งาน AI เกินโควตาฟรีชั่วคราว กรุณารอสักครู่');
+        }
+        throw new Error(`เรียกใช้งาน AI ไม่สำเร็จ (${res.status})`);
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const rawText = (
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('') || ''
+      )
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(rawText) as { groups?: unknown };
+      if (!Array.isArray(parsed.groups)) return [];
+      const idGroups: string[][] = [];
+      parsed.groups.forEach((grp) => {
+        if (!Array.isArray(grp) || grp.length < 2) return;
+        const ids = grp
+          .map((idx) => (typeof idx === 'number' ? items[idx]?.id : undefined))
+          .filter((id): id is string => Boolean(id));
+        const unique = Array.from(new Set(ids));
+        if (unique.length >= 2) idGroups.push(unique);
+      });
+      return idGroups;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        lastError = new Error('AI ใช้เวลาตรวจนานเกินไป กรุณาลองใหม่');
+        break;
+      }
+      lastError = err instanceof Error ? err : new Error('ตรวจซ้ำด้วย AI ไม่สำเร็จ');
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw lastError || new Error('ตรวจซ้ำด้วย AI ไม่สำเร็จ');
+};
+
+/**
  * Extract multiple products (with cost & qty if from a Makro/wholesaler receipt)
  * from a single photo directly inside the web app using Gemini Vision.
  */
