@@ -890,6 +890,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   useHardwareBarcodeScanner({
     enabled: subTab === 'sell' && !isCheckoutOverlayOpen,
     onScan: (code) => {
+      setScanInput('');
       const res = handleBarcodeLookupAndAdd(code);
       if (res.found && !res.label.startsWith('ตั้งราคา')) {
         showToast('ok', `สแกนแล้ว • ${res.label}`);

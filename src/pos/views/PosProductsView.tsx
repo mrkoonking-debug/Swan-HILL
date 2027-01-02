@@ -40,6 +40,7 @@ import {
   hasPriceInProductName,
 } from '../utils/posNameUtils';
 import {
+  interceptBarcodeInputKeyDown,
   normalizeStrictBarcodeField,
   normalizeThaiBarcodeInput,
   useHardwareBarcodeScanner,
@@ -2485,6 +2486,14 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         if (lookupNotFoundCode) setLookupNotFoundCode(null);
                       }}
                       onKeyDown={(e) => {
+                        if (
+                          interceptBarcodeInputKeyDown(e, (nextVal) => {
+                            setBarcodeQuery(nextVal.trim());
+                            if (lookupNotFoundCode) setLookupNotFoundCode(null);
+                          })
+                        ) {
+                          return;
+                        }
                         if (e.key === 'Enter') {
                           e.preventDefault();
                           if (isOnline && e.currentTarget.value.trim()) {
@@ -2928,6 +2937,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       <input
                         type="text"
                         value={packBarcodeInput}
+                        onKeyDown={(e) => {
+                          interceptBarcodeInputKeyDown(e, setPackBarcodeInput);
+                        }}
                         onChange={(e) =>
                           setPackBarcodeInput(normalizeStrictBarcodeField(e.target.value))
                         }
@@ -3322,10 +3334,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 <input
                   type="text"
                   value={stockBarcodeInput}
+                  onKeyDown={(e) => {
+                    if (interceptBarcodeInputKeyDown(e, setStockBarcodeInput)) return;
+                    handleStockBarcodeEnter(e);
+                  }}
                   onChange={(e) =>
                     setStockBarcodeInput(normalizeStrictBarcodeField(e.target.value))
                   }
-                  onKeyDown={handleStockBarcodeEnter}
                   placeholder="ยิงบาร์โค้ดที่นี่..."
                   className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
                 />

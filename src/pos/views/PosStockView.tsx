@@ -16,6 +16,7 @@ import { PosSelect } from '../components/PosSelect';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
+  interceptBarcodeInputKeyDown,
   normalizeStrictBarcodeField,
   useHardwareBarcodeScanner,
 } from '../utils/hardwareScanner';
@@ -476,10 +477,13 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                 <input
                   type="text"
                   value={barcodeScan}
+                  onKeyDown={(e) => {
+                    if (interceptBarcodeInputKeyDown(e, setBarcodeScan)) return;
+                    handleBarcodeEnter(e);
+                  }}
                   onChange={(e) =>
                     setBarcodeScan(normalizeStrictBarcodeField(e.target.value))
                   }
-                  onKeyDown={handleBarcodeEnter}
                   placeholder="ยิงบาร์โค้ดที่นี่..."
                   className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"
                 />
