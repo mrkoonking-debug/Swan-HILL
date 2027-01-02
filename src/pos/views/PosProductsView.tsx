@@ -77,6 +77,16 @@ interface PosProductsViewProps {
   userName: string;
 }
 
+const NO_BARCODE_NATURAL_REGEX =
+  /น้ำแข็ง|ไข่ไก่|ไข่เป็ด|ไข่เค็ม|ไข่เยี่ยวม้า|ถ่าน|หมูกระทะ|ลูกอมแบ่ง|ขนมปี๊บ|ขนมปังปี๊บ|ตักขาย|แบ่งขาย|ชั่งกิโล/i;
+
+const shouldNormallyHaveBarcode = (p: PosProduct): boolean => {
+  if (p.category === 'น้ำแข็ง/อื่นๆ') return false;
+  if (p.isQuickItem) return false;
+  if (NO_BARCODE_NATURAL_REGEX.test(p.name)) return false;
+  return true;
+};
+
 const productKeepScore = (x: PosProduct): number =>
   (x.barcode ? 16 : 0) +
   (x.imageDataUrl ? 8 : 0) +
@@ -2219,8 +2229,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 onClick={() => setBarcodeFilter('no_barcode')}
                 className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   barcodeFilter === 'no_barcode'
-                    ? 'bg-[#EA580C] text-white shadow-2xs'
-                    : 'bg-[#FFF7ED] text-[#9A3412] border border-[#FDBA74]/60 hover:bg-[#FFEDD5]'
+                    ? 'bg-[#DC2626] text-white shadow-2xs'
+                    : 'bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] hover:bg-[#FEE2E2]'
                 }`}
               >
                 ยังไม่มีบาร์โค้ด ({filterCounts.noBarcode})
@@ -3031,6 +3041,10 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   const profit = round2(p.price - p.costAvg);
                   const isArchived = p.isActive === false;
                   const isChecked = selectedIds.has(p.id);
+                  const needsBarcodeAlert =
+                    !isArchived &&
+                    !(p.barcode && p.barcode.trim()) &&
+                    shouldNormallyHaveBarcode(p);
                   return (
                     <div
                       key={p.id}
@@ -3044,6 +3058,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                           ? 'bg-[#fdeff0]/60'
                           : isArchived
                           ? 'bg-[#f5f5f7]/50 opacity-80'
+                          : needsBarcodeAlert
+                          ? 'bg-[#FFF5F5]/80 hover:bg-[#FEE2E2]/55 border-l-4 border-l-[#EF4444]'
                           : 'hover:bg-[#f5f5f7]/60'
                       }`}
                     >
@@ -3093,8 +3109,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#86868b] tabular-nums">
-                          <span className="font-mono">{p.barcode || 'ไม่มีบาร์โค้ด'}</span>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#86868b] tabular-nums">
+                          {p.barcode ? (
+                            <span className="font-mono">{p.barcode}</span>
+                          ) : needsBarcodeAlert ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] text-[11px] font-bold">
+                              ยังไม่มีบาร์โค้ด
+                            </span>
+                          ) : (
+                            <span className="font-mono">ไม่มีบาร์โค้ด</span>
+                          )}
                           <span>
                             คงเหลือ{' '}
                             <strong
