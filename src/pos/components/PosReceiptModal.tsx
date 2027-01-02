@@ -1,7 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Printer, Download, Copy, Check, X } from 'lucide-react';
+import {
+  Printer,
+  Download,
+  Copy,
+  Check,
+  X,
+  Bluetooth,
+  Usb,
+  Loader2,
+  Unplug,
+} from 'lucide-react';
 import { formatThaiDate } from '../../utils/dateUtils';
 import { formatReceiptProductName } from '../utils/posNameUtils';
+import {
+  disconnectDirectPrinter,
+  getConnectedDirectPrinter,
+  isWebBluetoothSupported,
+  isWebUsbSupported,
+  printEscPosViaBluetooth,
+  printEscPosViaUsb,
+  renderSaleReceiptToEscPos,
+} from '../utils/directThermalPrinter';
 import type { PosSale } from '../types';
 
 interface PosReceiptModalProps {
@@ -88,8 +107,60 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
   const autoPrintedSaleIdRef = useRef<string | null>(null);
   const [copiedSaleId, setCopiedSaleId] = useState<string | null>(null);
   const [isSavingImg, setIsSavingImg] = useState(false);
+  const [isDirectPrinting, setIsDirectPrinting] = useState(false);
+  const [directStatus, setDirectStatus] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [connectedPrinter, setConnectedPrinter] = useState<{
+    type: 'bluetooth' | 'usb' | null;
+    name: string;
+  }>(() => getConnectedDirectPrinter());
 
   const copied = sale ? copiedSaleId === sale.id : false;
+  const btSupported = isWebBluetoothSupported();
+  const usbSupported = isWebUsbSupported();
+
+  const handleDirectPrint = useCallback(
+    async (
+      transport: 'bluetooth' | 'usb',
+      forcePickNew = false
+    ) => {
+      if (!sale) return;
+      setIsDirectPrinting(true);
+      setDirectStatus(null);
+      try {
+        const escPosBytes = await renderSaleReceiptToEscPos(sale);
+        const name =
+          transport === 'bluetooth'
+            ? await printEscPosViaBluetooth(escPosBytes, forcePickNew)
+            : await printEscPosViaUsb(escPosBytes, forcePickNew);
+        setConnectedPrinter(getConnectedDirectPrinter());
+        setDirectStatus({
+          type: 'ok',
+          text: `พิมพ์ตรงออก "${name}" เรียบร้อย (ไร้ลายน้ำ)`,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'เชื่อมต่อเครื่องพิมพ์ไม่สำเร็จ';
+        // User simply cancelled the browser picker -> keep quiet
+        if (/cancel|aborted|NotFoundError|User cancelled/i.test(msg)) {
+          setDirectStatus(null);
+        } else {
+          setDirectStatus({ type: 'err', text: msg });
+        }
+      } finally {
+        setIsDirectPrinting(false);
+      }
+    },
+    [sale]
+  );
+
+  const handleDisconnectPrinter = async () => {
+    await disconnectDirectPrinter();
+    setConnectedPrinter({ type: null, name: '' });
+    setDirectStatus({ type: 'ok', text: 'ตัดการเชื่อมต่อเครื่องพิมพ์แล้ว' });
+  };
 
   const triggerThermalPrint = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -115,10 +186,15 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
     if (autoPrintedSaleIdRef.current === sale.id) return;
     autoPrintedSaleIdRef.current = sale.id;
     const t = window.setTimeout(() => {
-      triggerThermalPrint();
+      const current = getConnectedDirectPrinter();
+      if (current.type) {
+        void handleDirectPrint(current.type, false);
+      } else {
+        triggerThermalPrint();
+      }
     }, 260);
     return () => window.clearTimeout(t);
-  }, [sale, autoPrint, triggerThermalPrint]);
+  }, [sale, autoPrint, handleDirectPrint, triggerThermalPrint]);
 
   if (!sale) return null;
 
@@ -167,7 +243,7 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
@@ -348,15 +424,94 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
           </div>
         </div>
 
+        {/* Direct ESC/POS Print Section — ZERO RawBT, ZERO Watermark, 100% Free Forever */}
+        <div className="rounded-2xl bg-white border border-black/[0.08] p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-bold text-[#1d1d1f]">
+              พิมพ์ตรงเข้าเครื่องพิมพ์ (ฟรี • ไม่มีลายน้ำ)
+            </span>
+            {connectedPrinter.type && (
+              <button
+                type="button"
+                onClick={() => void handleDisconnectPrinter()}
+                className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#667085] hover:text-[#b4232c] cursor-pointer"
+                title="ตัดการเชื่อมต่อเครื่องพิมพ์เพื่อเปลี่ยนเครื่อง"
+              >
+                <Unplug className="w-3 h-3" />
+                <span>เปลี่ยนเครื่อง</span>
+              </button>
+            )}
+          </div>
+
+          {connectedPrinter.type && (
+            <div className="flex items-center gap-1.5 text-[11px] text-[#15803D] bg-[#ECFDF3] border border-[#BBF7D0] px-2.5 py-1 rounded-full">
+              <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
+              <span className="truncate font-semibold">
+                เชื่อมต่อแล้ว: {connectedPrinter.name}
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isDirectPrinting || !btSupported}
+              onClick={() => void handleDirectPrint('bluetooth', false)}
+              className="h-10 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
+              title="พิมพ์ตรงผ่าน Bluetooth (BLE) ไม่ต้องผ่าน RawBT"
+            >
+              {isDirectPrinting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Bluetooth className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {connectedPrinter.type === 'bluetooth'
+                  ? 'พิมพ์ Bluetooth'
+                  : 'ต่อ Bluetooth'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isDirectPrinting || !usbSupported}
+              onClick={() => void handleDirectPrint('usb', false)}
+              className="h-10 px-3 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
+              title="พิมพ์ตรงผ่านสาย USB / USB-C OTG ไม่ต้องผ่าน RawBT"
+            >
+              {isDirectPrinting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Usb className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {connectedPrinter.type === 'usb' ? 'พิมพ์ USB ตรง' : 'ต่อสาย USB'}
+              </span>
+            </button>
+          </div>
+
+          {directStatus && (
+            <p
+              className={`text-[11px] leading-snug font-medium px-2.5 py-1.5 rounded-xl ${
+                directStatus.type === 'ok'
+                  ? 'bg-[#ECFDF3] text-[#15803D]'
+                  : 'bg-[#FEF2F2] text-[#B91C1C]'
+              }`}
+            >
+              {directStatus.text}
+            </p>
+          )}
+        </div>
+
         {/* Actions */}
-        <div className="grid grid-cols-2 gap-2 pt-1">
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
           <button
             type="button"
             onClick={triggerThermalPrint}
-            className="h-10 px-3 rounded-full bg-[#1d1d1f] hover:bg-black text-[#fbfbfd] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="h-10 px-3 rounded-full bg-white hover:bg-black/[0.05] text-[#1d1d1f] border border-black/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>พิมพ์ใบเสร็จ (58mm)</span>
+            <span>พิมพ์ผ่านระบบ</span>
           </button>
 
           <button
@@ -394,7 +549,7 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
         {onToggleAutoPrint && (
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-white border border-black/[0.06]">
             <span className="text-[11.5px] font-medium text-[#344054]">
-              พิมพ์ใบเสร็จอัตโนมัติหลังขาย (สำหรับคอม)
+              พิมพ์ใบเสร็จอัตโนมัติหลังขาย
             </span>
             <button
               type="button"
