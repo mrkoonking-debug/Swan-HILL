@@ -57,6 +57,25 @@
   }
 }
 
+/* Strict native viewport lock for POS & PMS app shells (prevents iPadOS Chrome/Safari toolbar bounce & header drift) */
+html.app-viewport-locked,
+body.app-viewport-locked {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+body.app-viewport-locked #root {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
 /* Mobile Safe Areas */
 .safe-pb {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6rem);
@@ -109,6 +128,14 @@
   @page {
     size: 58mm auto;
     margin: 0;
+  }
+
+  html.app-viewport-locked,
+  body.app-viewport-locked,
+  body.app-viewport-locked #root {
+    position: static !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   body.pos-printing-receipt {

@@ -113,6 +113,16 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const lastServerPullAtRef = useRef<number>(0);
   const storeOperatorName = 'หน้าร้าน Swan HILL';
 
+  // Lock html/body viewport while inside POS so Chrome/Safari on iPadOS NEVER scrolls or bounces the top bar
+  useEffect(() => {
+    document.documentElement.classList.add('app-viewport-locked');
+    document.body.classList.add('app-viewport-locked');
+    return () => {
+      document.documentElement.classList.remove('app-viewport-locked');
+      document.body.classList.remove('app-viewport-locked');
+    };
+  }, []);
+
   const handleForceCloudSync = useCallback(
     async (silent = false) => {
       if (!navigator.onLine) return;

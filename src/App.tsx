@@ -195,6 +195,16 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
     }
   });
 
+  // Lock html/body viewport while inside PMS Dashboard so iPadOS Chrome/Safari top bar stays frozen
+  useEffect(() => {
+    document.documentElement.classList.add('app-viewport-locked');
+    document.body.classList.add('app-viewport-locked');
+    return () => {
+      document.documentElement.classList.remove('app-viewport-locked');
+      document.body.classList.remove('app-viewport-locked');
+    };
+  }, []);
+
   // FIREBASE REALTIME SUBSCRIPTIONS
   useEffect(() => {
     let bookingsTimer: ReturnType<typeof setTimeout> | undefined;
