@@ -11,13 +11,17 @@ import {
   Copy,
   Sparkles,
   Check,
+  ImagePlus,
+  Loader2,
 } from 'lucide-react';
 import {
   importPosProductsBatch,
+  receiveStockIn,
   round2,
   sanitizeDocId,
   type CsvImportProductRow,
 } from '../services/posFirestore';
+import { extractBulkProductsFromImage } from '../services/posProductLookup';
 import {
   POS_CATEGORIES,
   POS_UNITS,
@@ -32,6 +36,8 @@ interface PosCsvImportModalProps {
   loans: PosCapitalLoan[];
   isOnline: boolean;
   userName: string;
+  geminiApiKey?: string;
+  onOpenAiKeySettings?: () => void;
   onImported: (summaryText: string) => void;
 }
 
@@ -48,8 +54,11 @@ interface ParsedRow {
   costAvg: number;
   stockQty: number;
   isDuplicate: boolean;
+  matchedExistingProduct?: PosProduct;
   matchedExistingName?: string;
   matchKind?: 'barcode' | 'exact_name' | 'similar_name';
+  /** When an existing product has stockQty > 0 in the pasted/CSV bill, receive stock & average cost automatically */
+  isAutoStockIn: boolean;
   selected: boolean;
   errors: string[];
 }
@@ -230,14 +239,18 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   loans,
   isOnline,
   userName,
+  geminiApiKey = '',
+  onOpenAiKeySettings,
   onImported,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const aiImageInputRef = useRef<HTMLInputElement>(null);
   const [inputMode, setInputMode] = useState<'paste' | 'csv'>('paste');
   const [pasteText, setPasteText] = useState('');
   const [isEditingPaste, setIsEditingPaste] = useState(true);
   const [showExactDuplicates, setShowExactDuplicates] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [isReadingAiImage, setIsReadingAiImage] = useState(false);
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
@@ -264,6 +277,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     let invalidCount = 0;
     let duplicateCount = 0;
     let selectedCount = 0;
+    let selectedStockInCount = 0;
     let estimatedInventoryDelta = 0;
 
     parsedRows.forEach((r) => {
@@ -275,6 +289,14 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         duplicateCount += 1;
       }
       if (!r.selected) return;
+
+      if (r.isAutoStockIn && r.matchedExistingProduct) {
+        selectedCount += 1;
+        selectedStockInCount += 1;
+        estimatedInventoryDelta +=
+          Math.max(0, r.stockQty) * Math.max(0, r.costAvg);
+        return;
+      }
 
       if (r.isDuplicate && duplicateMode === 'skip') {
         return;
@@ -302,6 +324,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       invalidCount,
       duplicateCount,
       selectedCount,
+      selectedStockInCount,
       estimatedInventoryDelta: round2(estimatedInventoryDelta),
     };
   }, [parsedRows, duplicateMode, existingByKey]);
@@ -309,7 +332,9 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const exactDuplicateCount = useMemo(
     () =>
       parsedRows.filter(
-        (r) => r.matchKind === 'exact_name' || r.matchKind === 'barcode'
+        (r) =>
+          !r.isAutoStockIn &&
+          (r.matchKind === 'exact_name' || r.matchKind === 'barcode')
       ).length,
     [parsedRows]
   );
@@ -319,7 +344,9 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       showExactDuplicates
         ? parsedRows
         : parsedRows.filter(
-            (r) => r.matchKind !== 'exact_name' && r.matchKind !== 'barcode'
+            (r) =>
+              r.isAutoStockIn ||
+              (r.matchKind !== 'exact_name' && r.matchKind !== 'barcode')
           ),
     [parsedRows, showExactDuplicates]
   );
@@ -418,10 +445,12 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
 
       let matchKind: ParsedRow['matchKind'];
       let matchedExistingName: string | undefined;
+      let matchedExistingProduct: PosProduct | undefined;
 
       const normName = normalizeForMatch(name);
       if (isBarcodeDup) {
         matchKind = 'barcode';
+        matchedExistingProduct = existingBarcodeDoc;
         matchedExistingName = existingBarcodeDoc?.name || 'ซ้ำในรายการเดียวกัน';
       } else if (normName && seenNames.has(normName)) {
         matchKind = 'exact_name';
@@ -430,6 +459,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         const found = findNameMatch(name, existingProducts);
         if (found) {
           matchKind = found.kind;
+          matchedExistingProduct = found.existing;
           matchedExistingName = found.existing.name;
         }
       }
@@ -437,8 +467,20 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       if (barcode && errors.length === 0) seenBarcodes.add(sanitized);
       if (normName && errors.length === 0) seenNames.add(normName);
 
-      // Clean new items are auto-checked; duplicates / similar names are unchecked by default
-      const selected = errors.length === 0 && !isBarcodeDup && !matchKind;
+      const cleanPrice = Number.isNaN(price) ? 0 : price;
+      const cleanCost = Number.isNaN(costAvg) ? 0 : costAvg;
+      const cleanStock = Number.isNaN(stockQty) ? 0 : stockQty;
+
+      // If this row matches an existing store product AND includes incoming stock qty > 0,
+      // treat it as an automatic Stock-In (Moving Average Cost) instead of hiding/skipping it!
+      const isAutoStockIn = Boolean(
+        errors.length === 0 && matchedExistingProduct && cleanStock > 0
+      );
+
+      // Clean new items and auto-stock-in items are checked by default
+      const selected =
+        errors.length === 0 &&
+        (isAutoStockIn || (!isBarcodeDup && !matchKind));
 
       return {
         lineNo,
@@ -449,12 +491,14 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         priceRaw: priceRaw || '0',
         costRaw: costRaw || '0',
         stockRaw: stockRaw || '0',
-        price: Number.isNaN(price) ? 0 : price,
-        costAvg: Number.isNaN(costAvg) ? 0 : costAvg,
-        stockQty: Number.isNaN(stockQty) ? 0 : stockQty,
+        price: cleanPrice,
+        costAvg: cleanCost,
+        stockQty: cleanStock,
         isDuplicate: isBarcodeDup,
+        matchedExistingProduct,
         matchedExistingName,
         matchKind,
+        isAutoStockIn,
         selected,
         errors,
       };
@@ -574,7 +618,9 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     setParsedRows((prev) =>
       prev.map((r) => ({
         ...r,
-        selected: r.errors.length === 0 && !r.isDuplicate && !r.matchKind,
+        selected:
+          r.errors.length === 0 &&
+          (r.isAutoStockIn || (!r.isDuplicate && !r.matchKind)),
       }))
     );
   };
@@ -583,6 +629,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     setParsedRows((prev) =>
       prev.map((r) => {
         const isHiddenExact =
+          !r.isAutoStockIn &&
           !showExactDuplicates &&
           (r.matchKind === 'exact_name' || r.matchKind === 'barcode');
         if (isHiddenExact) return { ...r, selected: false };
@@ -594,14 +641,51 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     );
   };
 
+  const handleAiImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!isOnline) {
+      setParseError('กำลัง Offline ไม่สามารถใช้ AI อ่านรูปได้');
+      return;
+    }
+    if (!geminiApiKey.trim()) {
+      setParseError('ยังไม่ได้ใส่ Gemini API Key — กดปุ่ม "ตั้งค่า AI" ในหน้าเพิ่มสินค้าก่อน หรือใช้ปุ่มคัดลอกคำสั่งไปวางในแอป Gemini ฟรีได้เลย');
+      onOpenAiKeySettings?.();
+      return;
+    }
+    setIsReadingAiImage(true);
+    setParseError(null);
+    try {
+      const extractedText = await extractBulkProductsFromImage(file, geminiApiKey);
+      setInputMode('paste');
+      setPasteText(extractedText);
+      parseTextAndSetRows(extractedText, true);
+    } catch (err) {
+      setParseError(
+        err instanceof Error ? err.message : 'AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่'
+      );
+    } finally {
+      setIsReadingAiImage(false);
+    }
+  };
+
   const handleConfirmImport = async () => {
     if (!isOnline) {
       setParseError('กำลัง Offline ไม่สามารถนำเข้าสินค้าได้ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน');
       return;
     }
 
-    const validRows: CsvImportProductRow[] = parsedRows
-      .filter((r) => r.errors.length === 0 && r.selected)
+    const selectedValidRows = parsedRows.filter(
+      (r) => r.errors.length === 0 && r.selected
+    );
+    if (selectedValidRows.length === 0) return;
+
+    const autoStockInRows = selectedValidRows.filter(
+      (r) => r.isAutoStockIn && r.matchedExistingProduct && r.stockQty > 0
+    );
+    const newProductRows: CsvImportProductRow[] = selectedValidRows
+      .filter((r) => !(r.isAutoStockIn && r.matchedExistingProduct))
       .map((r) => ({
         barcode: r.barcode || undefined,
         name: r.name,
@@ -611,8 +695,6 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
         costAvg: r.costAvg,
         stockQty: r.stockQty,
       }));
-
-    if (validRows.length === 0) return;
 
     if (
       fundingSource === 'unpaid_capital' &&
@@ -628,23 +710,52 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
     setIsImporting(true);
     setParseError(null);
     try {
-      const res = await importPosProductsBatch(
-        validRows,
-        existingProducts,
-        duplicateMode,
-        userName,
-        {
+      let importedCount = 0;
+      let overwrittenCount = 0;
+      let skippedCount = 0;
+      let stockInDoneCount = 0;
+
+      if (newProductRows.length > 0) {
+        const res = await importPosProductsBatch(
+          newProductRows,
+          existingProducts,
+          duplicateMode,
+          userName,
+          {
+            paymentSource: fundingSource,
+            capitalLenderName:
+              fundingSource === 'unpaid_capital' ? lenderName.trim() : undefined,
+          }
+        );
+        importedCount = res.importedCount;
+        overwrittenCount = res.overwrittenCount;
+        skippedCount = res.skippedCount;
+      }
+
+      for (const row of autoStockInRows) {
+        const target = row.matchedExistingProduct!;
+        await receiveStockIn({
+          productId: target.id,
+          addedQty: row.stockQty,
+          unitCost: row.costAvg,
           paymentSource: fundingSource,
           capitalLenderName:
             fundingSource === 'unpaid_capital' ? lenderName.trim() : undefined,
-        }
-      );
-      const summary = `นำเข้าสำเร็จ ${res.importedCount} รายการ${
-        res.overwrittenCount > 0 ? ` • เขียนทับ ${res.overwrittenCount}` : ''
-      }${res.skippedCount > 0 ? ` • ข้าม ${res.skippedCount}` : ''}`;
-      onImported(summary);
+          note: 'รับเข้า + เฉลี่ยทุนอัตโนมัติจากบิล/ชุดนำเข้า',
+          userName,
+        });
+        stockInDoneCount += 1;
+      }
+
+      const parts: string[] = [];
+      if (importedCount > 0) parts.push(`ลงสินค้าใหม่ ${importedCount}`);
+      if (stockInDoneCount > 0) parts.push(`รับเข้า+เฉลี่ยทุนของเดิม ${stockInDoneCount}`);
+      if (overwrittenCount > 0) parts.push(`เขียนทับ ${overwrittenCount}`);
+      if (skippedCount > 0) parts.push(`ข้าม ${skippedCount}`);
+      onImported(parts.join(' • ') || 'บันทึกเรียบร้อย');
       setFileName('');
       setPasteText('');
+      setIsEditingPaste(true);
       setParsedRows([]);
       onClose();
     } catch (err) {
@@ -732,29 +843,58 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleCopyAiPrompt()}
-            className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs shrink-0 ${
-              copiedPrompt
-                ? 'bg-[#16A34A] text-white'
-                : 'bg-[#5856D6] hover:bg-[#4B49B8] text-white'
-            }`}
-            title="คัดลอกคำสั่งไปวางพร้อมรูปใน Gemini / ChatGPT แล้วก๊อปผลลัพธ์มาวางช่องด้านล่าง"
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>คัดลอกคำสั่ง AI แล้ว!</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3.5 h-3.5" />
-                <Copy className="w-3 h-3" />
-                <span>คัดลอกคำสั่ง AI (รูปชั้น/บิลแม็คโคร)</span>
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <input
+              ref={aiImageInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleAiImageUpload(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={!isOnline || isReadingAiImage}
+              onClick={() => aiImageInputRef.current?.click()}
+              className="h-9 px-3.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs disabled:opacity-50 shrink-0"
+              title="อัปโหลดรูปบิลแม็คโครหรือรูปชั้นวางให้ AI ในเว็บนี้อ่านแล้วดึงลงการ์ดให้ทันที"
+            >
+              {isReadingAiImage ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>AI กำลังอ่านรูป...</span>
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>อ่านรูปบิล/ชั้นด้วย AI</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyAiPrompt()}
+              className={`h-9 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs shrink-0 ${
+                copiedPrompt
+                  ? 'bg-[#16A34A] text-white'
+                  : 'bg-[#5856D6] hover:bg-[#4B49B8] text-white'
+              }`}
+              title="คัดลอกคำสั่งไปวางพร้อมรูปใน Gemini / ChatGPT แล้วก๊อปผลลัพธ์มาวางช่องด้านล่าง"
+            >
+              {copiedPrompt ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>คัดลอกแล้ว!</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <Copy className="w-3 h-3" />
+                  <span>คัดลอกคำสั่ง AI</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Paste Mode Input — auto-parses immediately on paste so checklist shows right away */}
@@ -851,6 +991,11 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
                 <span className="px-2.5 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
                   พร้อมลง {stats.selectedCount} รายการ
                 </span>
+                {stats.selectedStockInCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-full bg-[#E6FCF5] text-[#099268] font-semibold">
+                    รับเข้า+เฉลี่ยทุนของเดิม {stats.selectedStockInCount} ตัว
+                  </span>
+                )}
                 {exactDuplicateCount > 0 && (
                   <button
                     type="button"
@@ -1062,6 +1207,11 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
                         {hasErr ? (
                           <span className="font-semibold px-2 py-0.5 rounded-full bg-[#fdeff0] text-[#b4232c]">
                             {r.errors.join(', ')}
+                          </span>
+                        ) : r.isAutoStockIn && r.matchedExistingProduct ? (
+                          <span className="inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded-full bg-[#E6F7F4] text-[#0F766E]">
+                            <CheckCircle2 className="w-3 h-3" />
+                            รับเข้า+เฉลี่ยทุนของเดิม ({r.matchedExistingProduct.stockQty} → {round2((r.matchedExistingProduct.stockQty || 0) + r.stockQty)})
                           </span>
                         ) : hasWarn ? (
                           <span className="font-semibold px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">

@@ -3418,7 +3418,8 @@ export const resetPosTestData = async (options: {
 
   const prodSnap = await getDocs(collection(db, POS_COL.products));
   for (const docSnap of prodSnap.docs) {
-    if (options.keepProducts) {
+    const prodData = docSnap.data() as Partial<PosProduct>;
+    if (options.keepProducts && prodData.isActive !== false) {
       batch.set(
         docSnap.ref,
         {

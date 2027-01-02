@@ -439,3 +439,103 @@ export const identifyProductFromImage = async (
 
   throw lastError || new Error('เชื่อมต่อ AI ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
 };
+
+/**
+ * Extract multiple products (with cost & qty if from a Makro/wholesaler receipt)
+ * from a single photo directly inside the web app using Gemini Vision.
+ */
+export const extractBulkProductsFromImage = async (
+  file: File,
+  apiKey: string
+): Promise<string> => {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key (กดปุ่มตั้งค่า AI เพื่อใส่ Key ฟรี)');
+  }
+
+  const { base64, mimeType } = await compressImageToBase64(file, 1600, 0.85);
+
+  const prompt = [
+    'อ่านรายการสินค้าทั้งหมดจากรูปภาพนี้ (รองรับทั้งรูปชั้นวางสินค้า และรูปใบเสร็จ/คำสั่งซื้อแม็คโครหรือร้านส่ง)',
+    'ตอบกลับเป็นข้อความล้วน บรรทัดละ 1 สินค้า คั่นด้วยเครื่องหมาย | ทั้งหมด 6 ช่อง ห้ามมีคำเกริ่น ห้ามมีเลขลำดับ ห้ามใส่ markdown:',
+    'ชื่อสินค้าภาษาไทย รส/ขนาด (Brand English Name) | หมวดหมู่ | หน่วยนับ | ราคาขาย | ต้นทุนต่อชิ้น | จำนวนสต็อก',
+    `หมวดหมู่เลือกได้เฉพาะ: ${POS_CATEGORIES.join(' / ')}`,
+    `หน่วยนับเลือกได้เฉพาะ: ${POS_UNITS.join(' / ')}`,
+    'กติกา:',
+    '- สะกดชื่อแบรนด์ไทยให้ถูกต้องตามจริง และใส่ชื่ออังกฤษในวงเล็บต่อท้ายทุกตัว',
+    '- กรณีรูปบิล/คำสั่งซื้อแม็คโคร: รวมแถวสินค้าตัวเดียวกันเข้าด้วยกัน, คูณจำนวนชิ้นรวมให้เสร็จ (เช่น 2 แพ็ก x 6 = 12), หารต้นทุนต่อชิ้นทศนิยม 2 ตำแหน่ง (เช่น 400 ÷ 30 = 13.33), ราคาขายใส่ 0',
+    '- กรณีรูปชั้นวางสินค้า: อ่านราคาขายจากป้ายบนซอง (ไม่เห็นใส่ 0), ต้นทุนใส่ 0, สต็อกใส่ 0',
+  ].join('\n');
+
+  const body = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inlineData: { mimeType, data: base64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.1,
+    },
+  });
+
+  let lastError: Error | null = null;
+  for (let i = 0; i < GEMINI_MODELS.length; i++) {
+    const model = GEMINI_MODELS[i];
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 28000);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          cleanKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok) {
+        if (res.status === 404 && i < GEMINI_MODELS.length - 1) continue;
+        if (res.status === 400 || res.status === 403) {
+          throw new Error('Gemini API Key ไม่ถูกต้อง กรุณาตรวจสอบที่ปุ่มตั้งค่า AI');
+        }
+        if (res.status === 429) {
+          throw new Error('ใช้งาน AI เกินโควตาฟรีชั่วคราว กรุณารอสักครู่แล้วลองใหม่');
+        }
+        throw new Error(`เรียกใช้งาน AI ไม่สำเร็จ (รหัส ${res.status})`);
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const rawText = (
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('') || ''
+      )
+        .replace(/^```(?:text|csv)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      if (!rawText) {
+        throw new Error('AI อ่านรายการจากรูปไม่สำเร็จ กรุณาลองรูปที่ชัดขึ้น');
+      }
+      return rawText;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        lastError = new Error('AI ใช้เวลาตอบนานเกินไป กรุณาลองใหม่');
+        break;
+      }
+      if (err instanceof Error) {
+        lastError = err;
+        if (err.message.includes('API Key') || err.message.includes('โควตา')) break;
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw lastError || new Error('เชื่อมต่อ AI ไม่สำเร็จ');
+};

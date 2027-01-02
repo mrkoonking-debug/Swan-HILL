@@ -2527,6 +2527,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         loans={loans}
         isOnline={isOnline}
         userName={userName}
+        geminiApiKey={geminiApiKey}
+        onOpenAiKeySettings={openAiKeyModal}
         onImported={(summaryText) => showToast('ok', summaryText)}
       />
 
