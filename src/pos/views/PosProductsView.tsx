@@ -80,11 +80,39 @@ const productKeepScore = (x: PosProduct): number =>
   ((x.costAvg || 0) > 0 ? 2 : 0) +
   (/\([A-Za-z]/.test(x.name) ? 1 : 0);
 
-const extractNameFeatures = (rawName: string) => {
-  const lower = rawName.trim().toLowerCase();
+const VARIANT_MARKERS: Array<[string, RegExp]> = [
+  ['zero_sugar', /0%|ซีโร่|\bzero\b|ไม่มีน้ำตาล|ไม่เติมน้ำตาล|no\s*sugar|sugar\s*free/i],
+  ['less_sugar', /น้ำตาลน้อย|หวานน้อย|less\s*sugar|low\s*sugar/i],
+  ['max_light', /\bmax\b|แม็กซ์|\blight\b|ไลท์|\bdiet\b/i],
+  ['creamy', /น้ำข้น|\bcreamy\b/i],
+  ['clear_soup', /น้ำใส/i],
+  ['dry_style', /แห้ง|\bdry\b/i],
+  ['spicy', /เผ็ด|แซ่บ|หม่าล่า|\bspicy\b|\bhot\b|\bmala\b/i],
+  ['black_sesame', /งาดำ|ข้าวกล้อง|ชาเขียว|ช็อกโกแลต|สตรอว์?เบอร์รี่?|กาแฟ|ดับเบิ้ล|ทูโก/i],
+  ['lays_rock', /แผ่นหยัก|ร็อค|\brock\b/i],
+  ['lays_classic', /แผ่นเรียบ|คลาสสิค|\bclassic\b/i],
+  ['lays_stax', /สแตคส์|\bstax\b/i],
+  ['size_mini', /ขวดเล็ก|ห่อเล็ก|ซองเล็ก|ถุงเล็ก|\bmini\b|จิ๋ว|มินิ/i],
+  ['size_medium', /ขวดกลาง|ห่อกลาง|ซองกลาง|\bmedium\b/i],
+  ['size_big', /ขวดใหญ่|ห่อใหญ่|ซองใหญ่|ถุงใหญ่|\bbig\b|\bjumbo\b|จัมโบ้|ยักษ์/i],
+  ['pkg_can', /กระป๋อง|\bcan\b/i],
+  ['pkg_cup', /คัพ|ถ้วย|\bcup\b/i],
+  ['pkg_glass', /ขวดแก้ว|\bglass\b/i],
+  ['pkg_box', /กล่อง|\buht\b|\bbox\b/i],
+  ['pkg_pack', /ยกแพ็ก|ยกลัง|แพ็ก\s*\d+|แพ็ค\s*\d+|\bpack\b|\bcase\b/i],
+];
+
+const extractNameFeatures = (prod: PosProduct) => {
+  const lower = prod.name.trim().toLowerCase();
+  const barcode = (prod.barcode || '').trim();
   const sizeNums = new Set(
     (lower.match(/\d+(?:\.\d+)?/g) || []).filter((n) => n.length <= 4)
   );
+  const variants = new Set<string>();
+  VARIANT_MARKERS.forEach(([key, regex]) => {
+    if (regex.test(lower)) variants.add(key);
+  });
+
   const parenMatches = lower.match(/\(([^)]+)\)/g) || [];
   const engRaw =
     parenMatches
@@ -92,12 +120,15 @@ const extractNameFeatures = (rawName: string) => {
       .join(' ')
       .trim() || (lower.match(/[a-z][a-z0-9'-]*/g) || []).join(' ');
   const engCompact = engRaw
-    .replace(/\b(ml|g|l|oz|pack|cup|can|bottle|original|flavor|flavour)\b/g, ' ')
-    .replace(/[^a-z]/g, '');
+    .replace(/\b(ml|g|l|oz|flavor|flavour)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
 
   const thaiWithoutParen = lower
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/\d+(?:\.\d+)?\s*(?:มล\.?|ml|ก\.?|กรัม|g|ลิตร|l|ขวด|ซอง|ชิ้น|กระป๋อง|ถ้วย|แพ็ก|แพ็ค|บาท|฿)?/g, ' ')
+    .replace(
+      /\d+(?:\.\d+)?\s*(?:มล\.?|ml|ก\.?|กรัม|g|ลิตร|l|ขวด|ซอง|ชิ้น|กระป๋อง|ถ้วย|แพ็ก|แพ็ค|บาท|บ\.|฿)?/g,
+      ' '
+    )
     .replace(
       /เครื่องดื่มวิตามินซี|เครื่องดื่ม|บะหมี่กึ่งสำเร็จรูป|ชนิดถ้วย|รสชาติ|กลิ่น|สูตร|ขนาด|ตรา|รส/g,
       ' '
@@ -110,7 +141,7 @@ const extractNameFeatures = (rawName: string) => {
   const tokens = Array.from(
     new Set(
       `${thaiWithoutParen} ${engRaw
-        .replace(/[^a-z\s]/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
         .replace(/\s+/g, ' ')}`
         .trim()
         .split(/\s+/)
@@ -118,16 +149,29 @@ const extractNameFeatures = (rawName: string) => {
     )
   );
 
-  return { lower, sizeNums, thaiCompact, engCompact, tokens };
+  return { lower, barcode, sizeNums, variants, thaiCompact, engCompact, tokens };
 };
 
 const areProductsLikelyDuplicate = (
   a: ReturnType<typeof extractNameFeatures>,
   b: ReturnType<typeof extractNameFeatures>
 ): boolean => {
+  // 1. Different real barcodes are NEVER the same product
+  if (a.barcode && b.barcode && a.barcode !== b.barcode) return false;
+
   if (a.lower === b.lower) return true;
 
-  // If BOTH explicitly mention sizes (e.g. 325 vs 1250 or 20 vs 32) and share none, they are different sizes
+  // 2. Any mismatch in variant/formula/size/packaging markers (e.g. 0% vs Original, น้ำข้น vs ปกติ, ขวดเล็ก vs ขวดกลาง vs ขวดใหญ่) -> NEVER duplicate
+  let variantMismatch = false;
+  a.variants.forEach((v) => {
+    if (!b.variants.has(v)) variantMismatch = true;
+  });
+  b.variants.forEach((v) => {
+    if (!a.variants.has(v)) variantMismatch = true;
+  });
+  if (variantMismatch) return false;
+
+  // 3. If BOTH explicitly mention sizes/prices (e.g. 325 vs 1250 or 20 vs 22 vs 32) and share none -> different sizes
   if (a.sizeNums.size > 0 && b.sizeNums.size > 0) {
     let sharedSize = false;
     a.sizeNums.forEach((n) => {
@@ -136,44 +180,25 @@ const areProductsLikelyDuplicate = (
     if (!sharedSize) return false;
   }
 
-  // Exact or substring Thai core match
+  // 4. Exact Thai core match (catches "รสออริจินอล" vs "ออริจินอล", "รสซาวครีม" vs "ซาวครีม")
   if (a.thaiCompact.length >= 4 && b.thaiCompact.length >= 4) {
     if (a.thaiCompact === b.thaiCompact) return true;
-    const shorter =
-      a.thaiCompact.length <= b.thaiCompact.length
-        ? a.thaiCompact
-        : b.thaiCompact;
-    const longer =
-      a.thaiCompact.length > b.thaiCompact.length
-        ? a.thaiCompact
-        : b.thaiCompact;
-    if (shorter.length >= 5 && longer.includes(shorter)) {
-      // Avoid merging brand-only short names if extra flavor tokens exist on both
-      if (longer.length <= shorter.length * 1.65) return true;
-    }
   }
 
-  // Exact English core match
-  if (a.engCompact.length >= 5 && b.engCompact.length >= 5) {
+  // 5. Exact English core match (only when both have non-trivial English names >= 6 chars)
+  if (a.engCompact.length >= 6 && b.engCompact.length >= 6) {
     if (a.engCompact === b.engCompact) return true;
-    const shorter =
-      a.engCompact.length <= b.engCompact.length ? a.engCompact : b.engCompact;
-    const longer =
-      a.engCompact.length > b.engCompact.length ? a.engCompact : b.engCompact;
-    if (shorter.length >= 6 && longer.includes(shorter) && longer.length <= shorter.length * 1.5) {
-      return true;
-    }
   }
 
-  // Token overlap (Jaccard >= 0.65 with at least 2 shared tokens)
-  if (a.tokens.length >= 2 && b.tokens.length >= 2) {
+  // 6. Very high token overlap (Jaccard >= 0.80 with at least 3 shared tokens)
+  if (a.tokens.length >= 3 && b.tokens.length >= 3) {
     const bSet = new Set(b.tokens);
     let overlap = 0;
     a.tokens.forEach((t) => {
       if (bSet.has(t)) overlap += 1;
     });
     const union = a.tokens.length + b.tokens.length - overlap;
-    if (overlap >= 2 && union > 0 && overlap / union >= 0.65) {
+    if (overlap >= 3 && union > 0 && overlap / union >= 0.8) {
       return true;
     }
   }
@@ -500,7 +525,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     const active = products.filter((p) => p.isActive !== false);
     const n = active.length;
     if (n < 2) return [] as PosProduct[][];
-    const feats = active.map((p) => extractNameFeatures(p.name));
+    const feats = active.map((p) => extractNameFeatures(p));
     const parent = Array.from({ length: n }, (_, i) => i);
     const find = (i: number): number => {
       let r = i;
