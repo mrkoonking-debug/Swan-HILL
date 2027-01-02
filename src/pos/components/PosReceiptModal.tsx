@@ -55,7 +55,6 @@ const buildReceiptText = (sale: PosSale): string => {
     '--------------------------------',
     `เลขที่บิล: ${sale.receiptNo}`,
     `วันที่: ${formatThaiDateTime(sale.createdAt)}`,
-    `พนักงาน: ${sale.cashierName}`,
   ];
 
   if (sale.status === 'voided') {
@@ -341,10 +340,6 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
               <div className="flex justify-between gap-2">
                 <span className="text-black/70">วัน/เวลา</span>
                 <span>{formatThaiDateTime(sale.createdAt)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-black/70">พนักงาน</span>
-                <span className="truncate">{sale.cashierName}</span>
               </div>
             </div>
 

@@ -99,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-[#fbfbfd]/95 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-30 shadow-[0_2px_10px_-6px_rgba(0,0,0,0.06)]">
+    <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-[#fbfbfd]/95 backdrop-blur-xl border-b border-black/[0.06] z-30 shadow-[0_2px_10px_-6px_rgba(0,0,0,0.06)]">
       {/* Mobile Top App Bar (Clean, locked at top, zero overlap) */}
       <div className="md:hidden px-3 py-2.5 bg-[#fbfbfd] text-[#1d1d1f] border-b border-black/[0.05] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 shrink-0">

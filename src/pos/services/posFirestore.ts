@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   increment,
   limit,
   onSnapshot,
@@ -57,21 +58,33 @@ export const round2 = (n: number): number =>
 export const sanitizeDocId = (raw: string): string =>
   raw.trim().replace(/[/\s#?[\]]+/g, '_');
 
+export interface PosSyncMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+  error?: string;
+}
+
 export const subscribeToPosProducts = (
-  onUpdate: (products: PosProduct[]) => void
+  onUpdate: (products: PosProduct[], meta?: PosSyncMeta) => void,
+  onError?: (errMessage: string) => void
 ) => {
   return onSnapshot(
     collection(db, POS_COL.products),
+    { includeMetadataChanges: true },
     (snapshot) => {
       const list: PosProduct[] = [];
       snapshot.forEach((docSnap) => {
         list.push(docSnap.data() as PosProduct);
       });
       list.sort((a, b) => a.name.localeCompare(b.name, 'th'));
-      onUpdate(list);
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
     },
     (err) => {
       console.warn('[POS] products listener warning:', err);
+      onError?.(err instanceof Error ? err.message : String(err));
     }
   );
 };
@@ -655,7 +668,8 @@ const generateReceiptNo = (nowDate: Date): string => {
 
 export const subscribeToTodayPosSales = (
   dateKey: string,
-  onUpdate: (sales: PosSale[]) => void
+  onUpdate: (sales: PosSale[], meta?: PosSyncMeta) => void,
+  onError?: (errMessage: string) => void
 ) => {
   const q = query(
     collection(db, POS_COL.sales),
@@ -663,6 +677,38 @@ export const subscribeToTodayPosSales = (
   );
   return onSnapshot(
     q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: PosSale[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PosSale);
+      });
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
+    },
+    (err) => {
+      console.warn('[POS] today sales listener warning:', err);
+      onError?.(err instanceof Error ? err.message : String(err));
+    }
+  );
+};
+
+export const subscribeToRecentPosSales = (
+  maxCount: number,
+  onUpdate: (sales: PosSale[]) => void,
+  onError?: (errMessage: string) => void
+) => {
+  const q = query(
+    collection(db, POS_COL.sales),
+    orderBy('createdAt', 'desc'),
+    limit(Math.max(1, maxCount))
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
     (snapshot) => {
       const list: PosSale[] = [];
       snapshot.forEach((docSnap) => {
@@ -672,16 +718,57 @@ export const subscribeToTodayPosSales = (
       onUpdate(list);
     },
     (err) => {
-      console.warn('[POS] today sales listener warning:', err);
+      console.warn('[POS] recent sales listener warning:', err);
+      onError?.(err instanceof Error ? err.message : String(err));
     }
   );
 };
 
+/**
+ * Force-pull fresh products, debtors, and today's sales directly from Cloud Firestore server
+ * (bypasses any stale Safari/iPadOS IndexedDB cache and automatically refreshes local cache).
+ */
+export const forcePullPosFromServer = async (
+  dateKey: string
+): Promise<{
+  products: PosProduct[];
+  debtors: PosDebtor[];
+  todaySales: PosSale[];
+}> => {
+  const [prodSnap, debtSnap, salesSnap] = await Promise.all([
+    getDocsFromServer(collection(db, POS_COL.products)),
+    getDocsFromServer(collection(db, POS_COL.debtors)),
+    getDocsFromServer(
+      query(collection(db, POS_COL.sales), where('dateKey', '==', dateKey))
+    ),
+  ]);
+
+  const products: PosProduct[] = [];
+  prodSnap.forEach((d) => products.push(d.data() as PosProduct));
+  products.sort((a, b) => a.name.localeCompare(b.name, 'th'));
+
+  const debtors: PosDebtor[] = [];
+  debtSnap.forEach((d) => debtors.push(d.data() as PosDebtor));
+  debtors.sort((a, b) => {
+    const diff = (b.balance || 0) - (a.balance || 0);
+    if (diff !== 0) return diff;
+    return a.name.localeCompare(b.name, 'th');
+  });
+
+  const todaySales: PosSale[] = [];
+  salesSnap.forEach((d) => todaySales.push(d.data() as PosSale));
+  todaySales.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return { products, debtors, todaySales };
+};
+
 export const subscribeToPosDebtors = (
-  onUpdate: (debtors: PosDebtor[]) => void
+  onUpdate: (debtors: PosDebtor[], meta?: PosSyncMeta) => void,
+  onError?: (errMessage: string) => void
 ) => {
   return onSnapshot(
     collection(db, POS_COL.debtors),
+    { includeMetadataChanges: true },
     (snapshot) => {
       const list: PosDebtor[] = [];
       snapshot.forEach((docSnap) => {
@@ -692,10 +779,14 @@ export const subscribeToPosDebtors = (
         if (diff !== 0) return diff;
         return a.name.localeCompare(b.name, 'th');
       });
-      onUpdate(list);
+      onUpdate(list, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
     },
     (err) => {
       console.warn('[POS] debtors listener warning:', err);
+      onError?.(err instanceof Error ? err.message : String(err));
     }
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShoppingCart,
@@ -9,12 +9,14 @@ import {
   Wallet,
   Home,
   LogOut,
-  Wifi,
   WifiOff,
   Menu,
   X,
   RotateCw,
   Globe,
+  Cloud,
+  CloudAlert,
+  Loader2,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { clearAppCacheAndReload } from '../utils/cacheUtils';
@@ -22,6 +24,7 @@ import type { AuthUser } from '../App';
 import { formatLocalDate } from '../utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
+  forcePullPosFromServer,
   subscribeToPosDebtors,
   subscribeToPosProducts,
   subscribeToTodayPosSales,
@@ -101,18 +104,109 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [debtors, setDebtors] = useState<PosDebtor[]>([]);
   const [todaySales, setTodaySales] = useState<PosSale[]>([]);
-  const todayKey = formatLocalDate(new Date());
+  const [todayKey, setTodayKey] = useState(() => formatLocalDate(new Date()));
+  const [productsFromCache, setProductsFromCache] = useState(true);
+  const [salesFromCache, setSalesFromCache] = useState(true);
+  const [hasPendingWrites, setHasPendingWrites] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isForceSyncing, setIsForceSyncing] = useState(false);
+  const lastServerPullAtRef = useRef<number>(0);
+  const storeOperatorName = 'หน้าร้าน Swan HILL';
+
+  const handleForceCloudSync = useCallback(
+    async (silent = false) => {
+      if (!navigator.onLine) return;
+      const nowMs = Date.now();
+      if (silent && nowMs - lastServerPullAtRef.current < 8000) return;
+      lastServerPullAtRef.current = nowMs;
+      setIsForceSyncing(true);
+      try {
+        const currentKey = formatLocalDate(new Date());
+        setTodayKey((prev) => (prev === currentKey ? prev : currentKey));
+        const fresh = await forcePullPosFromServer(currentKey);
+        setProducts(fresh.products);
+        setDebtors(fresh.debtors);
+        setTodaySales(fresh.todaySales);
+        setProductsFromCache(false);
+        setSalesFromCache(false);
+        setSyncError(null);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'เชื่อมต่อฐานข้อมูลคลาวด์ไม่สำเร็จ';
+        setSyncError(msg);
+      } finally {
+        setIsForceSyncing(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    const unsubProducts = subscribeToPosProducts(setProducts);
-    const unsubDebtors = subscribeToPosDebtors(setDebtors);
-    const unsubSales = subscribeToTodayPosSales(todayKey, setTodaySales);
+    const unsubProducts = subscribeToPosProducts(
+      (list, meta) => {
+        setProducts(list);
+        if (meta) {
+          setProductsFromCache(meta.fromCache);
+          setHasPendingWrites(meta.hasPendingWrites);
+          if (!meta.fromCache) setSyncError(null);
+        }
+      },
+      (errMsg) => setSyncError(errMsg)
+    );
+    const unsubDebtors = subscribeToPosDebtors(
+      (list) => {
+        setDebtors(list);
+      },
+      (errMsg) => setSyncError(errMsg)
+    );
+    const unsubSales = subscribeToTodayPosSales(
+      todayKey,
+      (list, meta) => {
+        setTodaySales(list);
+        if (meta) {
+          setSalesFromCache(meta.fromCache);
+          if (!meta.fromCache) setSyncError(null);
+        }
+      },
+      (errMsg) => setSyncError(errMsg)
+    );
+
+    // Pull fresh data directly from Cloud Firestore on boot (fixes stale iPadOS Safari cache)
+    const bootSyncTimer = window.setTimeout(() => {
+      void handleForceCloudSync(true);
+    }, 0);
+
     return () => {
+      window.clearTimeout(bootSyncTimer);
       unsubProducts();
       unsubDebtors();
       unsubSales();
     };
-  }, [todayKey]);
+  }, [todayKey, handleForceCloudSync]);
+
+  // Re-sync automatically when iPad/phone wakes from sleep, returns to tab, or regains internet
+  useEffect(() => {
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        const nextKey = formatLocalDate(new Date());
+        setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
+        void handleForceCloudSync(true);
+      }
+    };
+    const onOnline = () => {
+      void handleForceCloudSync(false);
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('pageshow', onWake);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('pageshow', onWake);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [handleForceCloudSync]);
+
+  const isCloudSynced = isOnline && !syncError && !productsFromCache && !salesFromCache && !hasPendingWrites;
 
   const currentNav = NAV_ITEMS.find((i) => i.id === activeTab) || NAV_ITEMS[0];
 
@@ -134,9 +228,9 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   };
 
   return (
-    <div className="fixed inset-0 md:static flex h-[100dvh] w-full max-w-[100vw] bg-[#ECEEF2] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt']">
-      {/* Desktop Sidebar — iOS Settings Style */}
-      <aside className="hidden md:flex w-64 bg-white border-r border-[#D5D9E0] flex-col h-screen sticky top-0 shrink-0 shadow-[2px_0_16px_-8px_rgba(15,23,42,0.08)]">
+    <div className="fixed inset-0 flex w-full h-full max-w-[100vw] bg-[#ECEEF2] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt']">
+      {/* Desktop / iPad Sidebar — Locked full height inside fixed viewport */}
+      <aside className="hidden md:flex w-64 bg-white border-r border-[#D5D9E0] flex-col h-full shrink-0 shadow-[2px_0_16px_-8px_rgba(15,23,42,0.08)]">
         <div className="px-5 h-16 border-b border-[#E5E8EE] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <img
@@ -201,8 +295,13 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
         </nav>
 
         <div className="p-3.5 border-t border-[#E5E8EE] bg-[#F7F8FA] space-y-2.5">
-          <div className="text-[13px] font-medium text-[#475467] truncate px-2">
-            {user.displayName || user.email}
+          <div className="px-2 space-y-0.5">
+            <p className="text-[12.5px] font-semibold text-[#1d1d1f] truncate">
+              โหมดหน้าร้าน (ซิงก์ทุกเครื่อง)
+            </p>
+            <p className="text-[11px] text-[#667085] truncate">
+              {user.email || user.displayName}
+            </p>
           </div>
           <button
             type="button"
@@ -216,9 +315,9 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#ECEEF2]">
-        {/* Top Bar (Permanently locked at top — never scrolls out of view) */}
-        <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-xl border-b border-[#D5D9E0] sticky top-0 z-30 shadow-[0_2px_12px_-6px_rgba(15,23,42,0.08)]">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden bg-[#ECEEF2]">
+        {/* Top Bar (Permanently locked at top on Phone, iPad & Desktop — never scrolls with content) */}
+        <header className="shrink-0 pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-xl border-b border-[#D5D9E0] z-30 shadow-[0_2px_12px_-6px_rgba(15,23,42,0.08)]">
           <div className="px-3 sm:px-4 md:px-6 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               {/* Mobile Hamburger Button */}
@@ -273,22 +372,77 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
                 <span className="hidden sm:inline">รีแคช</span>
               </button>
 
-              {/* Online / Offline Status Pill */}
-              <span
-                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold border ${
-                  isOnline
-                    ? 'bg-[#E6F6EA] text-[#1A7331] border-[#A5DFB3]'
-                    : 'bg-[#FFF3E0] text-[#B86000] border-[#FFD699]'
+              {/* Live Cloud Sync Status Button (Tap anytime to force sync with Cloud Firestore) */}
+              <button
+                type="button"
+                onClick={() => void handleForceCloudSync(false)}
+                disabled={!isOnline || isForceSyncing}
+                title="แตะเพื่อดึงข้อมูลล่าสุดจากคลาวด์ทันที"
+                className={`inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-full text-xs font-semibold border cursor-pointer active:scale-95 transition-all disabled:cursor-default ${
+                  !isOnline
+                    ? 'bg-[#FFF3E0] text-[#B86000] border-[#FFD699]'
+                    : syncError
+                    ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
+                    : isForceSyncing || !isCloudSynced
+                    ? 'bg-[#EEF5FF] text-[#1D4ED8] border-[#BFDBFE]'
+                    : 'bg-[#E6F6EA] text-[#1A7331] border-[#A5DFB3]'
                 }`}
               >
-                {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                <span>{isOnline ? 'Online' : 'Offline'}</span>
-              </span>
+                {!isOnline ? (
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                ) : syncError ? (
+                  <CloudAlert className="w-3.5 h-3.5 shrink-0" />
+                ) : isForceSyncing ? (
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {!isOnline
+                    ? 'Offline'
+                    : syncError
+                    ? 'ซิงก์ขัดข้อง'
+                    : isForceSyncing
+                    ? 'กำลังซิงก์'
+                    : hasPendingWrites
+                    ? 'กำลังส่งข้อมูล'
+                    : !isCloudSynced
+                    ? 'รอซิงก์คลาวด์'
+                    : 'ซิงก์แล้ว'}
+                </span>
+              </button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 sm:p-5 md:p-6 pb-28 md:pb-8 max-w-6xl mx-auto">
+        <main
+          className="flex-1 min-h-0 min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 sm:p-5 md:p-6 pb-28 md:pb-8"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          <div className="max-w-6xl mx-auto w-full">
+          {syncError && isOnline && (
+            <div className="mb-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CloudAlert className="w-4.5 h-4.5 text-[#DC2626] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-[#991B1B]">
+                    ซิงก์ข้อมูลคลาวด์ขัดข้อง (ข้อมูลบนเครื่องนี้อาจไม่ตรงกับเครื่องอื่น)
+                  </p>
+                  <p className="text-[11px] text-[#B91C1C] break-words">
+                    {syncError}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleForceCloudSync(false)}
+                disabled={isForceSyncing}
+                className="h-9 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {isForceSyncing ? 'กำลังซิงก์...' : 'ลองซิงก์ใหม่'}
+              </button>
+            </div>
+          )}
           {resumePromptTab && activeTab === 'checkout' && (() => {
             const targetNav = NAV_ITEMS.find((i) => i.id === resumePromptTab);
             if (!targetNav) return null;
@@ -337,36 +491,37 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
               debtors={debtors}
               todaySales={todaySales}
               isOnline={isOnline}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           ) : activeTab === 'products' ? (
             <PosProductsView
               products={products}
               isOnline={isOnline}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           ) : activeTab === 'stock' ? (
             <PosStockView
               products={products}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           ) : activeTab === 'debtors' ? (
             <PosDebtorsView
               debtors={debtors}
               isOnline={isOnline}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           ) : activeTab === 'shift' ? (
             <PosShiftView
               todaySales={todaySales}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           ) : (
             <PosFinanceView
               isOnline={isOnline}
-              userName={user.displayName || user.email || 'พนักงาน'}
+              userName={storeOperatorName}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -555,8 +710,13 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
           </div>
 
           <div className="p-4 border-t border-[#E5E8EE] bg-[#F7F8FA] space-y-2.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div className="text-[13px] font-medium text-[#475467] truncate px-2">
-              {user.displayName || user.email}
+            <div className="px-2 space-y-0.5">
+              <p className="text-[12.5px] font-semibold text-[#1d1d1f] truncate">
+                โหมดหน้าร้าน (ซิงก์ทุกเครื่อง)
+              </p>
+              <p className="text-[11px] text-[#667085] truncate">
+                {user.email || user.displayName}
+              </p>
             </div>
             <button
               type="button"

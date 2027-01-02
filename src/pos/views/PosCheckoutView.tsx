@@ -40,6 +40,7 @@ import {
   createQuickPosDebtor,
   round2,
   savePosProduct,
+  subscribeToRecentPosSales,
   subscribeToTodayPosSales,
   updatePosSale,
   voidPosSale,
@@ -198,11 +199,14 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const yesterdayKey = shiftDateStr(todayKey, -1);
 
   const [subTab, setSubTab] = useState<'sell' | 'today'>('sell');
+  const [historyMode, setHistoryMode] = useState<'date' | 'recent'>('date');
   const [historyDate, setHistoryDate] = useState<string>(todayKey);
   const [historyState, setHistoryState] = useState<{
     dateKey: string;
     sales: PosSale[];
   }>({ dateKey: '', sales: [] });
+  const [recentCloudSales, setRecentCloudSales] = useState<PosSale[]>([]);
+  const [recentCloudLoaded, setRecentCloudLoaded] = useState(false);
   const [scanInput, setScanInput] = useState('');
   const [isQuickGridExpanded, setIsQuickGridExpanded] = useState(
     () => products.filter((p) => p.isActive !== false && p.isQuickItem).length <= 12
@@ -1162,26 +1166,40 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
 
   // Subscribe to selected past date sales only when viewing history of a non-today date
   useEffect(() => {
-    if (subTab !== 'today' || historyDate === todayKey) return;
+    if (subTab !== 'today' || historyMode !== 'date' || historyDate === todayKey) return;
     const unsub = subscribeToTodayPosSales(historyDate, (list) => {
       setHistoryState({ dateKey: historyDate, sales: list });
     });
     return () => unsub();
-  }, [subTab, historyDate, todayKey]);
+  }, [subTab, historyMode, historyDate, todayKey]);
+
+  // Also subscribe to latest 50 cloud sales (no dateKey filter) when on Bill History tab
+  // so bills from other devices (even with a different device date) are ALWAYS reachable in 1 tap
+  useEffect(() => {
+    if (subTab !== 'today') return;
+    const unsub = subscribeToRecentPosSales(50, (list) => {
+      setRecentCloudSales(list);
+      setRecentCloudLoaded(true);
+    });
+    return () => unsub();
+  }, [subTab]);
 
   const isLoadingHistory =
     subTab === 'today' &&
-    historyDate !== todayKey &&
-    historyState.dateKey !== historyDate;
+    (historyMode === 'recent'
+      ? !recentCloudLoaded
+      : historyDate !== todayKey && historyState.dateKey !== historyDate);
 
   const displayedHistorySales = useMemo(
     () =>
-      historyDate === todayKey
+      historyMode === 'recent'
+        ? recentCloudSales
+        : historyDate === todayKey
         ? todaySales
         : historyState.dateKey === historyDate
         ? historyState.sales
         : [],
-    [historyDate, todayKey, todaySales, historyState]
+    [historyMode, recentCloudSales, historyDate, todayKey, todaySales, historyState]
   );
 
   const summarizeSales = (salesList: PosSale[]) => {
@@ -1217,7 +1235,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   );
 
   const historyDateLabel =
-    historyDate === todayKey
+    historyMode === 'recent'
+      ? 'บิลล่าสุดทั้งหมด (ทุกวัน)'
+      : historyDate === todayKey
       ? `วันนี้ (${formatThaiDate(historyDate)})`
       : historyDate === yesterdayKey
       ? `เมื่อวาน (${formatThaiDate(historyDate)})`
@@ -2076,7 +2096,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setHistoryDate(shiftDateStr(historyDate, -1))}
+                onClick={() => {
+                  setHistoryMode('date');
+                  setHistoryDate(shiftDateStr(historyDate, -1));
+                }}
                 className="w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer"
                 title="วันก่อนหน้า"
               >
@@ -2084,9 +2107,12 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setHistoryDate(yesterdayKey)}
+                onClick={() => {
+                  setHistoryMode('date');
+                  setHistoryDate(yesterdayKey);
+                }}
                 className={`h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                  historyDate === yesterdayKey
+                  historyMode === 'date' && historyDate === yesterdayKey
                     ? 'bg-[#1d1d1f] text-white'
                     : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
                 }`}
@@ -2095,9 +2121,12 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setHistoryDate(todayKey)}
+                onClick={() => {
+                  setHistoryMode('date');
+                  setHistoryDate(todayKey);
+                }}
                 className={`h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                  historyDate === todayKey
+                  historyMode === 'date' && historyDate === todayKey
                     ? 'bg-[#1d1d1f] text-white'
                     : 'bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f]'
                 }`}
@@ -2106,8 +2135,22 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
               </button>
               <button
                 type="button"
-                disabled={historyDate >= todayKey}
-                onClick={() => setHistoryDate(shiftDateStr(historyDate, 1))}
+                onClick={() => setHistoryMode('recent')}
+                className={`h-9 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                  historyMode === 'recent'
+                    ? 'bg-[#2563EB] text-white'
+                    : 'bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8]'
+                }`}
+              >
+                ล่าสุดทั้งหมด
+              </button>
+              <button
+                type="button"
+                disabled={historyMode === 'date' && historyDate >= todayKey}
+                onClick={() => {
+                  setHistoryMode('date');
+                  setHistoryDate(shiftDateStr(historyDate, 1));
+                }}
                 className="w-9 h-9 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#1d1d1f] flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                 title="วันถัดไป"
               >
@@ -2118,7 +2161,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 max={todayKey}
                 value={historyDate}
                 onChange={(e) => {
-                  if (e.target.value) setHistoryDate(e.target.value);
+                  if (e.target.value) {
+                    setHistoryMode('date');
+                    setHistoryDate(e.target.value);
+                  }
                 }}
                 className="h-9 px-3 rounded-full bg-[#f2f2f7] border border-transparent focus:bg-white focus:border-black/15 text-xs font-medium text-[#1d1d1f] outline-none"
               />
@@ -2169,14 +2215,30 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 กำลังโหลดประวัติบิลวันที่ {formatThaiDate(historyDate)}...
               </div>
             ) : displayedHistorySales.length === 0 ? (
-              <div className="p-10 text-center space-y-2">
+              <div className="p-10 text-center space-y-2.5">
                 <Receipt className="w-8 h-8 text-[#86868b] mx-auto" />
                 <p className="text-sm font-medium text-[#1d1d1f]">
                   ไม่มีรายการขายใน{historyDateLabel}
                 </p>
-                <p className="text-xs text-[#86868b]">
-                  ลองกดปุ่ม "เมื่อวาน" หรือเลือกวันที่อื่นจากปฏิทินด้านบน
-                </p>
+                {historyMode === 'date' && recentCloudSales.length > 0 ? (
+                  <div className="pt-1 space-y-2">
+                    <p className="text-xs text-[#1D4ED8] font-medium">
+                      พบบิลล่าสุดในคลาวด์ {recentCloudSales.length} บิล (ล่าสุดวันที่{' '}
+                      {formatThaiDate(recentCloudSales[0].dateKey)})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryMode('recent')}
+                      className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      เปิดดูบิลล่าสุดทั้งหมดจากทุกเครื่อง
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#86868b]">
+                    ลองกดปุ่ม "ล่าสุดทั้งหมด" หรือ "เมื่อวาน" เพื่อดูบิลจากทุกเครื่อง
+                  </p>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-black/[0.05]">
@@ -2199,7 +2261,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                             {s.receiptNo}
                           </span>
                           <span className="text-[11px] text-[#86868b] tabular-nums">
-                            {formatTimeShort(s.createdAt)} น.
+                            {historyMode === 'recent'
+                              ? `${formatThaiDate(s.dateKey)} ${formatTimeShort(s.createdAt)} น.`
+                              : `${formatTimeShort(s.createdAt)} น.`}
                           </span>
                           {paymentBadge(s.paymentMethod)}
                           {s.editedAt && !isVoided && (

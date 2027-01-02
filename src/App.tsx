@@ -814,7 +814,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
   };
 
   return (
-    <div className="fixed inset-0 md:static flex h-[100dvh] w-full max-w-[100vw] bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt'] select-none">
+    <div className="fixed inset-0 flex w-full h-full max-w-[100vw] bg-[#f5f5f7] text-[#1d1d1f] overflow-hidden overscroll-none font-['Prompt'] select-none">
       {/* Desktop Navigation Sidebar */}
       <Sidebar 
         activeTab={activeTab} 
@@ -837,7 +837,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
 
       {/* Main Content Area (Shifts right when Mobile Drawer is opened) */}
       <div 
-        className={`flex-1 flex flex-col min-w-0 overflow-hidden bg-[#f5f5f7] transition-transform duration-220 ease-out relative z-10 ${
+        className={`flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden bg-[#f5f5f7] transition-transform duration-220 ease-out relative z-10 ${
           isMobileDrawerOpen ? 'translate-x-[280px] lg:translate-x-0 will-change-transform' : 'translate-x-0'
         }`}
       >
@@ -861,7 +861,11 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
         />
 
         {/* Dynamic Viewport Container */}
-        <main className="flex-1 min-w-0 p-2 sm:p-4 md:p-6 pb-24 md:pb-6 overflow-y-auto overflow-x-hidden overscroll-y-contain max-w-7xl mx-auto w-full">
+        <main
+          className="flex-1 min-h-0 min-w-0 w-full p-2 sm:p-4 md:p-6 pb-24 md:pb-6 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          <div className="max-w-7xl mx-auto w-full">
           <div key={activeTab} className="animate-view-transition">
             {activeTab === 'dashboard' && (
               <DashboardView
@@ -975,6 +979,7 @@ const MainDashboard = ({ user }: { user: AuthUser }) => {
           <div className="md:hidden mt-6 mb-24 flex items-center justify-center gap-2 text-xs font-medium text-[#6e6e73] bg-[#fbfbfd]/90 backdrop-blur-xs py-2 px-4 rounded-full border border-black/[0.06] shadow-2xs mx-auto w-fit select-none tabular-nums">
             <Calendar className="w-3.5 h-3.5 text-[#6e6e73]" />
             <span>วันนี้: {getTodayThaiLongDate()}</span>
+          </div>
           </div>
         </main>
         {/* Snappy Dimming Overlay on the Pushed Canvas (Moves with canvas, covers header fully, zero blur lag) */}

@@ -47,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="hidden md:flex w-60 bg-[#fbfbfd] text-[#1d1d1f] flex-col h-screen sticky top-0 border-r border-black/[0.06] select-none shrink-0">
+    <aside className="hidden md:flex w-60 bg-[#fbfbfd] text-[#1d1d1f] flex-col h-full border-r border-black/[0.06] select-none shrink-0">
       {/* Clean Minimal Brand Header */}
       <div className="px-5 h-16 border-b border-black/[0.06] flex items-center">
         <button

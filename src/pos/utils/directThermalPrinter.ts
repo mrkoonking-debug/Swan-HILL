@@ -343,10 +343,9 @@ export const renderSaleReceiptToEscPos = async (
   pushCenter('ใบเสร็จรับเงิน / อย่างย่อ', 18, '600', 4);
   pushDivider();
 
-  // Meta
+  // Meta (clean store receipt — no cashier name needed for shared family counter)
   pushRow('เลขที่บิล', sale.receiptNo, 18, '600', 4);
   pushRow('วัน/เวลา', formatThaiDateTime(sale.createdAt), 18, '600', 4);
-  pushRow('พนักงาน', sale.cashierName || '-', 18, '600', 4);
 
   if (sale.status === 'voided') {
     y += 2;

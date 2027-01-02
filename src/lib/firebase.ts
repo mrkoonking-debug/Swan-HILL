@@ -5,6 +5,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  persistentSingleTabManager,
   type Firestore,
 } from "firebase/firestore";
 
@@ -25,6 +26,21 @@ const firebaseConfig = {
   messagingSenderId: "957462872673",
 };
 
+// Detect iOS / iPadOS standalone PWA (single-tab) to avoid WebKit IndexedDB multi-tab lease hangs
+const isAppleStandalonePwa = (): boolean => {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+  const ua = navigator.userAgent || "";
+  const isAppleTouch =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone =
+    Boolean(window.matchMedia?.("(display-mode: standalone)").matches) ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return isAppleTouch && isStandalone;
+};
+
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -32,8 +48,12 @@ export const auth = getAuth(app);
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(app, {
+    // Crucial for iPadOS / iOS Safari & Wi-Fi roaming so Firestore WebChannel never stalls silently
+    experimentalAutoDetectLongPolling: true,
     localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
+      tabManager: isAppleStandalonePwa()
+        ? persistentSingleTabManager({ forceOwnership: true })
+        : persistentMultipleTabManager(),
     }),
   });
 } catch {
