@@ -32,6 +32,7 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
+import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
 import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
@@ -396,6 +397,42 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     [products]
   );
 
+  const starredActiveProducts = useMemo(
+    () => products.filter((p) => p.isActive !== false && p.isQuickItem),
+    [products]
+  );
+
+  const starredWithBarcodeProducts = useMemo(
+    () => starredActiveProducts.filter((p) => Boolean(p.barcode && p.barcode.trim())),
+    [starredActiveProducts]
+  );
+
+  const handleBulkClearStars = async (mode: 'barcoded_only' | 'all') => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถอัปเดตดาวได้');
+      return;
+    }
+    const targetIds =
+      mode === 'barcoded_only'
+        ? starredWithBarcodeProducts.map((p) => p.id)
+        : starredActiveProducts.map((p) => p.id);
+    if (targetIds.length === 0) return;
+    setIsUpdatingBulkQuick(true);
+    try {
+      await bulkSetPosQuickItemFlag(targetIds, false);
+      showToast(
+        'ok',
+        mode === 'barcoded_only'
+          ? `ปิดดาวตัวที่มีบาร์โค้ดแล้ว ${targetIds.length} รายการ`
+          : `ปิดดาวปุ่มลัดทั้งหมด ${targetIds.length} รายการแล้ว`
+      );
+    } catch {
+      showToast('err', 'ปิดดาวไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsUpdatingBulkQuick(false);
+    }
+  };
+
   const applyInlineStockChange = async (
     savedProd: PosProduct,
     prevStock: number
@@ -456,7 +493,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         price: target.price,
         minStock: target.minStock,
         unit: target.unit,
-        isQuickItem: target.isQuickItem,
+        isQuickItem: false,
         isActive: true,
       });
       const stockSuffix = await applyInlineStockChange(
@@ -630,11 +667,6 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         }
         setLookupNotFoundCode(null);
         setLookupSourceHint(`พบจาก ${result.source}`);
-        if (result.imageUrl && !imageDataUrl) {
-          compressImageUrlToThumbnail(result.imageUrl)
-            .then((thumb) => setImageDataUrl((prev) => prev || thumb))
-            .catch(() => {});
-        }
         showToast('ok', `พบสินค้า (${result.source}): ${foundName}`);
       } else {
         setLookupNotFoundCode(targetCode);
@@ -1013,6 +1045,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setIsSavingProduct(true);
     try {
       const prevStock = editingProduct?.stockQty ?? 0;
+      const autoClearStarOnNewBarcode =
+        Boolean(rawBarcode) && (!editingProduct || !editingProduct.barcode);
       const saved = await savePosProduct({
         existingId: editingId,
         barcode: rawBarcode || undefined,
@@ -1025,7 +1059,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         price: priceNum,
         minStock: minStockNum,
         unit,
-        isQuickItem,
+        isQuickItem: autoClearStarOnNewBarcode ? false : isQuickItem,
       });
       const stockSuffix = await applyInlineStockChange(
         {
@@ -1577,6 +1611,29 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   </span>
                 </button>
               )}
+              {starredWithBarcodeProducts.length > 0 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || isUpdatingBulkQuick}
+                  onClick={() => void handleBulkClearStars('barcoded_only')}
+                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] inline-flex items-center gap-1 disabled:opacity-45"
+                  title="ปิดดาวปุ่มลัดของสินค้าที่มีบาร์โค้ดแล้วทั้งหมด"
+                >
+                  <Star className="w-3.5 h-3.5" />
+                  <span>ปิดดาวตัวที่มีบาร์โค้ดแล้ว ({starredWithBarcodeProducts.length})</span>
+                </button>
+              )}
+              {starredActiveProducts.length > 10 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || isUpdatingBulkQuick}
+                  onClick={() => void handleBulkClearStars('all')}
+                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#475467] inline-flex items-center gap-1 disabled:opacity-45"
+                  title="ปิดดาวปุ่มลัดทั้งหมด แล้วค่อยไปติดดาวเฉพาะของไม่มีบาร์โค้ดจริงๆ"
+                >
+                  <span>ปิดดาวทั้งหมด ({starredActiveProducts.length})</span>
+                </button>
+              )}
             </div>
 
             {filterCounts.byCategory.length > 1 && (
@@ -1931,37 +1988,22 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         รูปสินค้า (ย่อไฟล์เล็ก ~8KB อัตโนมัติ แค่พอเห็นชัดไม่หยิบผิดตัว)
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={!isOnline || isSearchingOnlineImages}
-                          onClick={() => void handleSearchOnlineImages()}
-                          className="h-8 px-3 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
-                        >
-                          {isSearchingOnlineImages ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Globe className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {isSearchingOnlineImages ? 'กำลังหารูป...' : 'ค้นรูปจากเน็ต'}
-                          </span>
-                        </button>
                         <a
                           href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
-                            (nameDraft || barcodeQuery || 'สินค้าไทย').trim()
+                            `${(nameDraft || barcodeQuery || 'สินค้าไทย').trim()} makro OR 7-eleven OR png`
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1"
+                          className="h-8 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1"
                         >
-                          <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
-                          <span>เปิด Google หารูป</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>หารูปออฟฟิเชียล (Google)</span>
                         </a>
                         <button
                           type="button"
                           onClick={() => void handlePasteImageFromClipboard()}
                           className="h-8 px-3 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#93C5FD] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          title="คัดลอกรูปจาก Google แล้วกดปุ่มนี้วางได้เลย"
+                          title="กดค้างคัดลอกรูปสวยจาก Google แล้วกดปุ่มนี้วางได้เลย"
                         >
                           <ClipboardPaste className="w-3.5 h-3.5" />
                           <span>วางรูป</span>
@@ -1969,7 +2011,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => thumbCameraInputRef.current?.click()}
-                          className="h-8 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           <span>ถ่ายรูป</span>
@@ -1981,6 +2023,22 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                         >
                           <ImagePlus className="w-3.5 h-3.5" />
                           <span>เลือกรูป</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isOnline || isSearchingOnlineImages}
+                          onClick={() => void handleSearchOnlineImages()}
+                          className="h-8 px-3 rounded-full bg-[#F2F4F7] hover:bg-[#E4E7EC] text-[#475467] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                          title="ค้นรูปจากฐานข้อมูลสาธารณะฟรี Open Food Facts"
+                        >
+                          {isSearchingOnlineImages ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Globe className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {isSearchingOnlineImages ? 'กำลังหา...' : 'ค้นรูปฟรี'}
+                          </span>
                         </button>
                         {imageDataUrl && (
                           <button
@@ -3073,23 +3131,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         onScanSingle={handleCameraBarcodeScanned}
       />
 
-      {/* Toast */}
-      {toast && (
-        <div
-          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-[90] px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
-            toast.type === 'ok'
-              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
-              : 'bg-[#b4232c] text-white'
-          }`}
-        >
-          {toast.type === 'ok' ? (
-            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
-          ) : (
-            <X className="w-4 h-4 shrink-0" />
-          )}
-          <span>{toast.text}</span>
-        </div>
-      )}
+      {/* Apple Minimal Capsule Notification */}
+      <PosDynamicCapsule toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 };

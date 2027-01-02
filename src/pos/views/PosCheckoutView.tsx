@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
-  Check,
   Minus,
   Plus,
   Receipt,
@@ -14,8 +13,10 @@ import {
   AlertTriangle,
   Star,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Pencil,
   PauseCircle,
   PlayCircle,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
+import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
 import {
   completePosSale,
   createQuickPosDebtor,
@@ -194,6 +196,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     sales: PosSale[];
   }>({ dateKey: '', sales: [] });
   const [scanInput, setScanInput] = useState('');
+  const [isQuickGridExpanded, setIsQuickGridExpanded] = useState(
+    () => products.filter((p) => p.isActive !== false && p.isQuickItem).length <= 12
+  );
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [discountInput, setDiscountInput] = useState('');
   const [heldCarts, setHeldCarts] = useState<HeldCart[]>(() => {
@@ -680,7 +685,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           price: priceNum,
           minStock: target.minStock,
           unit: target.unit,
-          isQuickItem: target.isQuickItem,
+          isQuickItem: false,
           isActive: true,
         });
         addProductToCart({ ...target, price: priceNum }, 1);
@@ -695,7 +700,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           price: priceNum,
           minStock: target.minStock,
           unit: target.unit,
-          isQuickItem: target.isQuickItem,
+          isQuickItem: false,
           isActive: true,
         });
         addProductToCart(
@@ -796,7 +801,11 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       return { found: true, label: `ตั้งราคาครั้งแรก: ${matched.name}` };
     }
     addProductToCart(matched, 1);
-    return { found: true, label: matched.name };
+    showToast('ok', `สแกนแล้ว • ${matched.name} • ฿${formatMoney(matched.price)}`);
+    return {
+      found: true,
+      label: `${matched.name} • ฿${formatMoney(matched.price)}`,
+    };
   };
 
   const handleScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1267,10 +1276,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Left: Scanner + Quick Items */}
-          <div className="lg:col-span-7 space-y-4">
-            {/* USB Barcode / Search Box */}
-            <div className="bg-white rounded-2xl border border-black/[0.04] p-3.5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] relative">
+          {/* 1. USB Barcode / Search Box (Top-left on desktop, #1 on mobile) */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-black/[0.04] p-3.5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] relative">
               <div className="relative">
                 <Search className="w-5 h-5 text-[#667085] absolute left-4 top-1/2 -translate-y-1/2" />
                 <input
@@ -1322,157 +1329,10 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   ))}
                 </div>
               )}
-            </div>
-
-            {/* Quick Items Grid — Soft Pastel Borderless Cards */}
-            <div className="bg-white rounded-2xl border border-black/[0.04] p-4 sm:p-5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] space-y-3.5">
-              <div className="flex items-center justify-between px-0.5">
-                <span className="text-[15px] font-bold text-[#1d1d1f] inline-flex items-center gap-2">
-                  <Star className="w-4 h-4 text-[#EA8A00] fill-[#EA8A00]" />
-                  <span>ปุ่มลัดสินค้าขายดี / ไม่มีบาร์โค้ด</span>
-                </span>
-                <span className="text-xs font-semibold text-[#667085] tabular-nums">
-                  {filteredQuickProducts.length} / {quickProducts.length} รายการ
-                </span>
-              </div>
-
-              {/* Category Filter + Quick Search (always visible when there are quick items) */}
-              {quickProducts.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setQuickCategoryFilter('all')}
-                      className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        quickCategoryFilter === 'all'
-                          ? 'bg-[#1d1d1f] text-white'
-                          : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
-                      }`}
-                    >
-                      ทั้งหมด ({quickProducts.length})
-                    </button>
-                    {quickCategories.map(([catName, cnt]) => (
-                      <button
-                        key={catName}
-                        type="button"
-                        onClick={() => setQuickCategoryFilter(catName)}
-                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                          quickCategoryFilter === catName
-                            ? 'bg-[#2563EB] text-white'
-                            : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
-                        }`}
-                      >
-                        {catName} ({cnt})
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={quickSearch}
-                      onChange={(e) => setQuickSearch(e.target.value)}
-                      placeholder="กรองปุ่มลัดเร็ว เช่น leo, coke, spy, เลย์, โออิชิ..."
-                      className="w-full h-9 pl-9 pr-8 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-xs text-[#1d1d1f] outline-none"
-                    />
-                    {quickSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setQuickSearch('')}
-                        className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {quickProducts.length === 0 ? (
-                <div className="py-8 text-center text-sm text-[#667085]">
-                  ยังไม่มีปุ่มลัด • ไปที่เมนู "สินค้า & รับเข้า" แล้วกดรูปดาวเพื่อปักหมุด
-                </div>
-              ) : filteredQuickProducts.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#667085]">
-                  ไม่พบปุ่มลัดที่ตรงกับคำค้นหา
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {groupedQuickProducts.map((group) => {
-                    const groupStyle = getCategoryStyle(group.category);
-                    return (
-                      <div key={group.category} className="space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 px-0.5">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${groupStyle.badgeBg} ${groupStyle.badgeText}`}
-                          >
-                            <span>{group.category}</span>
-                            <span className="opacity-75">({group.items.length})</span>
-                          </span>
-                          <div className="flex-1 h-px bg-black/[0.06]" />
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                          {group.items.map((p) => {
-                            const cat = getCategoryStyle(p.category);
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  addOrPromptPrice(p, false);
-                                }}
-                                className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
-                              >
-                                <div className="space-y-1.5">
-                                  <div className="flex items-start justify-between gap-2">
-                                    <span
-                                      className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
-                                    >
-                                      {p.category}
-                                    </span>
-                                    {p.imageDataUrl && (
-                                      <img
-                                        src={p.imageDataUrl}
-                                        alt={p.name}
-                                        className="w-11 h-11 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
-                                      />
-                                    )}
-                                  </div>
-                                  <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug">
-                                    {p.name}
-                                  </p>
-                                </div>
-                                <div className="flex items-center justify-between gap-1 tabular-nums">
-                                  <span className="text-lg font-extrabold text-[#1d1d1f]">
-                                    ฿{formatMoney(p.price)}
-                                  </span>
-                                  <span
-                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                                      p.stockQty <= 0
-                                        ? 'bg-[#FEE2E2] text-[#B91C1C]'
-                                        : p.stockQty <= 5
-                                        ? 'bg-[#FEF3C7] text-[#92400E]'
-                                        : 'bg-white/80 text-[#475467]'
-                                    }`}
-                                  >
-                                    {p.stockQty} {p.unit}
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* Right: Cart & Payment */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-black/[0.04] p-4 sm:p-5 shadow-[0_4px_18px_-6px_rgba(15,23,42,0.10)] space-y-4 lg:sticky lg:top-20">
+          {/* 2. Cart & Payment — IMMEDIATELY BELOW scanner on mobile, sticky right column on desktop! */}
+          <div className="lg:col-span-5 lg:row-span-2 lg:col-start-8 lg:row-start-1 bg-white rounded-2xl border border-black/[0.04] p-4 sm:p-5 shadow-[0_4px_18px_-6px_rgba(15,23,42,0.10)] space-y-4 lg:sticky lg:top-20">
             {/* Held Carts Bar */}
             {heldCarts.length > 0 && (
               <div className="rounded-2xl bg-[#fff6e5] border border-[#d97706]/25 p-2.5 space-y-1.5">
@@ -1962,6 +1822,167 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 ? 'กำลังบันทึกบิล...'
                 : `ยืนยันชำระเงิน • ฿${formatMoney(totalAmount)}`}
             </button>
+          </div>
+
+          {/* 3. Collapsible Quick Items Grid — Below Cart on Mobile, Under Scanner on Desktop */}
+          <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 bg-white rounded-2xl border border-black/[0.04] p-4 sm:p-5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] space-y-3.5">
+            <button
+              type="button"
+              onClick={() => setIsQuickGridExpanded((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-0.5 cursor-pointer text-left"
+            >
+              <span className="text-[15px] font-bold text-[#1d1d1f] inline-flex items-center gap-2">
+                <Star className="w-4 h-4 text-[#EA8A00] fill-[#EA8A00]" />
+                <span>ปุ่มลัดสินค้าไม่มีบาร์โค้ด</span>
+                <span className="text-xs font-semibold text-[#667085] tabular-nums">
+                  ({quickProducts.length})
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] bg-[#EEF5FF] px-3 py-1 rounded-full shrink-0">
+                <span>{isQuickGridExpanded ? 'พับเก็บ' : 'เปิดดูปุ่มลัด'}</span>
+                {isQuickGridExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </span>
+            </button>
+
+            {isQuickGridExpanded && (
+              <>
+                {quickProducts.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setQuickCategoryFilter('all')}
+                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                          quickCategoryFilter === 'all'
+                            ? 'bg-[#1d1d1f] text-white'
+                            : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                        }`}
+                      >
+                        ทั้งหมด ({quickProducts.length})
+                      </button>
+                      {quickCategories.map(([catName, cnt]) => (
+                        <button
+                          key={catName}
+                          type="button"
+                          onClick={() => setQuickCategoryFilter(catName)}
+                          className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                            quickCategoryFilter === catName
+                              ? 'bg-[#2563EB] text-white'
+                              : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                          }`}
+                        >
+                          {catName} ({cnt})
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={quickSearch}
+                        onChange={(e) => setQuickSearch(e.target.value)}
+                        placeholder="กรองปุ่มลัดเร็ว เช่น น้ำแข็ง, ไข่, leo, coke..."
+                        className="w-full h-9 pl-9 pr-8 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-xs text-[#1d1d1f] outline-none"
+                      />
+                      {quickSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setQuickSearch('')}
+                          className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#6e6e73] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {quickProducts.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[#667085]">
+                    ยังไม่มีปุ่มลัด • ไปที่หน้า "สินค้า" แล้วกดรูปดาวเฉพาะของที่ไม่มีบาร์โค้ด (เช่น น้ำแข็ง/ไข่)
+                  </div>
+                ) : filteredQuickProducts.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[#667085]">
+                    ไม่พบปุ่มลัดที่ตรงกับคำค้นหา
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {groupedQuickProducts.map((group) => {
+                      const groupStyle = getCategoryStyle(group.category);
+                      return (
+                        <div key={group.category} className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 px-0.5">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${groupStyle.badgeBg} ${groupStyle.badgeText}`}
+                            >
+                              <span>{group.category}</span>
+                              <span className="opacity-75">({group.items.length})</span>
+                            </span>
+                            <div className="flex-1 h-px bg-black/[0.06]" />
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                            {group.items.map((p) => {
+                              const cat = getCategoryStyle(p.category);
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => {
+                                    addOrPromptPrice(p, false);
+                                  }}
+                                  className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
+                                >
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <span
+                                        className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
+                                      >
+                                        {p.category}
+                                      </span>
+                                      {p.imageDataUrl && (
+                                        <img
+                                          src={p.imageDataUrl}
+                                          alt={p.name}
+                                          className="w-11 h-11 rounded-xl object-contain border border-black/[0.08] bg-white shrink-0 shadow-2xs"
+                                        />
+                                      )}
+                                    </div>
+                                    <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug">
+                                      {p.name}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1 tabular-nums">
+                                    <span className="text-lg font-extrabold text-[#1d1d1f]">
+                                      ฿{formatMoney(p.price)}
+                                    </span>
+                                    <span
+                                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                        p.stockQty <= 0
+                                          ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                          : p.stockQty <= 5
+                                          ? 'bg-[#FEF3C7] text-[#92400E]'
+                                          : 'bg-white/80 text-[#475467]'
+                                      }`}
+                                    >
+                                      {p.stockQty} {p.unit}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
         </div>
@@ -2942,23 +2963,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
         </div>
       )}
 
-      {/* Toast */}
-      {toast && (
-        <div
-          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
-            toast.type === 'ok'
-              ? 'bg-[#1d1d1f] text-[#fbfbfd]'
-              : 'bg-[#b4232c] text-white'
-          }`}
-        >
-          {toast.type === 'ok' ? (
-            <Check className="w-4 h-4 text-[#30d158] shrink-0" />
-          ) : (
-            <X className="w-4 h-4 shrink-0" />
-          )}
-          <span>{toast.text}</span>
-        </div>
-      )}
+      {/* Apple Minimal Capsule Notification */}
+      <PosDynamicCapsule toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 };
