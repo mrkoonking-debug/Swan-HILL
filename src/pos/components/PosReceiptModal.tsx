@@ -496,6 +496,10 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
                 <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
                 <span className="truncate">{connectedPrinter.name}</span>
               </span>
+            ) : !btSupported && !usbSupported ? (
+              <span className="text-[#B45309] leading-snug">
+                Chrome/Safari บน iPad บล็อก Bluetooth เว็บ • เปิดเว็บนี้ในแอป <strong>Bluefy</strong> (ฟรีบน App Store) จะกดพิมพ์ตรงไร้ลายน้ำได้เหมือน Android ครับ
+              </span>
             ) : (
               <span className="text-[#667085]">
                 กดพิมพ์ได้เลย (จำเครื่องพิมพ์อัตโนมัติ)
