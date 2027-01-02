@@ -133,7 +133,16 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
       try {
         const currentKey = formatLocalDate(new Date());
         setTodayKey((prev) => (prev === currentKey ? prev : currentKey));
-        const fresh = await forcePullPosFromServer(currentKey);
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          window.setTimeout(
+            () => reject(new Error('หมดเวลาเชื่อมต่อคลาวด์ (เกิน 12 วินาที) กรุณาเช็คอินเทอร์เน็ตแล้วลองใหม่')),
+            12000
+          );
+        });
+        const fresh = await Promise.race([
+          forcePullPosFromServer(currentKey),
+          timeoutPromise,
+        ]);
         setProducts(fresh.products);
         setDebtors(fresh.debtors);
         setTodaySales(fresh.todaySales);

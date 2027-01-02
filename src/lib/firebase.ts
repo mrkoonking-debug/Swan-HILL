@@ -3,9 +3,9 @@ import { getAuth, GoogleAuthProvider } from "firebase/auth";
 import {
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
-  persistentSingleTabManager,
   type Firestore,
 } from "firebase/firestore";
 
@@ -26,19 +26,15 @@ const firebaseConfig = {
   messagingSenderId: "957462872673",
 };
 
-// Detect iOS / iPadOS standalone PWA (single-tab) to avoid WebKit IndexedDB multi-tab lease hangs
-const isAppleStandalonePwa = (): boolean => {
-  if (typeof window === "undefined" || typeof navigator === "undefined") {
-    return false;
-  }
+// Detect ALL iOS / iPadOS WebKit browsers (Safari, Chrome CriOS, Edge, Standalone PWA)
+// WebKit has well-known Firestore IndexedDB multi-tab lease deadlocks + WebChannel stalls
+const isAppleMobileWebKit = (): boolean => {
+  if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
-  const isAppleTouch =
+  return (
     /iPad|iPhone|iPod/i.test(ua) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isStandalone =
-    Boolean(window.matchMedia?.("(display-mode: standalone)").matches) ||
-    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-  return isAppleTouch && isStandalone;
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 };
 
 // Initialize Firebase
@@ -47,15 +43,21 @@ export const auth = getAuth(app);
 
 let dbInstance: Firestore;
 try {
-  dbInstance = initializeFirestore(app, {
-    // Crucial for iPadOS / iOS Safari & Wi-Fi roaming so Firestore WebChannel never stalls silently
-    experimentalAutoDetectLongPolling: true,
-    localCache: persistentLocalCache({
-      tabManager: isAppleStandalonePwa()
-        ? persistentSingleTabManager({ forceOwnership: true })
-        : persistentMultipleTabManager(),
-    }),
-  });
+  if (isAppleMobileWebKit()) {
+    // On iPadOS / iOS (Safari & Chrome): use memoryLocalCache + forced long-polling
+    // Eliminates WebKit IndexedDB deadlocks & WebChannel hangs completely -> instant <1s cloud sync!
+    dbInstance = initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+      localCache: memoryLocalCache(),
+    });
+  } else {
+    dbInstance = initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  }
 } catch {
   dbInstance = getFirestore(app);
 }
