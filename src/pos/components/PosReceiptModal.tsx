@@ -15,11 +15,13 @@ import { formatReceiptProductName } from '../utils/posNameUtils';
 import {
   disconnectDirectPrinter,
   getConnectedDirectPrinter,
+  getSavedPrinterPref,
   isWebBluetoothSupported,
   isWebUsbSupported,
   printEscPosViaBluetooth,
   printEscPosViaUsb,
   renderSaleReceiptToEscPos,
+  trySilentReconnectDirectPrinter,
 } from '../utils/directThermalPrinter';
 import type { PosSale } from '../types';
 
@@ -117,9 +119,27 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
     name: string;
   }>(() => getConnectedDirectPrinter());
 
+  // Silently auto-reconnect to any previously authorized USB / BLE printer on open
+  useEffect(() => {
+    if (!sale) return;
+    let active = true;
+    void trySilentReconnectDirectPrinter().then((res) => {
+      if (active && res.type) {
+        setConnectedPrinter(res);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [sale]);
+
   const copied = sale ? copiedSaleId === sale.id : false;
   const btSupported = isWebBluetoothSupported();
   const usbSupported = isWebUsbSupported();
+  const preferredTransport: 'bluetooth' | 'usb' =
+    connectedPrinter.type ||
+    getSavedPrinterPref()?.type ||
+    (btSupported ? 'bluetooth' : 'usb');
 
   const handleDirectPrint = useCallback(
     async (
@@ -130,6 +150,13 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
       setIsDirectPrinting(true);
       setDirectStatus(null);
       try {
+        if (!forcePickNew && !getConnectedDirectPrinter().type) {
+          const auto = await trySilentReconnectDirectPrinter();
+          if (auto.type) {
+            setConnectedPrinter(auto);
+            transport = auto.type;
+          }
+        }
         const escPosBytes = await renderSaleReceiptToEscPos(sale);
         const name =
           transport === 'bluetooth'
@@ -138,7 +165,7 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
         setConnectedPrinter(getConnectedDirectPrinter());
         setDirectStatus({
           type: 'ok',
-          text: `พิมพ์ตรงออก "${name}" เรียบร้อย (ไร้ลายน้ำ)`,
+          text: `พิมพ์ใบเสร็จออก "${name}" เรียบร้อย (ไร้ลายน้ำ)`,
         });
       } catch (err) {
         const msg =
@@ -186,12 +213,15 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
     if (autoPrintedSaleIdRef.current === sale.id) return;
     autoPrintedSaleIdRef.current = sale.id;
     const t = window.setTimeout(() => {
-      const current = getConnectedDirectPrinter();
-      if (current.type) {
-        void handleDirectPrint(current.type, false);
-      } else {
-        triggerThermalPrint();
-      }
+      void (async () => {
+        const current = await trySilentReconnectDirectPrinter();
+        if (current.type) {
+          setConnectedPrinter(current);
+          await handleDirectPrint(current.type, false);
+        } else {
+          triggerThermalPrint();
+        }
+      })();
     }, 260);
     return () => window.clearTimeout(t);
   }, [sale, autoPrint, handleDirectPrint, triggerThermalPrint]);
@@ -424,70 +454,73 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
           </div>
         </div>
 
-        {/* Direct ESC/POS Print Section — ZERO RawBT, ZERO Watermark, 100% Free Forever */}
+        {/* Primary 1-Tap Direct Thermal Print (Auto-reconnects silently • Zero RawBT • Zero Watermark) */}
         <div className="rounded-2xl bg-white border border-black/[0.08] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-bold text-[#1d1d1f]">
-              พิมพ์ตรงเข้าเครื่องพิมพ์ (ฟรี • ไม่มีลายน้ำ)
-            </span>
-            {connectedPrinter.type && (
-              <button
-                type="button"
-                onClick={() => void handleDisconnectPrinter()}
-                className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#667085] hover:text-[#b4232c] cursor-pointer"
-                title="ตัดการเชื่อมต่อเครื่องพิมพ์เพื่อเปลี่ยนเครื่อง"
-              >
-                <Unplug className="w-3 h-3" />
-                <span>เปลี่ยนเครื่อง</span>
-              </button>
+          <button
+            type="button"
+            disabled={isDirectPrinting || (!btSupported && !usbSupported)}
+            onClick={() => void handleDirectPrint(preferredTransport, false)}
+            className="w-full h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 shadow-xs transition-all"
+          >
+            {isDirectPrinting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Printer className="w-4 h-4" />
             )}
-          </div>
+            <span>
+              {isDirectPrinting
+                ? 'กำลังพิมพ์ใบเสร็จ...'
+                : 'พิมพ์ใบเสร็จทันที (ไร้ลายน้ำ)'}
+            </span>
+          </button>
 
-          {connectedPrinter.type && (
-            <div className="flex items-center gap-1.5 text-[11px] text-[#15803D] bg-[#ECFDF3] border border-[#BBF7D0] px-2.5 py-1 rounded-full">
-              <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
-              <span className="truncate font-semibold">
-                เชื่อมต่อแล้ว: {connectedPrinter.name}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            {connectedPrinter.type ? (
+              <span className="inline-flex items-center gap-1.5 text-[#15803D] font-semibold truncate">
+                <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
+                <span className="truncate">{connectedPrinter.name}</span>
               </span>
+            ) : (
+              <span className="text-[#667085]">
+                กดพิมพ์ได้เลย (จำเครื่องพิมพ์อัตโนมัติ)
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {btSupported && (
+                <button
+                  type="button"
+                  disabled={isDirectPrinting}
+                  onClick={() => void handleDirectPrint('bluetooth', true)}
+                  className="h-6 px-2 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="เลือก/เปลี่ยนเครื่องพิมพ์ Bluetooth"
+                >
+                  <Bluetooth className="w-3 h-3" />
+                  <span>BT</span>
+                </button>
+              )}
+              {usbSupported && (
+                <button
+                  type="button"
+                  disabled={isDirectPrinting}
+                  onClick={() => void handleDirectPrint('usb', true)}
+                  className="h-6 px-2 rounded-full bg-[#E6FCF5] hover:bg-[#C3FAE8] text-[#0F766E] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="เลือก/เปลี่ยนเครื่องพิมพ์สาย USB"
+                >
+                  <Usb className="w-3 h-3" />
+                  <span>USB</span>
+                </button>
+              )}
+              {connectedPrinter.type && (
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnectPrinter()}
+                  className="h-6 px-2 rounded-full bg-[#F2F4F7] hover:bg-[#FEE2E2] text-[#667085] hover:text-[#B91C1C] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                  title="ตัดการเชื่อมต่อเครื่องพิมพ์"
+                >
+                  <Unplug className="w-3 h-3" />
+                </button>
+              )}
             </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={isDirectPrinting || !btSupported}
-              onClick={() => void handleDirectPrint('bluetooth', false)}
-              className="h-10 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
-              title="พิมพ์ตรงผ่าน Bluetooth (BLE) ไม่ต้องผ่าน RawBT"
-            >
-              {isDirectPrinting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Bluetooth className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {connectedPrinter.type === 'bluetooth'
-                  ? 'พิมพ์ Bluetooth'
-                  : 'ต่อ Bluetooth'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isDirectPrinting || !usbSupported}
-              onClick={() => void handleDirectPrint('usb', false)}
-              className="h-10 px-3 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shadow-2xs"
-              title="พิมพ์ตรงผ่านสาย USB / USB-C OTG ไม่ต้องผ่าน RawBT"
-            >
-              {isDirectPrinting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Usb className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {connectedPrinter.type === 'usb' ? 'พิมพ์ USB ตรง' : 'ต่อสาย USB'}
-              </span>
-            </button>
           </div>
 
           {directStatus && (

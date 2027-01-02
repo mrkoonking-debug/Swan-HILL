@@ -34,6 +34,7 @@ interface WebBluetoothLike {
     acceptAllDevices?: boolean;
     optionalServices?: Array<string | number>;
   }) => Promise<BleDeviceLike>;
+  getDevices?: () => Promise<BleDeviceLike[]>;
 }
 
 interface UsbEndpointLike {
@@ -95,6 +96,32 @@ const THERMAL_BLE_SERVICES: Array<string | number> = [
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
 ];
 
+const PRINTER_PREF_KEY = 'swanhill_pos_direct_printer_v1';
+
+interface SavedPrinterPref {
+  type: 'bluetooth' | 'usb';
+  id?: string;
+  name?: string;
+}
+
+const loadPrinterPref = (): SavedPrinterPref | null => {
+  try {
+    const raw = localStorage.getItem(PRINTER_PREF_KEY);
+    return raw ? (JSON.parse(raw) as SavedPrinterPref) : null;
+  } catch {
+    return null;
+  }
+};
+
+const savePrinterPref = (pref: SavedPrinterPref | null) => {
+  try {
+    if (!pref) localStorage.removeItem(PRINTER_PREF_KEY);
+    else localStorage.setItem(PRINTER_PREF_KEY, JSON.stringify(pref));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 let cachedBleDevice: BleDeviceLike | null = null;
 let cachedBleChar: BleCharacteristicLike | null = null;
 let cachedUsbDevice: UsbDeviceLike | null = null;
@@ -139,7 +166,11 @@ export const getConnectedDirectPrinter = (): {
   return { type: null, name: '' };
 };
 
+export const getSavedPrinterPref = (): SavedPrinterPref | null =>
+  loadPrinterPref();
+
 export const disconnectDirectPrinter = async (): Promise<void> => {
+  savePrinterPref(null);
   try {
     if (cachedBleDevice?.gatt?.connected) {
       cachedBleDevice.gatt.disconnect();
@@ -512,7 +543,75 @@ export const connectBluetoothThermalPrinter = async (): Promise<string> => {
   const char = await findWritableBleCharacteristic(server);
   cachedBleDevice = device;
   cachedBleChar = char;
-  return device.name || 'เครื่องพิมพ์ Bluetooth';
+  const displayName = device.name || 'เครื่องพิมพ์ Bluetooth';
+  savePrinterPref({ type: 'bluetooth', id: device.id, name: displayName });
+  return displayName;
+};
+
+/**
+ * Silently auto-reconnect to a previously authorized USB or BLE printer without any popup.
+ */
+export const trySilentReconnectDirectPrinter = async (): Promise<{
+  type: 'bluetooth' | 'usb' | null;
+  name: string;
+}> => {
+  const existing = getConnectedDirectPrinter();
+  if (existing.type) return existing;
+
+  const pref = loadPrinterPref();
+
+  // 1. Try previously granted USB printer (Chrome remembers USB permissions across reloads!)
+  const usb = getNavigatorUsb();
+  if (usb && (!pref || pref.type === 'usb')) {
+    try {
+      const devices = await usb.getDevices();
+      const target =
+        devices.find(
+          (d) =>
+            !pref?.name ||
+            d.productName === pref.name ||
+            d.manufacturerName === pref.name
+        ) || devices[0];
+      if (target) {
+        const ep = await claimUsbPrinterEndpoint(target);
+        cachedUsbDevice = target;
+        cachedUsbEndpoint = ep;
+        const name =
+          target.productName || target.manufacturerName || 'เครื่องพิมพ์ USB';
+        savePrinterPref({ type: 'usb', name });
+        return { type: 'usb', name };
+      }
+    } catch {
+      // Fall through to BLE check
+    }
+  }
+
+  // 2. Try previously granted BLE printer (when Chrome supports bluetooth.getDevices())
+  const bt = getNavigatorBluetooth();
+  if (bt?.getDevices && (!pref || pref.type === 'bluetooth')) {
+    try {
+      const devices = await bt.getDevices();
+      const target =
+        devices.find(
+          (d) =>
+            (pref?.id && d.id === pref.id) ||
+            (pref?.name && d.name === pref.name)
+        ) || devices[0];
+      if (target?.gatt) {
+        const server = await target.gatt.connect();
+        const char = await findWritableBleCharacteristic(server);
+        cachedBleDevice = target;
+        cachedBleChar = char;
+        const name = target.name || 'เครื่องพิมพ์ Bluetooth';
+        savePrinterPref({ type: 'bluetooth', id: target.id, name });
+        return { type: 'bluetooth', name };
+      }
+    } catch {
+      // Silent reconnect unavailable — user can tap once to connect
+    }
+  }
+
+  return { type: null, name: '' };
 };
 
 export const printEscPosViaBluetooth = async (
@@ -612,7 +711,10 @@ export const connectUsbThermalPrinter = async (): Promise<string> => {
   const ep = await claimUsbPrinterEndpoint(device);
   cachedUsbDevice = device;
   cachedUsbEndpoint = ep;
-  return device.productName || device.manufacturerName || 'เครื่องพิมพ์ USB';
+  const displayName =
+    device.productName || device.manufacturerName || 'เครื่องพิมพ์ USB';
+  savePrinterPref({ type: 'usb', name: displayName });
+  return displayName;
 };
 
 export const printEscPosViaUsb = async (
