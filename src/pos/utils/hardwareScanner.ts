@@ -152,6 +152,8 @@ const isUserEditableElement = (el: Element | null): boolean => {
   return (el as HTMLElement).isContentEditable === true;
 };
 
+let sharedScannerAudioCtx: AudioContext | null = null;
+
 const playQuickScannerBeep = () => {
   try {
     const AudioCtx =
@@ -159,19 +161,24 @@ const playQuickScannerBeep = () => {
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedScannerAudioCtx || sharedScannerAudioCtx.state === 'closed') {
+      sharedScannerAudioCtx = new AudioCtx();
+    }
+    const ctx = sharedScannerAudioCtx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.value = 1480;
-    gain.gain.value = 0.08;
+    osc.frequency.setValueAtTime(1680, now);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.075);
-    window.setTimeout(() => {
-      void ctx.close();
-    }, 180);
+    osc.start(now);
+    osc.stop(now + 0.06);
   } catch {
     // Ignore audio errors
   }
@@ -359,7 +366,7 @@ export const useHardwareBarcodeScanner = ({
         emitCode(cleaned);
         return;
       }
-      // If scanner doesn't emit keydown digits (pure Android IME) AND ends without Enter after 280ms
+      // If scanner doesn't emit keydown digits (pure Android IME) AND ends without Enter after 140ms
       sinkIdleTimer = window.setTimeout(() => {
         if (globalBuf.length === 0 && sink.value.trim().length >= 6) {
           const cleaned = normalizeThaiBarcodeInput(sink.value);
@@ -368,7 +375,7 @@ export const useHardwareBarcodeScanner = ({
             emitCode(cleaned);
           }
         }
-      }, 320);
+      }, 140);
     };
 
     window.addEventListener('keydown', handleKeyDown, true);

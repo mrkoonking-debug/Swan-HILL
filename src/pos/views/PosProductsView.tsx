@@ -33,7 +33,10 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosCsvImportModal } from '../components/PosCsvImportModal';
 import { PosCameraScanner } from '../components/PosCameraScanner';
-import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
+import {
+  PosDynamicCapsule,
+  type PosCapsuleToast,
+} from '../components/PosDynamicCapsule';
 import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   cleanPriceFromCatalogName,
@@ -327,7 +330,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [isMigratingPersonalCat, setIsMigratingPersonalCat] = useState(false);
   const [isMigratingSnackUnit, setIsMigratingSnackUnit] = useState(false);
   const [isCleaningPriceNames, setIsCleaningPriceNames] = useState(false);
-  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [toast, setToast] = useState<PosCapsuleToast | null>(null);
+  const toastSeqRef = useRef(0);
 
   // Add/Edit form state
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -430,11 +434,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    setToast({ type, text });
+    toastSeqRef.current += 1;
+    setToast({ type, text, id: toastSeqRef.current });
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 3200);
+    }, 2800);
   };
 
   const activeProducts = useMemo(

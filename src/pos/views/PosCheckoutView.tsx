@@ -26,7 +26,11 @@ import {
 } from 'lucide-react';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
-import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
+import {
+  PosDynamicCapsule,
+  type PosCapsuleToast,
+} from '../components/PosDynamicCapsule';
+import { formatReceiptProductName } from '../utils/posNameUtils';
 import {
   normalizeThaiBarcodeInput,
   useHardwareBarcodeScanner,
@@ -278,18 +282,20 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Toast
-  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [toast, setToast] = useState<PosCapsuleToast | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(0);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    setToast({ type, text });
+    toastSeqRef.current += 1;
+    setToast({ type, text, id: toastSeqRef.current });
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 3000);
+    }, 2600);
   };
 
   const toggleAutoPrint = () => {
@@ -809,11 +815,19 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       openQuickSetPrice(matched, true);
       return { found: true, label: `ตั้งราคาครั้งแรก: ${matched.name}` };
     }
+    const existingQty =
+      cart.find((e) => e.product.id === matched.id)?.qty ?? 0;
+    const nextQty = round2(existingQty + 1);
+    const shortName = formatReceiptProductName(matched.name);
     addProductToCart(matched, 1);
-    showToast('ok', `สแกนแล้ว • ${matched.name} • ฿${formatMoney(matched.price)}`);
+    const label =
+      nextQty > 1
+        ? `${shortName} ×${nextQty} • ฿${formatMoney(round2(matched.price * nextQty))}`
+        : `${shortName} • ฿${formatMoney(matched.price)}`;
+    showToast('ok', label);
     return {
       found: true,
-      label: `${matched.name} • ฿${formatMoney(matched.price)}`,
+      label,
     };
   };
 
@@ -892,8 +906,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     onScan: (code) => {
       setScanInput('');
       const res = handleBarcodeLookupAndAdd(code);
-      if (res.found && !res.label.startsWith('ตั้งราคา')) {
-        showToast('ok', `สแกนแล้ว • ${res.label}`);
+      if (res.found && res.label.includes('ยกแพ็ก')) {
+        showToast('ok', res.label);
       }
     },
   });
