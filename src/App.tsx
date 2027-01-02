@@ -1169,23 +1169,31 @@ export function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-white font-['Prompt'] relative overflow-hidden select-none">
-        {/* Ambient Radial Luxury Glow */}
-        <div className="absolute w-80 h-80 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
-
-        <div className="text-center space-y-4 relative z-10 px-4 flex flex-col items-center">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-xl shadow-emerald-500/20 border-2 border-emerald-500/40 bg-slate-900 p-1 animate-pulse">
-            <img src="/pwa-192x192.png" alt="Swan HILL Logo" className="w-full h-full object-cover rounded-xl" />
-          </div>
-          <div>
-            <img src="/swan-hill-white.png" alt="Swan HILL" className="h-7 mx-auto object-contain drop-shadow-md mb-1.5" />
-            <p className="text-[10px] font-extrabold text-emerald-400 tracking-widest uppercase">RESORT MANAGEMENT SYSTEM</p>
-          </div>
-          <div className="flex items-center justify-center gap-2 pt-2">
-            <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
-            <p className="text-xs font-medium text-slate-400">กำลังเชื่อมต่อฐานข้อมูล Swan HILL...</p>
-          </div>
+      <div className="min-h-[100dvh] bg-[#fbfbfd] flex flex-col items-center justify-center text-[#1d1d1f] font-['Prompt'] px-6 text-center select-none">
+        <img
+          src="/swan-hill-dark.png"
+          alt="Swan HILL"
+          className="h-[38px] object-contain mb-5"
+        />
+        <div className="w-[196px] h-[5px] rounded-full bg-[#1d1d1f]/[0.08] overflow-hidden mb-3">
+          <div
+            className="h-full rounded-full bg-[#1d1d1f]"
+            style={{
+              width: '94%',
+              transformOrigin: 'left center',
+              animation: 'swanBootBar2 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+            }}
+          />
         </div>
+        <p className="text-xs font-medium text-[#86868b] tracking-[0.01em]">
+          กำลังเชื่อมต่อข้อมูล...
+        </p>
+        <style>{`
+          @keyframes swanBootBar2 {
+            0% { transform: scaleX(0.65); }
+            100% { transform: scaleX(1); }
+          }
+        `}</style>
       </div>
     );
   }
