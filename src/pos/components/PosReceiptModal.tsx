@@ -80,14 +80,14 @@ const buildReceiptText = (sale: PosSale): string => {
   lines.push(`ยอดสุทธิ: ฿${formatMoney(sale.totalAmount)}`);
 
   if (sale.paymentMethod === 'cash') {
-    lines.push('ชำระ: เงินสด');
+    lines.push('ชำระด้วย: เงินสด');
     lines.push(`รับเงิน: ฿${formatMoney(sale.cashReceived ?? sale.totalAmount)}`);
     lines.push(`เงินทอน: ฿${formatMoney(sale.cashChange ?? 0)}`);
   } else if (sale.paymentMethod === 'transfer') {
-    lines.push('ชำระ: โอนเงิน');
+    lines.push('ชำระด้วย: เงินโอน');
   } else {
-    lines.push('ชำระ: ลงบิล / ค้างชำระ');
-    lines.push(`ลูกหนี้: ${sale.debtorName || '-'}`);
+    lines.push('ชำระด้วย: ติดบิล / ค้างชำระ');
+    lines.push(`ผู้ติดบิล: ${sale.debtorName || '-'}`);
     if (sale.debtorBalanceAfter !== undefined) {
       lines.push(`ยอดค้างสะสม: ฿${formatMoney(sale.debtorBalanceAfter)}`);
     }
@@ -280,14 +280,31 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
         className="w-full max-w-sm bg-[#f5f5f7] rounded-[28px] border border-black/[0.08] p-4 shadow-2xl space-y-3 my-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-1">
-          <span className="text-sm font-semibold text-[#1d1d1f]">
-            ใบเสร็จ {sale.receiptNo}
-          </span>
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm font-semibold text-[#1d1d1f] truncate">
+              ใบเสร็จ {sale.receiptNo}
+            </span>
+            <span
+              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
+                sale.paymentMethod === 'cash'
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : sale.paymentMethod === 'transfer'
+                  ? 'bg-[#DBEAFE] text-[#1D4ED8]'
+                  : 'bg-[#FEF3C7] text-[#B45309]'
+              }`}
+            >
+              {sale.paymentMethod === 'cash'
+                ? 'เงินสด'
+                : sale.paymentMethod === 'transfer'
+                ? 'เงินโอน'
+                : 'ติดบิล'}
+            </span>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white hover:bg-black/[0.06] flex items-center justify-center text-[#6e6e73] cursor-pointer"
+            className="w-8 h-8 rounded-full bg-white hover:bg-black/[0.06] flex items-center justify-center text-[#6e6e73] cursor-pointer shrink-0"
             aria-label="ปิด"
           >
             <X className="w-4 h-4" />
@@ -395,17 +412,23 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
 
             <div className="border-t border-dashed border-black/60 my-2" />
 
-            {/* Payment details */}
-            <div className="space-y-0.5 text-[11px]">
+            {/* Payment details — prominent boxed badge so payment method is unmistakable */}
+            <div className="space-y-1 text-[11px]">
+              <div className="border-[1.5px] border-black rounded-md px-2 py-1 text-center font-bold text-[12px]">
+                {sale.paymentMethod === 'cash'
+                  ? 'ชำระด้วย: เงินสด'
+                  : sale.paymentMethod === 'transfer'
+                  ? 'ชำระด้วย: เงินโอน'
+                  : 'ชำระด้วย: ติดบิล / ค้างชำระ'}
+              </div>
+
               {sale.paymentMethod === 'cash' && (
                 <>
-                  <div className="flex justify-between">
-                    <span>วิธีชำระเงิน</span>
-                    <span className="font-medium">เงินสด</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>รับเงิน</span>
-                    <span>฿{formatMoney(sale.cashReceived ?? sale.totalAmount)}</span>
+                  <div className="flex justify-between pt-0.5">
+                    <span>รับเงินสด</span>
+                    <span className="font-semibold">
+                      ฿{formatMoney(sale.cashReceived ?? sale.totalAmount)}
+                    </span>
                   </div>
                   <div className="flex justify-between font-bold text-[12px]">
                     <span>เงินทอน</span>
@@ -415,26 +438,24 @@ export const PosReceiptModal: React.FC<PosReceiptModalProps> = ({
               )}
 
               {sale.paymentMethod === 'transfer' && (
-                <div className="flex justify-between">
-                  <span>วิธีชำระเงิน</span>
-                  <span className="font-medium">โอนเงิน</span>
+                <div className="flex justify-between pt-0.5">
+                  <span>ยอดโอนชำระ</span>
+                  <span className="font-bold">
+                    ฿{formatMoney(sale.totalAmount)}
+                  </span>
                 </div>
               )}
 
               {sale.paymentMethod === 'credit' && (
                 <>
-                  <div className="flex justify-between">
-                    <span>วิธีชำระเงิน</span>
-                    <span className="font-bold">ลงบิล / ค้างชำระ</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>ลูกหนี้</span>
-                    <span className="font-medium text-right break-words">
+                  <div className="flex justify-between gap-2 pt-0.5">
+                    <span>ผู้ติดบิล</span>
+                    <span className="font-bold text-right break-words">
                       {sale.debtorName || '-'}
                     </span>
                   </div>
                   {sale.debtorBalanceAfter !== undefined && (
-                    <div className="flex justify-between font-bold">
+                    <div className="flex justify-between font-bold text-[12px]">
                       <span>ยอดค้างสะสม</span>
                       <span>฿{formatMoney(sale.debtorBalanceAfter)}</span>
                     </div>

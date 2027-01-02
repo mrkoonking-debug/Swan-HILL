@@ -246,8 +246,8 @@ export const renderSaleReceiptToEscPos = async (
     }
   }
 
-  const WIDTH = 384; // Standard 58mm thermal printer printable width
-  const PAD_X = 8;
+  const WIDTH = 384; // Standard 58mm thermal printer printable width (203 DPI)
+  const PAD_X = 6;
   const INNER_W = WIDTH - PAD_X * 2;
   const FONT = "'Prompt', 'Noto Sans Thai', 'Sarabun', sans-serif";
 
@@ -260,13 +260,13 @@ export const renderSaleReceiptToEscPos = async (
 
   type DrawOp = (ctx: CanvasRenderingContext2D) => void;
   const ops: DrawOp[] = [];
-  let y = 14;
+  let y = 8;
 
   const pushCenter = (
     text: string,
     size: number,
-    weight: '400' | '600' | '700',
-    gapAfter = 6
+    weight: '600' | '700' | '800',
+    gapAfter = 4
   ) => {
     const curY = y;
     ops.push((ctx) => {
@@ -283,8 +283,8 @@ export const renderSaleReceiptToEscPos = async (
     left: string,
     right: string,
     size: number,
-    weight: '400' | '600' | '700' = '400',
-    gapAfter = 6
+    weight: '600' | '700' | '800' = '600',
+    gapAfter = 4
   ) => {
     const curY = y;
     ops.push((ctx) => {
@@ -302,8 +302,8 @@ export const renderSaleReceiptToEscPos = async (
   const pushLeftWrapped = (
     text: string,
     size: number,
-    weight: '400' | '600' | '700' = '600',
-    gapAfter = 4
+    weight: '600' | '700' | '800' = '700',
+    gapAfter = 3
   ) => {
     mctx.font = `${weight} ${size}px ${FONT}`;
     const wrapped = wrapCanvasText(mctx, text, INNER_W);
@@ -316,43 +316,43 @@ export const renderSaleReceiptToEscPos = async (
         ctx.fillStyle = '#000000';
         ctx.fillText(line, PAD_X, curY);
       });
-      y += size + (idx === wrapped.length - 1 ? gapAfter : 4);
+      y += size + (idx === wrapped.length - 1 ? gapAfter : 3);
     });
   };
 
   const pushDivider = () => {
-    y += 4;
+    y += 3;
     const curY = y;
     ops.push((ctx) => {
       ctx.save();
       ctx.strokeStyle = '#000000';
       ctx.lineWidth = 2;
-      ctx.setLineDash([6, 4]);
+      ctx.setLineDash([8, 4]);
       ctx.beginPath();
       ctx.moveTo(PAD_X, curY);
       ctx.lineTo(WIDTH - PAD_X, curY);
       ctx.stroke();
       ctx.restore();
     });
-    y += 12;
+    y += 9;
   };
 
-  // Header
-  pushCenter('SWAN HILL MINIMART', 24, '700', 6);
-  pushCenter('บ้านพัก Swan HILL • สระบุรี', 18, '400', 4);
-  pushCenter('ใบเสร็จรับเงิน / อย่างย่อ', 17, '400', 6);
+  // Header (bold crisp strokes so zero dots break on 203-DPI thermal heads)
+  pushCenter('SWAN HILL MINIMART', 26, '800', 4);
+  pushCenter('บ้านพัก Swan HILL • สระบุรี', 19, '600', 2);
+  pushCenter('ใบเสร็จรับเงิน / อย่างย่อ', 18, '600', 4);
   pushDivider();
 
   // Meta
-  pushRow('เลขที่บิล', sale.receiptNo, 17, '600', 5);
-  pushRow('วัน/เวลา', formatThaiDateTime(sale.createdAt), 17, '400', 5);
-  pushRow('พนักงาน', sale.cashierName || '-', 17, '400', 6);
+  pushRow('เลขที่บิล', sale.receiptNo, 18, '600', 4);
+  pushRow('วัน/เวลา', formatThaiDateTime(sale.createdAt), 18, '600', 4);
+  pushRow('พนักงาน', sale.cashierName || '-', 18, '600', 4);
 
   if (sale.status === 'voided') {
     y += 2;
-    pushCenter('*** ยกเลิกบิลแล้ว (VOIDED) ***', 18, '700', 4);
+    pushCenter('*** ยกเลิกบิลแล้ว (VOIDED) ***', 19, '800', 3);
     if (sale.voidReason) {
-      pushCenter(`เหตุผล: ${sale.voidReason}`, 16, '400', 4);
+      pushCenter(`เหตุผล: ${sale.voidReason}`, 17, '600', 3);
     }
   }
 
@@ -360,57 +360,76 @@ export const renderSaleReceiptToEscPos = async (
 
   // Items
   sale.items.forEach((item) => {
-    pushLeftWrapped(formatReceiptProductName(item.name), 19, '600', 3);
+    pushLeftWrapped(formatReceiptProductName(item.name), 21, '700', 2);
     pushRow(
       `  ${item.qty} x ฿${formatMoney(item.price)}`,
       `฿${formatMoney(item.subtotal)}`,
-      18,
-      '400',
-      8
+      20,
+      '600',
+      6
     );
   });
 
   pushDivider();
 
   // Totals
-  pushRow('จำนวนชิ้นรวม', `${sale.totalItems} ชิ้น`, 18, '400', 6);
+  pushRow('จำนวนชิ้นรวม', `${sale.totalItems} ชิ้น`, 19, '600', 4);
   if ((sale.discountAmount || 0) > 0) {
     pushRow(
       'รวมก่อนลด',
       `฿${formatMoney(sale.totalAmount + (sale.discountAmount || 0))}`,
-      18,
-      '400',
-      5
+      19,
+      '600',
+      4
     );
-    pushRow('ส่วนลด', `-฿${formatMoney(sale.discountAmount || 0)}`, 18, '600', 6);
+    pushRow('ส่วนลด', `-฿${formatMoney(sale.discountAmount || 0)}`, 19, '700', 4);
   }
-  pushRow('ยอดสุทธิ', `฿${formatMoney(sale.totalAmount)}`, 24, '700', 8);
+  pushRow('ยอดสุทธิ', `฿${formatMoney(sale.totalAmount)}`, 26, '800', 6);
 
   pushDivider();
 
-  // Payment
+  const pushPaymentBanner = (label: string) => {
+    const boxY = y;
+    const boxH = 38;
+    ops.push((ctx) => {
+      ctx.save();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(PAD_X, boxY, INNER_W, boxH);
+      ctx.font = `800 21px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#000000';
+      ctx.fillText(label, WIDTH / 2, boxY + boxH / 2 + 1);
+      ctx.restore();
+    });
+    y += boxH + 8;
+  };
+
+  // Payment (framed bold banner so cash / transfer / credit stands out instantly)
   if (sale.paymentMethod === 'cash') {
-    pushRow('วิธีชำระเงิน', 'เงินสด', 18, '600', 5);
+    pushPaymentBanner('ชำระด้วย: เงินสด');
     pushRow(
-      'รับเงิน',
+      'รับเงินสด',
       `฿${formatMoney(sale.cashReceived ?? sale.totalAmount)}`,
-      18,
-      '400',
-      5
+      19,
+      '600',
+      4
     );
-    pushRow('เงินทอน', `฿${formatMoney(sale.cashChange ?? 0)}`, 20, '700', 6);
+    pushRow('เงินทอน', `฿${formatMoney(sale.cashChange ?? 0)}`, 21, '800', 4);
   } else if (sale.paymentMethod === 'transfer') {
-    pushRow('วิธีชำระเงิน', 'โอนเงิน', 18, '600', 6);
+    pushPaymentBanner('ชำระด้วย: เงินโอน');
+    pushRow('ยอดโอนชำระ', `฿${formatMoney(sale.totalAmount)}`, 20, '700', 4);
   } else {
-    pushRow('วิธีชำระเงิน', 'ลงบิล / ค้างชำระ', 18, '700', 5);
-    pushRow('ลูกหนี้', sale.debtorName || '-', 18, '600', 5);
+    pushPaymentBanner('ชำระด้วย: ติดบิล / ค้างชำระ');
+    pushRow('ผู้ติดบิล', sale.debtorName || '-', 20, '700', 4);
     if (sale.debtorBalanceAfter !== undefined) {
       pushRow(
         'ยอดค้างสะสม',
         `฿${formatMoney(sale.debtorBalanceAfter)}`,
-        19,
-        '700',
-        6
+        21,
+        '800',
+        4
       );
     }
   }
@@ -418,8 +437,8 @@ export const renderSaleReceiptToEscPos = async (
   pushDivider();
 
   // Footer (100% clean — NO watermark!)
-  pushCenter('ขอบคุณที่ใช้บริการครับ', 19, '600', 4);
-  pushCenter('โปรดเก็บใบเสร็จไว้เป็นหลักฐาน', 16, '400', 18);
+  pushCenter('ขอบคุณที่ใช้บริการครับ', 20, '700', 3);
+  pushCenter('โปรดเก็บใบเสร็จไว้เป็นหลักฐาน', 17, '600', 10);
 
   const totalHeight = Math.max(64, Math.ceil(y));
   const canvas = document.createElement('canvas');
@@ -434,7 +453,7 @@ export const renderSaleReceiptToEscPos = async (
 
   const imgData = ctx.getImageData(0, 0, WIDTH, totalHeight).data;
   const bytesPerRow = WIDTH / 8; // 48 bytes per raster row
-  const STRIP_HEIGHT = 200; // Slice tall receipts into safe 200px strips for low-RAM printers
+  const STRIP_HEIGHT = 250; // Fewer raster headers = faster BLE transfer
   const chunks: Uint8Array[] = [];
 
   // ESC @ (Initialize printer)
@@ -465,7 +484,8 @@ export const renderSaleReceiptToEscPos = async (
           const g = imgData[idx + 1];
           const b = imgData[idx + 2];
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          if (lum < 175) {
+          // Higher threshold (220) captures thin anti-aliased Thai vowels & marks solidly with zero gaps!
+          if (lum < 220) {
             byte |= 1 << (7 - bit);
           }
         }
@@ -632,8 +652,11 @@ export const printEscPosViaBluetooth = async (
   }
 
   const ch = cachedBleChar;
+  const useNoResp = Boolean(
+    ch.properties?.writeWithoutResponse && ch.writeValueWithoutResponse
+  );
   const writeChunk = async (slice: Uint8Array) => {
-    if (ch.properties?.writeWithoutResponse && ch.writeValueWithoutResponse) {
+    if (useNoResp && ch.writeValueWithoutResponse) {
       await ch.writeValueWithoutResponse(slice);
     } else if (ch.writeValue) {
       await ch.writeValue(slice);
@@ -642,19 +665,32 @@ export const printEscPosViaBluetooth = async (
     }
   };
 
-  // Start with 100-byte BLE chunks for speed; auto-fallback to 20-byte standard BLE MTU if rejected
-  let chunkSize = 100;
+  // Adaptive high-speed BLE MTU sizing: starts at 240 bytes -> steps down cleanly only if printer MTU rejects
+  const CHUNK_LADDER = [240, 180, 120, 64, 20];
+  let ladderIdx = 0;
   let offset = 0;
+  let packetsSinceYield = 0;
+
   while (offset < bytes.length) {
+    const chunkSize = CHUNK_LADDER[ladderIdx];
     const end = Math.min(offset + chunkSize, bytes.length);
     const slice = bytes.slice(offset, end);
     try {
       await writeChunk(slice);
       offset = end;
-      await sleep(chunkSize > 40 ? 12 : 8);
+      packetsSinceYield += 1;
+      // Only pause briefly on writeWithoutResponse (writeValue already waits for BLE ACK)
+      if (useNoResp) {
+        if (chunkSize >= 120) {
+          await sleep(5);
+        } else if (packetsSinceYield >= 4) {
+          packetsSinceYield = 0;
+          await sleep(4);
+        }
+      }
     } catch (err) {
-      if (chunkSize > 20) {
-        chunkSize = 20;
+      if (ladderIdx < CHUNK_LADDER.length - 1) {
+        ladderIdx += 1;
         continue;
       }
       throw err;

@@ -987,11 +987,21 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
       setApprovedOverLimitKey(null);
       setReceiptAutoPrint(autoPrint);
       setReceiptSale(sale);
+      const paymentSummary =
+        sale.paymentMethod === 'cash'
+          ? `ชำระเงินสด ฿${formatMoney(sale.totalAmount)}${
+              (sale.cashChange || 0) > 0
+                ? ` (ทอน ฿${formatMoney(sale.cashChange || 0)})`
+                : ''
+            }`
+          : sale.paymentMethod === 'transfer'
+          ? `ชำระเงินโอน ฿${formatMoney(sale.totalAmount)}`
+          : `ติดบิล "${sale.debtorName || 'ลูกหนี้'}" ฿${formatMoney(sale.totalAmount)}`;
       showToast(
         'ok',
         isOnline
-          ? `บันทึกบิล ${sale.receiptNo} เรียบร้อย`
-          : `บันทึกบิล ${sale.receiptNo} (Offline - รอซิงก์)`
+          ? `${paymentSummary} • ${sale.receiptNo}`
+          : `${paymentSummary} • ${sale.receiptNo} (Offline)`
       );
       window.setTimeout(() => scanInputRef.current?.focus(), 100);
     } catch (err) {
@@ -1216,21 +1226,21 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const paymentBadge = (method: PosPaymentMethod) => {
     if (method === 'cash') {
       return (
-        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
+        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
           เงินสด
         </span>
       );
     }
     if (method === 'transfer') {
       return (
-        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#e8f2ff] text-[#0057b8]">
-          โอน
+        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#e8f2ff] text-[#0057b8]">
+          เงินโอน
         </span>
       );
     }
     return (
-      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
-        ลงบิล
+      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#fff6e5] text-[#9a5b00]">
+        ติดบิล
       </span>
     );
   };
@@ -1606,7 +1616,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                     : 'text-[#475467] hover:text-[#1d1d1f]'
                 }`}
               >
-                โอน
+                เงินโอน
               </button>
               <button
                 type="button"
@@ -1617,7 +1627,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                     : 'text-[#475467] hover:text-[#1d1d1f]'
                 }`}
               >
-                ลงบิล
+                ติดบิล
               </button>
             </div>
 
@@ -1862,11 +1872,21 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   !isOverLimitApproved)
               }
               onClick={() => void handleCompleteSale()}
-              className="w-full h-14 rounded-full bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:bg-[#CBD5E1] disabled:text-[#64748B] disabled:cursor-not-allowed transition-all shadow-xs tabular-nums"
+              className={`w-full h-14 px-4 rounded-full active:scale-[0.985] text-white text-base font-bold cursor-pointer disabled:bg-[#CBD5E1] disabled:text-[#64748B] disabled:cursor-not-allowed transition-all shadow-xs tabular-nums truncate ${
+                paymentMethod === 'cash'
+                  ? 'bg-[#16A34A] hover:bg-[#15803D]'
+                  : paymentMethod === 'transfer'
+                  ? 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+                  : 'bg-[#D97706] hover:bg-[#B45309]'
+              }`}
             >
               {isSubmittingSale
                 ? 'กำลังบันทึกบิล...'
-                : `ยืนยันชำระเงิน • ฿${formatMoney(totalAmount)}`}
+                : paymentMethod === 'cash'
+                ? `ยืนยันรับเงินสด • ฿${formatMoney(totalAmount)}`
+                : paymentMethod === 'transfer'
+                ? `ยืนยันรับเงินโอน • ฿${formatMoney(totalAmount)}`
+                : `ยืนยันติดบิล${selectedDebtor ? ` (${selectedDebtor.name})` : ''} • ฿${formatMoney(totalAmount)}`}
             </button>
           </div>
 
