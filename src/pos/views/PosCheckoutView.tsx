@@ -330,6 +330,20 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
     });
   }, [quickProducts, quickCategoryFilter, quickSearch]);
 
+  const groupedQuickProducts = useMemo(() => {
+    const map = new Map<string, PosProduct[]>();
+    filteredQuickProducts.forEach((p) => {
+      const catName = p.category || 'อื่นๆ';
+      const arr = map.get(catName) || [];
+      arr.push(p);
+      map.set(catName, arr);
+    });
+    return Array.from(map.entries()).map(([category, items]) => ({
+      category,
+      items: [...items].sort((a, b) => a.name.localeCompare(b.name, 'th')),
+    }));
+  }, [filteredQuickProducts]);
+
   const unlinkedBarcodeProducts = useMemo(() => {
     const base = activeProducts.filter((p) => !p.barcode);
     const term = quickLinkSearch.trim().toLowerCase();
@@ -1322,8 +1336,8 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                 </span>
               </div>
 
-              {/* Category Filter + Quick Search when there are many quick items */}
-              {quickProducts.length > 6 && (
+              {/* Category Filter + Quick Search (always visible when there are quick items) */}
+              {quickProducts.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     <button
@@ -1358,7 +1372,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                       type="text"
                       value={quickSearch}
                       onChange={(e) => setQuickSearch(e.target.value)}
-                      placeholder="กรองปุ่มลัดเร็ว เช่น leo, coke, spy, โออิชิ..."
+                      placeholder="กรองปุ่มลัดเร็ว เช่น leo, coke, spy, เลย์, โออิชิ..."
                       className="w-full h-9 pl-9 pr-8 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-xs text-[#1d1d1f] outline-none"
                     />
                     {quickSearch && (
@@ -1383,54 +1397,73 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   ไม่พบปุ่มลัดที่ตรงกับคำค้นหา
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {filteredQuickProducts.map((p) => {
-                    const cat = getCategoryStyle(p.category);
+                <div className="space-y-4">
+                  {groupedQuickProducts.map((group) => {
+                    const groupStyle = getCategoryStyle(group.category);
                     return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          addOrPromptPrice(p, false);
-                        }}
-                        className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <span
-                              className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
-                            >
-                              {p.category}
-                            </span>
-                            {p.imageDataUrl && (
-                              <img
-                                src={p.imageDataUrl}
-                                alt={p.name}
-                                className="w-11 h-11 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
-                              />
-                            )}
-                          </div>
-                          <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug">
-                            {p.name}
-                          </p>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 tabular-nums">
-                          <span className="text-lg font-extrabold text-[#1d1d1f]">
-                            ฿{formatMoney(p.price)}
-                          </span>
+                      <div key={group.category} className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 px-0.5">
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                              p.stockQty <= 0
-                                ? 'bg-[#FEE2E2] text-[#B91C1C]'
-                                : p.stockQty <= 5
-                                ? 'bg-[#FEF3C7] text-[#92400E]'
-                                : 'bg-white/80 text-[#475467]'
-                            }`}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${groupStyle.badgeBg} ${groupStyle.badgeText}`}
                           >
-                            {p.stockQty} {p.unit}
+                            <span>{group.category}</span>
+                            <span className="opacity-75">({group.items.length})</span>
                           </span>
+                          <div className="flex-1 h-px bg-black/[0.06]" />
                         </div>
-                      </button>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          {group.items.map((p) => {
+                            const cat = getCategoryStyle(p.category);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  addOrPromptPrice(p, false);
+                                }}
+                                className={`p-3.5 rounded-2xl active:scale-[0.97] text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[118px] ${cat.cardBg}`}
+                              >
+                                <div className="space-y-1.5">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span
+                                      className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${cat.badgeBg} ${cat.badgeText}`}
+                                    >
+                                      {p.category}
+                                    </span>
+                                    {p.imageDataUrl && (
+                                      <img
+                                        src={p.imageDataUrl}
+                                        alt={p.name}
+                                        className="w-11 h-11 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
+                                      />
+                                    )}
+                                  </div>
+                                  <p className="text-[14px] font-bold text-[#1d1d1f] line-clamp-2 leading-snug">
+                                    {p.name}
+                                  </p>
+                                </div>
+                                <div className="flex items-center justify-between gap-1 tabular-nums">
+                                  <span className="text-lg font-extrabold text-[#1d1d1f]">
+                                    ฿{formatMoney(p.price)}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                      p.stockQty <= 0
+                                        ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                        : p.stockQty <= 5
+                                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                                        : 'bg-white/80 text-[#475467]'
+                                    }`}
+                                  >
+                                    {p.stockQty} {p.unit}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>

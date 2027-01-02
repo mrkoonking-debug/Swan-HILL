@@ -34,6 +34,7 @@ import { FRIDGE_LEGACY_TO_BILINGUAL } from '../data/fridgeCatalog78';
 import {
   batchRenamePosProducts,
   bulkDeleteOrArchivePosProducts,
+  bulkSetPosQuickItemFlag,
   deleteOrArchivePosProduct,
   receiveStockIn,
   round2,
@@ -99,6 +100,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<'list' | 'stock_in'>('list');
   const [search, setSearch] = useState('');
+  const [barcodeFilter, setBarcodeFilter] = useState<
+    'all' | 'no_barcode' | 'has_barcode' | 'no_price'
+  >('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [isUpdatingBulkQuick, setIsUpdatingBulkQuick] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add/Edit form state
@@ -214,12 +220,44 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       .sort((a, b) => a.stockQty - b.stockQty);
   }, [activeProducts]);
 
+  const filterCounts = useMemo(() => {
+    let noBarcode = 0;
+    let hasBarcode = 0;
+    let noPrice = 0;
+    const byCategory = new Map<string, number>();
+    activeProducts.forEach((p) => {
+      if (p.barcode && p.barcode.trim()) hasBarcode += 1;
+      else noBarcode += 1;
+      if ((p.price || 0) <= 0) noPrice += 1;
+      byCategory.set(p.category, (byCategory.get(p.category) || 0) + 1);
+    });
+    return {
+      noBarcode,
+      hasBarcode,
+      noPrice,
+      byCategory: Array.from(byCategory.entries()),
+    };
+  }, [activeProducts]);
+
   const filteredProducts = useMemo(() => {
-    const source = showLowStockOnly
+    let source = showLowStockOnly
       ? lowStockProducts
       : showArchived
       ? products
       : activeProducts;
+
+    if (barcodeFilter === 'no_barcode') {
+      source = source.filter((p) => !(p.barcode && p.barcode.trim()));
+    } else if (barcodeFilter === 'has_barcode') {
+      source = source.filter((p) => Boolean(p.barcode && p.barcode.trim()));
+    } else if (barcodeFilter === 'no_price') {
+      source = source.filter((p) => (p.price || 0) <= 0);
+    }
+
+    if (categoryFilter !== 'all') {
+      source = source.filter((p) => p.category === categoryFilter);
+    }
+
     const term = search.trim().toLowerCase();
     if (!term) return source;
     return source.filter(
@@ -228,7 +266,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         (p.barcode || '').toLowerCase().includes(term) ||
         p.category.toLowerCase().includes(term)
     );
-  }, [products, activeProducts, lowStockProducts, showLowStockOnly, showArchived, search]);
+  }, [
+    products,
+    activeProducts,
+    lowStockProducts,
+    showLowStockOnly,
+    showArchived,
+    barcodeFilter,
+    categoryFilter,
+    search,
+  ]);
 
   const handleCopyShoppingList = async () => {
     if (lowStockProducts.length === 0) {
@@ -857,6 +904,27 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     });
   };
 
+  const handleBulkQuickToggle = async (isQuick: boolean) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setIsUpdatingBulkQuick(true);
+    try {
+      const count = await bulkSetPosQuickItemFlag(ids, isQuick);
+      setSelectedIds(new Set());
+      setIsSelectMode(false);
+      showToast(
+        'ok',
+        isQuick
+          ? `ปักหมุดเป็นปุ่มลัดหน้าขายแล้ว ${count} รายการ`
+          : `เอาออกจากปุ่มลัดหน้าขายแล้ว ${count} รายการ`
+      );
+    } catch {
+      showToast('err', 'อัปเดตสถานะปุ่มลัดไม่สำเร็จ');
+    } finally {
+      setIsUpdatingBulkQuick(false);
+    }
+  };
+
   const handleConfirmBulkDelete = async () => {
     const targets = products.filter((p) => selectedIds.has(p.id));
     if (targets.length === 0) return;
@@ -1079,6 +1147,88 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   ? `ซ่อนสินค้าที่ปิดขาย (${archivedProducts.length})`
                   : `แสดงสินค้าที่ปิดขาย (${archivedProducts.length})`}
               </button>
+            )}
+          </div>
+
+          {/* Barcode & Category Filter Bar */}
+          <div className="bg-white rounded-2xl border border-black/[0.04] p-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] space-y-2 tabular-nums">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <button
+                type="button"
+                onClick={() => setBarcodeFilter('all')}
+                className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  barcodeFilter === 'all'
+                    ? 'bg-[#1d1d1f] text-white'
+                    : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                }`}
+              >
+                ทั้งหมด ({activeProducts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBarcodeFilter('no_barcode')}
+                className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  barcodeFilter === 'no_barcode'
+                    ? 'bg-[#EA580C] text-white shadow-2xs'
+                    : 'bg-[#FFF7ED] text-[#9A3412] border border-[#FDBA74]/60 hover:bg-[#FFEDD5]'
+                }`}
+              >
+                ยังไม่มีบาร์โค้ด ({filterCounts.noBarcode})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBarcodeFilter('has_barcode')}
+                className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  barcodeFilter === 'has_barcode'
+                    ? 'bg-[#16A34A] text-white shadow-2xs'
+                    : 'bg-[#edf8f0] text-[#1d6f3a] border border-[#248a3d]/20 hover:bg-[#dff2e5]'
+                }`}
+              >
+                มีบาร์โค้ดแล้ว ({filterCounts.hasBarcode})
+              </button>
+              {filterCounts.noPrice > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBarcodeFilter('no_price')}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    barcodeFilter === 'no_price'
+                      ? 'bg-[#b4232c] text-white shadow-2xs'
+                      : 'bg-[#fdeff0] text-[#b4232c] border border-[#d70015]/20 hover:bg-[#fbdcdf]'
+                  }`}
+                >
+                  ยังไม่ตั้งราคา ฿0 ({filterCounts.noPrice})
+                </button>
+              )}
+            </div>
+
+            {filterCounts.byCategory.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-black/[0.05]">
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('all')}
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    categoryFilter === 'all'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                  }`}
+                >
+                  ทุกหมวดหมู่
+                </button>
+                {filterCounts.byCategory.map(([catName, cnt]) => (
+                  <button
+                    key={catName}
+                    type="button"
+                    onClick={() => setCategoryFilter(catName)}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      categoryFilter === catName
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-[#F2F4F7] text-[#475467] hover:bg-[#E4E7EC]'
+                    }`}
+                  >
+                    {catName} ({cnt})
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -1607,15 +1757,25 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={selectedIds.size === 0 || !isOnline}
-                onClick={() => setIsBulkDeleteConfirmOpen(true)}
-                className="h-9 px-4 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0 shadow-xs"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>ลบที่เลือก ({selectedIds.size})</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0 || !isOnline || isUpdatingBulkQuick}
+                  onClick={() => void handleBulkQuickToggle(false)}
+                  className="h-9 px-3.5 rounded-full bg-white hover:bg-[#fff6e5] text-[#9a5b00] border border-[#d97706]/30 text-xs font-bold cursor-pointer disabled:opacity-45 shrink-0"
+                >
+                  เอาออกจากปุ่มลัด
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0 || !isOnline}
+                  onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                  className="h-9 px-4 rounded-full bg-[#b4232c] hover:bg-[#991b22] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0 shadow-xs"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>ลบที่เลือก ({selectedIds.size})</span>
+                </button>
+              </div>
             </div>
           )}
 

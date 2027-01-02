@@ -269,6 +269,28 @@ export const updatePosProductFlags = async (
   });
 };
 
+export const bulkSetPosQuickItemFlag = async (
+  productIds: string[],
+  isQuickItem: boolean
+): Promise<number> => {
+  if (productIds.length === 0) return 0;
+  const now = new Date().toISOString();
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < productIds.length; i += CHUNK_SIZE) {
+    const chunk = productIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.set(
+        doc(db, POS_COL.products, id),
+        { isQuickItem, updatedAt: now },
+        { merge: true }
+      );
+    });
+    await batch.commit();
+  }
+  return productIds.length;
+};
+
 export interface ReceiveStockInInput {
   productId: string;
   addedQty: number;
