@@ -16,6 +16,10 @@ import { PosSelect } from '../components/PosSelect';
 import { PosCameraScanner } from '../components/PosCameraScanner';
 import { formatThaiDate } from '../../utils/dateUtils';
 import {
+  normalizeStrictBarcodeField,
+  useHardwareBarcodeScanner,
+} from '../utils/hardwareScanner';
+import {
   applyStockTakeBatch,
   deleteStockAdjustment,
   recordStockAdjustment,
@@ -271,10 +275,10 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
   }, [movements, typeFilter, historySearch]);
 
   const handleSelectBarcode = (rawCode: string) => {
-    const code = rawCode.trim();
+    const code = normalizeStrictBarcodeField(rawCode);
     if (!code) return;
     const found = activeProducts.find(
-      (p) => p.barcode === code || p.id === code
+      (p) => p.barcode === code || p.packBarcode === code || p.id === code
     );
     if (found) {
       setSelectedProductId(found.id);
@@ -284,6 +288,21 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
       showToast('err', `ไม่พบบาร์โค้ด ${code}`);
     }
   };
+
+  useHardwareBarcodeScanner({
+    enabled:
+      !isScannerOpen &&
+      !isStScannerOpen &&
+      !editMvTarget &&
+      !deleteMvTarget,
+    onScan: (code) => {
+      if (subTab === 'stocktake') {
+        handleStockTakeScan(code);
+      } else {
+        handleSelectBarcode(code);
+      }
+    },
+  });
 
   const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
@@ -457,7 +476,9 @@ export const PosStockView: React.FC<PosStockViewProps> = ({
                 <input
                   type="text"
                   value={barcodeScan}
-                  onChange={(e) => setBarcodeScan(e.target.value)}
+                  onChange={(e) =>
+                    setBarcodeScan(normalizeStrictBarcodeField(e.target.value))
+                  }
                   onKeyDown={handleBarcodeEnter}
                   placeholder="ยิงบาร์โค้ดที่นี่..."
                   className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"

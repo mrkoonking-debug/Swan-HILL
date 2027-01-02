@@ -40,6 +40,11 @@ import {
   hasPriceInProductName,
 } from '../utils/posNameUtils';
 import {
+  normalizeStrictBarcodeField,
+  normalizeThaiBarcodeInput,
+  useHardwareBarcodeScanner,
+} from '../utils/hardwareScanner';
+import {
   batchRenamePosProducts,
   batchUpdatePosProductCategory,
   batchUpdatePosProductUnit,
@@ -1427,10 +1432,13 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const raw = search.trim();
+    const raw = normalizeThaiBarcodeInput(search);
     if (!raw) return;
+    if (raw !== search.trim()) {
+      setSearch(raw);
+    }
     const found = products.find(
-      (p) => p.barcode === raw || p.id === raw
+      (p) => p.barcode === raw || p.packBarcode === raw || p.id === raw
     );
     if (found) {
       showToast('ok', `พบสินค้า: ${found.name} (คงเหลือ ${found.stockQty} ${found.unit})`);
@@ -1438,6 +1446,48 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       openNewForm(raw);
     }
   };
+
+  // Global USB / Bluetooth HID barcode scanner on Products & Stock-In pages
+  const isProductsModalOpen = Boolean(
+    isFormOpen ||
+      isCsvOpen ||
+      Boolean(scannerContext) ||
+      deleteTarget ||
+      isBulkDeleteConfirmOpen ||
+      isAiKeyModalOpen ||
+      isSimilarDupModalOpen
+  );
+
+  useHardwareBarcodeScanner({
+    enabled: !isProductsModalOpen,
+    onScan: (code) => {
+      const found = products.find(
+        (p) => p.barcode === code || p.packBarcode === code || p.id === code
+      );
+      if (subTab === 'stock_in') {
+        if (found) {
+          setSelectedProductId(found.id);
+          setStockBarcodeInput('');
+          showToast('ok', `เลือกสินค้าเพื่อรับเข้า: ${found.name}`);
+        } else {
+          setSubTab('list');
+          openNewForm(code);
+          showToast('ok', `ไม่พบบาร์โค้ด ${code} • เปิดฟอร์มเพิ่มสินค้าใหม่ให้แล้ว`);
+        }
+        return;
+      }
+      if (found) {
+        setSearch(found.barcode || found.name);
+        showToast(
+          'ok',
+          `พบสินค้า: ${found.name} (คงเหลือ ${found.stockQty} ${found.unit})`
+        );
+      } else {
+        openNewForm(code);
+        showToast('ok', `ไม่พบบาร์โค้ด ${code} • เปิดฟอร์มเพิ่มสินค้าใหม่ให้แล้ว`);
+      }
+    },
+  });
 
   const handleSaveProduct = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -1557,7 +1607,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const handleStockBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const code = stockBarcodeInput.trim();
+    const code = normalizeStrictBarcodeField(stockBarcodeInput);
     if (!code) return;
     const found = products.find(
       (p) => p.barcode === code || p.packBarcode === code || p.id === code
@@ -2071,7 +2121,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => setSearch(normalizeThaiBarcodeInput(e.target.value))}
                   onKeyDown={handleSearchKeyDown}
                   placeholder="ค้นหาชื่อ หรือบาร์โค้ด..."
                   className="w-full h-11 pl-10 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 text-sm text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
@@ -2427,7 +2477,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       type="text"
                       defaultValue={formDefaults.barcode}
                       onInput={(e) => {
-                        setBarcodeQuery(e.currentTarget.value.trim());
+                        const fixed = normalizeStrictBarcodeField(e.currentTarget.value);
+                        if (fixed !== e.currentTarget.value) {
+                          e.currentTarget.value = fixed;
+                        }
+                        setBarcodeQuery(fixed);
                         if (lookupNotFoundCode) setLookupNotFoundCode(null);
                       }}
                       onKeyDown={(e) => {
@@ -2874,7 +2928,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                       <input
                         type="text"
                         value={packBarcodeInput}
-                        onChange={(e) => setPackBarcodeInput(e.target.value)}
+                        onChange={(e) =>
+                          setPackBarcodeInput(normalizeStrictBarcodeField(e.target.value))
+                        }
                         placeholder="บาร์โค้ดหน้าแพ็ก/ลัง (เช่น แพ็ก 6 ขวด)"
                         className="flex-1 min-w-0 h-10 px-4 rounded-full bg-white border border-black/[0.08] text-sm font-mono text-[#1d1d1f] outline-none"
                       />
@@ -3266,7 +3322,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                 <input
                   type="text"
                   value={stockBarcodeInput}
-                  onChange={(e) => setStockBarcodeInput(e.target.value)}
+                  onChange={(e) =>
+                    setStockBarcodeInput(normalizeStrictBarcodeField(e.target.value))
+                  }
                   onKeyDown={handleStockBarcodeEnter}
                   placeholder="ยิงบาร์โค้ดที่นี่..."
                   className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#f2f2f7] focus:bg-white border border-transparent focus:border-black/15 text-sm font-mono outline-none"

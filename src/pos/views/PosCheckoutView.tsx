@@ -28,6 +28,10 @@ import { PosSegmentedControl } from '../components/PosSegmentedControl';
 import { PosSelect } from '../components/PosSelect';
 import { PosDynamicCapsule } from '../components/PosDynamicCapsule';
 import {
+  normalizeThaiBarcodeInput,
+  useHardwareBarcodeScanner,
+} from '../utils/hardwareScanner';
+import {
   completePosSale,
   createQuickPosDebtor,
   round2,
@@ -816,7 +820,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
   const handleScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const raw = scanInput.trim();
+    const raw = normalizeThaiBarcodeInput(scanInput);
     if (!raw) return;
 
     const packMatch = activeProducts.find(
@@ -870,6 +874,28 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
 
     showToast('err', `ไม่พบสินค้า: ${raw}`);
   };
+
+  // Global USB / Bluetooth HID barcode scanner (works WITHOUT clicking any input + auto-fixes Thai keyboard!)
+  const isCheckoutOverlayOpen = Boolean(
+    isScannerOpen ||
+      quickEntry ||
+      receiptSale ||
+      isQrModalOpen ||
+      isPromptPayConfigOpen ||
+      voidTarget ||
+      editTarget ||
+      isQuickDebtorOpen
+  );
+
+  useHardwareBarcodeScanner({
+    enabled: subTab === 'sell' && !isCheckoutOverlayOpen,
+    onScan: (code) => {
+      const res = handleBarcodeLookupAndAdd(code);
+      if (res.found && !res.label.startsWith('ตั้งราคา')) {
+        showToast('ok', `สแกนแล้ว • ${res.label}`);
+      }
+    },
+  });
 
   const handleCreateQuickDebtor = async () => {
     const rawName = newDebtorNameRef.current?.value.trim() || '';
@@ -1289,9 +1315,9 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                   ref={scanInputRef}
                   type="text"
                   value={scanInput}
-                  onChange={(e) => setScanInput(e.target.value)}
+                  onChange={(e) => setScanInput(normalizeThaiBarcodeInput(e.target.value))}
                   onKeyDown={handleScanKeyDown}
-                  placeholder="ยิงบาร์โค้ด USB แล้วกด Enter หรือพิมพ์ชื่อสินค้า..."
+                  placeholder="ยิงบาร์โค้ดได้เลย (ไม่ต้องกดช่อง • รองรับคีย์บอร์ดไทย) หรือพิมพ์ชื่อ..."
                   className="w-full h-12 pl-12 pr-4 rounded-full bg-[#F2F4F7] focus:bg-white border border-transparent focus:border-[#2563EB]/40 focus:ring-4 focus:ring-[#2563EB]/10 text-base text-[#1d1d1f] placeholder-[#667085] outline-none transition-all"
                 />
               </div>
