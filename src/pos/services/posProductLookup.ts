@@ -235,13 +235,13 @@ export const lookupBarcodeMultiSource = async (
 };
 
 /**
- * Download a CORS-enabled image URL and compress it to a tiny (~6-10KB) 160px JPEG thumbnail
- * so it loads instantly, works 100% offline, and stays free on Firebase Spark plan.
+ * Download a CORS-enabled image URL and normalize it into a uniform 1:1 square (180x180)
+ * pure-white studio thumbnail (~8KB JPEG) so every product image looks consistent & never crops.
  */
 export const compressImageUrlToThumbnail = async (
   imageUrl: string,
-  maxSize = 160,
-  quality = 0.72
+  canvasSize = 180,
+  quality = 0.76
 ): Promise<string> => {
   const cleanUrl = imageUrl.trim();
   if (!cleanUrl) throw new Error('ไม่มีลิงก์รูปภาพ');
@@ -263,17 +263,25 @@ export const compressImageUrlToThumbnail = async (
         el.onerror = () => reject(new Error('เปิดไฟล์รูปไม่ได้'));
         el.src = objectUrl;
       });
-      const scale = Math.min(1, maxSize / Math.max(img.width, img.height, 1));
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
+      const pad = Math.round(canvasSize * 0.05);
+      const maxInner = canvasSize - pad * 2;
+      const scale = Math.min(
+        maxInner / Math.max(img.width, 1),
+        maxInner / Math.max(img.height, 1)
+      );
+      const drawW = Math.max(1, Math.round(img.width * scale));
+      const drawH = Math.max(1, Math.round(img.height * scale));
+      const offsetX = Math.round((canvasSize - drawW) / 2);
+      const offsetY = Math.round((canvasSize - drawH) / 2);
+
       const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      canvas.width = canvasSize;
+      canvas.height = canvasSize;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('สร้างภาพย่อไม่ได้');
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.fillRect(0, 0, canvasSize, canvasSize);
+      ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
       return canvas.toDataURL('image/jpeg', quality);
     } finally {
       URL.revokeObjectURL(objectUrl);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Check, AlertCircle } from 'lucide-react';
 
 interface PosDynamicCapsuleProps {
@@ -7,34 +7,42 @@ interface PosDynamicCapsuleProps {
 }
 
 /**
- * Apple Dynamic Island–style Minimal Capsule notification floating at top-center.
- * Clean, calm, high-contrast, unmistakable scan/action feedback.
+ * Apple Dynamic Island–style Minimal Capsule notification:
+ * always centered dead-middle at the top edge, smoothly slides straight down on show
+ * and smoothly slides straight back up on dismiss (zero horizontal jump).
  */
 export const PosDynamicCapsule: React.FC<PosDynamicCapsuleProps> = ({
   toast,
   onDismiss,
 }) => {
-  if (!toast) return null;
+  const [lastToast, setLastToast] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(toast);
 
-  const isOk = toast.type === 'ok';
+  if (toast && toast !== lastToast) {
+    setLastToast(toast);
+  }
+
+  const display = toast || lastToast;
+  const isVisible = Boolean(toast);
+  const isOk = display?.type !== 'err';
 
   return (
     <div
       role="status"
       aria-live="polite"
-      onClick={onDismiss}
-      className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[120] max-w-[calc(100vw-1.5rem)] pointer-events-auto cursor-pointer font-['Prompt']"
-      style={{
-        animation: 'posCapsuleDrop 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }}
+      aria-hidden={!isVisible}
+      className="fixed top-[max(0.75rem,env(safe-area-inset-top))] inset-x-0 z-[120] px-3 flex justify-center pointer-events-none font-['Prompt']"
     >
-      <style>{`
-        @keyframes posCapsuleDrop {
-          0% { opacity: 0; transform: translate(-50%, -14px) scale(0.92); }
-          100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-        }
-      `}</style>
-      <div className="flex items-center gap-2.5 pl-2.5 pr-4 py-2 rounded-full bg-[#111318]/92 text-white backdrop-blur-xl border border-white/15 shadow-[0_16px_38px_-10px_rgba(0,0,0,0.45)]">
+      <div
+        onClick={isVisible ? onDismiss : undefined}
+        className={`max-w-full flex items-center gap-2.5 pl-2.5 pr-4 py-2 rounded-full bg-[#111318]/92 text-white backdrop-blur-xl border border-white/15 shadow-[0_16px_38px_-10px_rgba(0,0,0,0.45)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isVisible
+            ? 'pointer-events-auto cursor-pointer opacity-100 translate-y-0 scale-100'
+            : 'pointer-events-none opacity-0 -translate-y-8 scale-95'
+        }`}
+      >
         <span
           className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
             isOk
@@ -49,7 +57,7 @@ export const PosDynamicCapsule: React.FC<PosDynamicCapsuleProps> = ({
           )}
         </span>
         <span className="text-xs sm:text-[13px] font-medium leading-snug line-clamp-2">
-          {toast.text}
+          {display?.text || ''}
         </span>
       </div>
     </div>

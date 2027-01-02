@@ -699,19 +699,19 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
 
         {/* Live Scan Apple Minimal Capsule inside camera */}
         {lastFeedback && (
-          <div
-            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[92%] pointer-events-none"
-            style={{
-              animation: 'posCamCapsule 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
-          >
+          <div className="absolute top-3 inset-x-0 z-20 px-4 flex justify-center pointer-events-none">
             <style>{`
               @keyframes posCamCapsule {
-                0% { opacity: 0; transform: translate(-50%, -10px) scale(0.92); }
-                100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+                0% { opacity: 0; transform: translateY(-10px) scale(0.92); }
+                100% { opacity: 1; transform: translateY(0) scale(1); }
               }
             `}</style>
-            <div className="flex items-center gap-2 pl-2.5 pr-4 py-2 rounded-full bg-[#111318]/92 text-white backdrop-blur-xl border border-white/15 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.65)]">
+            <div
+              className="max-w-full flex items-center gap-2 pl-2.5 pr-4 py-2 rounded-full bg-[#111318]/92 text-white backdrop-blur-xl border border-white/15 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.65)]"
+              style={{
+                animation: 'posCamCapsule 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
               <span
                 className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[11px] font-bold ${
                   lastFeedback.found

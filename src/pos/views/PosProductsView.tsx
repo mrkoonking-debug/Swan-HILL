@@ -258,7 +258,7 @@ const areProductsLikelyDuplicate = (
   return false;
 };
 
-/** Compress a product photo in-browser to a crisp ~10KB 180px JPEG thumbnail (Spark plan free + offline-safe) */
+/** Normalize any product photo into a uniform 1:1 square (180x180) white studio thumbnail (~8-10KB JPEG, free on Spark plan & offline-safe) */
 const compressProductThumbnail = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -267,22 +267,29 @@ const compressProductThumbnail = (file: File): Promise<string> =>
       const img = new Image();
       img.onerror = () => reject(new Error('โหลดรูปไม่สำเร็จ'));
       img.onload = () => {
-        const MAX_DIM = 180;
-        const scale = Math.min(1, MAX_DIM / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+        const CANVAS_SIZE = 180;
+        const PAD = Math.round(CANVAS_SIZE * 0.05);
+        const MAX_INNER = CANVAS_SIZE - PAD * 2;
+        const scale = Math.min(
+          MAX_INNER / Math.max(img.width, 1),
+          MAX_INNER / Math.max(img.height, 1)
+        );
+        const drawW = Math.max(1, Math.round(img.width * scale));
+        const drawH = Math.max(1, Math.round(img.height * scale));
+        const offsetX = Math.round((CANVAS_SIZE - drawW) / 2);
+        const offsetY = Math.round((CANVAS_SIZE - drawH) / 2);
         const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = CANVAS_SIZE;
+        canvas.height = CANVAS_SIZE;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           reject(new Error('ไม่สามารถย่อรูปได้'));
           return;
         }
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
+        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+        ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+        resolve(canvas.toDataURL('image/jpeg', 0.76));
       };
       img.src = String(reader.result || '');
     };
@@ -3050,12 +3057,16 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                             className="w-5 h-5 mt-0.5 accent-[#b4232c] cursor-pointer shrink-0"
                           />
                         )}
-                        {p.imageDataUrl && (
+                        {p.imageDataUrl ? (
                           <img
                             src={p.imageDataUrl}
                             alt={p.name}
-                            className="w-12 h-12 rounded-xl object-cover border border-black/[0.08] bg-white shrink-0 shadow-2xs"
+                            className="w-12 h-12 rounded-xl object-contain p-0.5 border border-black/[0.08] bg-white shrink-0 shadow-2xs"
                           />
+                        ) : (
+                          <div className="w-12 h-12 rounded-xl bg-[#F2F4F7] border border-black/[0.05] flex items-center justify-center text-[#98A2B3] shrink-0">
+                            <Box className="w-5 h-5" />
+                          </div>
                         )}
                         <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">

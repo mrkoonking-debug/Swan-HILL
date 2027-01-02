@@ -1310,7 +1310,7 @@ export const PosCheckoutView: React.FC<PosCheckoutViewProps> = ({
                           <img
                             src={p.imageDataUrl}
                             alt={p.name}
-                            className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] bg-white shrink-0"
+                            className="w-10 h-10 rounded-xl object-contain p-0.5 border border-black/[0.08] bg-white shrink-0 shadow-2xs"
                           />
                         )}
                         <div className="min-w-0">
