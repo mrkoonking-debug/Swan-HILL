@@ -49,6 +49,7 @@ const NAV_ITEMS: { id: PosTab; label: string; icon: React.FC<{ className?: strin
 ];
 
 const POS_LAST_TAB_KEY = 'swanhill_pos_last_tab_v1';
+const POS_RECACHE_TAB_KEY = 'swanhill_pos_recache_tab';
 const VALID_POS_TABS: PosTab[] = [
   'checkout',
   'products',
@@ -58,10 +59,27 @@ const VALID_POS_TABS: PosTab[] = [
   'finance',
 ];
 
+const readRecacheTabOnce = (): PosTab | null => {
+  try {
+    const saved = sessionStorage.getItem(POS_RECACHE_TAB_KEY) as PosTab | null;
+    if (saved) {
+      sessionStorage.removeItem(POS_RECACHE_TAB_KEY);
+      if (VALID_POS_TABS.includes(saved)) return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+};
+
 export const PosApp: React.FC<PosAppProps> = ({ user }) => {
   const isOnline = useOnlineStatus();
-  const [activeTab, setActiveTabState] = useState<PosTab>('checkout');
+  const [initialRecacheTab] = useState<PosTab | null>(() => readRecacheTabOnce());
+  const [activeTab, setActiveTabState] = useState<PosTab>(
+    initialRecacheTab || 'checkout'
+  );
   const [resumePromptTab, setResumePromptTab] = useState<PosTab | null>(() => {
+    if (initialRecacheTab) return null;
     try {
       const saved = localStorage.getItem(POS_LAST_TAB_KEY) as PosTab | null;
       if (saved && saved !== 'checkout' && VALID_POS_TABS.includes(saved)) {
@@ -111,6 +129,11 @@ export const PosApp: React.FC<PosAppProps> = ({ user }) => {
 
   const handleRecache = async () => {
     setIsClearingCache(true);
+    try {
+      sessionStorage.setItem(POS_RECACHE_TAB_KEY, activeTab);
+    } catch {
+      // Ignore storage errors
+    }
     await clearAppCacheAndReload();
   };
 

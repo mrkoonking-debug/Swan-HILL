@@ -74,8 +74,7 @@ const extractKeywords = (s: string): string[] =>
     .filter(
       (w) =>
         w.length >= 2 &&
-        !/^\d+(มล|ml|l|g|กรัม|บ|บาท|ลิตร)?$/.test(w) &&
-        !['ขวด', 'กระป๋อง', 'ซอง', 'ชิ้น', 'ถุง', 'กล่อง', 'เล็ก', 'กลาง', 'ใหญ่', 'น้ำดื่ม', 'เบียร์'].includes(
+        !['ขวด', 'กระป๋อง', 'ซอง', 'ชิ้น', 'ถุง', 'กล่อง', 'มล', 'ml', 'บ', 'บาท', 'ก', 'กรัม'].includes(
           w
         )
     );
@@ -95,25 +94,18 @@ const findNameMatch = (
   }
 
   const candWords = extractKeywords(candidateName);
-  if (candWords.length === 0) return null;
+  if (candWords.length < 3) return null;
 
   for (const p of existingProducts) {
     if (p.isActive === false) continue;
-    const normExisting = normalizeForMatch(p.name);
-    if (
-      normCandidate.length >= 4 &&
-      (normExisting.includes(normCandidate) || normCandidate.includes(normExisting))
-    ) {
-      return { existing: p, kind: 'similar_name' };
-    }
     const existWords = new Set(extractKeywords(p.name));
-    if (existWords.size === 0) continue;
+    if (existWords.size < 3) continue;
     let overlap = 0;
     candWords.forEach((w) => {
       if (existWords.has(w)) overlap += 1;
     });
-    const minLen = Math.min(candWords.length, existWords.size);
-    if (overlap >= 2 && overlap / minLen >= 0.65) {
+    const maxLen = Math.max(candWords.length, existWords.size);
+    if (overlap >= 3 && overlap / maxLen >= 0.78) {
       return { existing: p, kind: 'similar_name' };
     }
   }
@@ -216,6 +208,7 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
   const [inputMode, setInputMode] = useState<'paste' | 'csv'>('paste');
   const [pasteText, setPasteText] = useState('');
   const [isEditingPaste, setIsEditingPaste] = useState(true);
+  const [showExactDuplicates, setShowExactDuplicates] = useState(false);
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [duplicateMode, setDuplicateMode] = useState<'skip' | 'overwrite'>('skip');
@@ -283,6 +276,24 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
       estimatedInventoryDelta: round2(estimatedInventoryDelta),
     };
   }, [parsedRows, duplicateMode, existingByKey]);
+
+  const exactDuplicateCount = useMemo(
+    () =>
+      parsedRows.filter(
+        (r) => r.matchKind === 'exact_name' || r.matchKind === 'barcode'
+      ).length,
+    [parsedRows]
+  );
+
+  const visibleRows = useMemo(
+    () =>
+      showExactDuplicates
+        ? parsedRows
+        : parsedRows.filter(
+            (r) => r.matchKind !== 'exact_name' && r.matchKind !== 'barcode'
+          ),
+    [parsedRows, showExactDuplicates]
+  );
 
   if (!isOpen) return null;
 
@@ -516,10 +527,16 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
 
   const selectAllValidRows = (checked: boolean) => {
     setParsedRows((prev) =>
-      prev.map((r) => ({
-        ...r,
-        selected: checked && r.errors.length === 0,
-      }))
+      prev.map((r) => {
+        const isHiddenExact =
+          !showExactDuplicates &&
+          (r.matchKind === 'exact_name' || r.matchKind === 'barcode');
+        if (isHiddenExact) return { ...r, selected: false };
+        return {
+          ...r,
+          selected: checked && r.errors.length === 0,
+        };
+      })
     );
   };
 
@@ -752,12 +769,18 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
                 <span className="px-2.5 py-1 rounded-full bg-[#edf8f0] text-[#1d6f3a]">
-                  ติ๊กเลือก {stats.selectedCount} / {parsedRows.length}
+                  พร้อมลง {stats.selectedCount} รายการ
                 </span>
-                {stats.duplicateCount > 0 && (
-                  <span className="px-2.5 py-1 rounded-full bg-[#fff6e5] text-[#9a5b00]">
-                    ซ้ำ/คล้ายของเดิม {stats.duplicateCount} (เอาติ๊กออกให้แล้ว)
-                  </span>
+                {exactDuplicateCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowExactDuplicates((v) => !v)}
+                    className="px-2.5 py-1 rounded-full bg-[#f2f2f7] hover:bg-black/[0.08] text-[#475467] cursor-pointer"
+                  >
+                    {showExactDuplicates
+                      ? `ซ่อนตัวที่มีแล้ว (${exactDuplicateCount})`
+                      : `ข้ามตัวที่มีอยู่แล้ว ${exactDuplicateCount} ตัว (แตะเพื่อดู)`}
+                  </button>
                 )}
                 {stats.invalidCount > 0 && (
                   <span className="px-2.5 py-1 rounded-full bg-[#fdeff0] text-[#b4232c]">
@@ -908,9 +931,18 @@ export const PosCsvImportModal: React.FC<PosCsvImportModalProps> = ({
               </div>
             )}
 
-            {/* Clean Card Checklist (easy to read & tap on mobile, Fold & desktop) */}
+            {/* Clean Card Checklist (exact duplicates hidden by default so you only see new items!) */}
             <div className="flex-1 overflow-y-auto rounded-2xl border border-black/[0.08] bg-white divide-y divide-black/[0.06] tabular-nums">
-              {parsedRows.map((r) => {
+              {visibleRows.length === 0 ? (
+                <div className="p-8 text-center space-y-1.5">
+                  <p className="text-sm font-semibold text-[#1d6f3a]">
+                    รายการทั้งหมดในชุดนี้มีอยู่ในร้านครบแล้วครับ
+                  </p>
+                  <p className="text-xs text-[#667085]">
+                    ระบบข้ามรายการที่ซ้ำชื่อเดิมให้อัตโนมัติแล้ว (กดปุ่มด้านบนเพื่อดูรายการที่ข้ามได้)
+                  </p>
+                </div>
+              ) : visibleRows.map((r) => {
                 const hasErr = r.errors.length > 0;
                 const hasWarn = Boolean(r.matchKind);
                 return (
