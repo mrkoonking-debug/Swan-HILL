@@ -24,6 +24,8 @@ import {
   Copy,
   Download,
   ShoppingBag,
+  Globe,
+  ClipboardPaste,
 } from 'lucide-react';
 import { formatLocalDate, formatThaiDate } from '../../utils/dateUtils';
 import { PosSegmentedControl } from '../components/PosSegmentedControl';
@@ -38,6 +40,7 @@ import {
   bulkSetPosQuickItemFlag,
   deleteOrArchivePosProduct,
   receiveStockIn,
+  recordStockAdjustment,
   round2,
   sanitizeDocId,
   savePosProduct,
@@ -45,10 +48,13 @@ import {
   updatePosProductFlags,
 } from '../services/posFirestore';
 import {
+  compressImageUrlToThumbnail,
   identifyProductFromImage,
   lookupBarcodeMultiSource,
   savePosAiApiKey,
+  searchProductImagesOnline,
   subscribeToPosAiApiKey,
+  type OnlineProductImageCandidate,
 } from '../services/posProductLookup';
 import {
   POS_CATEGORIES,
@@ -146,7 +152,21 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   const [packBarcodeInput, setPackBarcodeInput] = useState('');
   const [packSizeInput, setPackSizeInput] = useState('');
   const [packPriceInput, setPackPriceInput] = useState('');
+  const [inlineStockInput, setInlineStockInput] = useState('');
+  const [inlineCostInput, setInlineCostInput] = useState('');
+  const [inlineFundingSource, setInlineFundingSource] = useState<
+    'unpaid_capital' | 'cash' | 'transfer'
+  >('unpaid_capital');
+  const [inlineLenderName, setInlineLenderName] = useState('');
   const [imageDataUrl, setImageDataUrl] = useState('');
+  const [onlineImageCandidates, setOnlineImageCandidates] = useState<
+    OnlineProductImageCandidate[]
+  >([]);
+  const [isSearchingOnlineImages, setIsSearchingOnlineImages] = useState(false);
+  const [isApplyingOnlineImage, setIsApplyingOnlineImage] = useState(false);
+  const [isBulkFetchingPhotos, setIsBulkFetchingPhotos] = useState(false);
+  const [bulkPhotoProgress, setBulkPhotoProgress] = useState('');
+  const [isCleaningDuplicates, setIsCleaningDuplicates] = useState(false);
   const thumbCameraInputRef = useRef<HTMLInputElement>(null);
   const thumbGalleryInputRef = useRef<HTMLInputElement>(null);
   const [scannerContext, setScannerContext] = useState<
@@ -338,12 +358,93 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       .slice(0, 10);
   }, [products, linkSearch]);
 
+  const duplicateProductsToRemove = useMemo(() => {
+    const groups = new Map<string, PosProduct[]>();
+    products.forEach((p) => {
+      if (p.isActive === false) return;
+      const key = p.name.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!key) return;
+      const list = groups.get(key) || [];
+      list.push(p);
+      groups.set(key, list);
+    });
+    const extras: PosProduct[] = [];
+    groups.forEach((list) => {
+      if (list.length <= 1) return;
+      const ranked = [...list].sort((a, b) => {
+        const score = (x: PosProduct) =>
+          (x.barcode ? 8 : 0) +
+          (x.imageDataUrl ? 4 : 0) +
+          ((x.stockQty || 0) > 0 ? 3 : 0) +
+          ((x.price || 0) > 0 ? 2 : 0) +
+          ((x.costAvg || 0) > 0 ? 1 : 0);
+        return score(b) - score(a);
+      });
+      extras.push(...ranked.slice(1));
+    });
+    return extras;
+  }, [products]);
+
+  const barcodedProductsWithoutPhoto = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          p.isActive !== false &&
+          Boolean(p.barcode && p.barcode.trim().length >= 6) &&
+          !p.imageDataUrl
+      ),
+    [products]
+  );
+
+  const applyInlineStockChange = async (
+    savedProd: PosProduct,
+    prevStock: number
+  ): Promise<string> => {
+    const trimmedStock = inlineStockInput.trim();
+    if (trimmedStock === '') return '';
+    const desiredStock = Number(trimmedStock);
+    if (Number.isNaN(desiredStock) || desiredStock < 0) return '';
+    const delta = round2(desiredStock - prevStock);
+    if (delta === 0) return '';
+
+    if (delta > 0) {
+      const parsedCost =
+        inlineCostInput.trim() !== ''
+          ? Math.max(0, Number(inlineCostInput) || 0)
+          : Math.max(0, savedProd.costAvg || 0);
+      await receiveStockIn({
+        productId: savedProd.id,
+        addedQty: delta,
+        unitCost: parsedCost,
+        paymentSource: parsedCost > 0 ? inlineFundingSource : 'unpaid_capital',
+        capitalLenderName:
+          parsedCost > 0 && inlineFundingSource === 'unpaid_capital'
+            ? inlineLenderName.trim() ||
+              loans[0]?.lenderName ||
+              'ทุนร้านตั้งต้น'
+            : undefined,
+        note: 'ใส่จำนวนสต็อกพร้อมหน้าข้อมูลสินค้า',
+        userName,
+      });
+      return ` • รับเข้า +${delta} ${savedProd.unit}`;
+    }
+
+    await recordStockAdjustment({
+      product: savedProd,
+      type: 'adjust',
+      qtyDelta: delta,
+      note: 'ปรับจำนวนสต็อกจากหน้าข้อมูลสินค้า',
+      userName,
+    });
+    return ` • ปรับสต็อก ${delta} ${savedProd.unit}`;
+  };
+
   const handleBindBarcodeToExisting = async (target: PosProduct) => {
     const code = (barcodeInputRef.current?.value ?? barcodeQuery).trim();
     if (!code) return;
     setIsBindingExisting(true);
     try {
-      await savePosProduct({
+      const saved = await savePosProduct({
         existingId: target.id,
         barcode: code,
         packBarcode: target.packBarcode,
@@ -358,13 +459,90 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         isQuickItem: target.isQuickItem,
         isActive: true,
       });
+      const stockSuffix = await applyInlineStockChange(
+        { ...saved, stockQty: target.stockQty, costAvg: target.costAvg },
+        target.stockQty || 0
+      );
       setIsFormOpen(false);
       setLinkSearch('');
-      showToast('ok', `ผูกบาร์โค้ด ${code} เข้ากับ "${target.name}" แล้ว`);
+      showToast('ok', `ผูกบาร์โค้ด ${code} เข้ากับ "${target.name}" แล้ว${stockSuffix}`);
     } catch {
       showToast('err', 'ผูกบาร์โค้ดไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setIsBindingExisting(false);
+    }
+  };
+
+  const handleCleanupDuplicateNames = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถลบสินค้าซ้ำได้');
+      return;
+    }
+    if (duplicateProductsToRemove.length === 0) return;
+    setIsCleaningDuplicates(true);
+    try {
+      const res = await bulkDeleteOrArchivePosProducts(duplicateProductsToRemove);
+      showToast(
+        'ok',
+        `ล้างสินค้าชื่อซ้ำเรียบร้อย (ลบออก ${res.deletedCount} ตัว${
+          res.archivedCount > 0 ? `, ปิดซ่อน ${res.archivedCount} ตัว` : ''
+        })`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'ลบสินค้าซ้ำไม่สำเร็จ'
+      );
+    } finally {
+      setIsCleaningDuplicates(false);
+    }
+  };
+
+  const handleBulkFetchOnlinePhotos = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถดึงรูปจากอินเทอร์เน็ตได้');
+      return;
+    }
+    const targets = barcodedProductsWithoutPhoto;
+    if (targets.length === 0) return;
+    setIsBulkFetchingPhotos(true);
+    let updatedCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const prod = targets[i];
+        setBulkPhotoProgress(`${i + 1}/${targets.length}`);
+        try {
+          const found = await lookupBarcodeMultiSource(prod.barcode || '');
+          if (!found?.imageUrl) continue;
+          const thumb = await compressImageUrlToThumbnail(found.imageUrl);
+          await savePosProduct({
+            existingId: prod.id,
+            barcode: prod.barcode,
+            packBarcode: prod.packBarcode,
+            packSize: prod.packSize,
+            packPrice: prod.packPrice,
+            imageDataUrl: thumb,
+            name: prod.name,
+            category: prod.category,
+            price: prod.price,
+            minStock: prod.minStock,
+            unit: prod.unit,
+            isQuickItem: prod.isQuickItem,
+            isActive: prod.isActive !== false,
+          });
+          updatedCount += 1;
+        } catch {
+          // Skip failed item and continue
+        }
+      }
+      if (updatedCount > 0) {
+        showToast('ok', `ดึงรูปจากอินเทอร์เน็ตสำเร็จ ${updatedCount} รายการ (ย่อขนาดเล็กให้แล้ว)`);
+      } else {
+        showToast('err', 'ไม่พบรูปตรงกับบาร์โค้ดในฐานข้อมูลฟรี — กดค้นรูปในหน้าแก้ไขสินค้าทีละตัวได้ครับ');
+      }
+    } finally {
+      setIsBulkFetchingPhotos(false);
+      setBulkPhotoProgress('');
     }
   };
 
@@ -442,6 +620,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       if (result && foundName) {
         if (nameInputRef.current && !nameInputRef.current.value.trim()) {
           nameInputRef.current.value = foundName;
+          setNameDraft(foundName);
         }
         if (!editingId && result.suggestedCategory) {
           setCategory(result.suggestedCategory);
@@ -451,6 +630,11 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         }
         setLookupNotFoundCode(null);
         setLookupSourceHint(`พบจาก ${result.source}`);
+        if (result.imageUrl && !imageDataUrl) {
+          compressImageUrlToThumbnail(result.imageUrl)
+            .then((thumb) => setImageDataUrl((prev) => prev || thumb))
+            .catch(() => {});
+        }
         showToast('ok', `พบสินค้า (${result.source}): ${foundName}`);
       } else {
         setLookupNotFoundCode(targetCode);
@@ -572,6 +756,86 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
   };
 
+  const handleSearchOnlineImages = async () => {
+    if (!isOnline) {
+      showToast('err', 'กำลัง Offline ไม่สามารถค้นรูปจากอินเทอร์เน็ตได้');
+      return;
+    }
+    const queryName = (nameInputRef.current?.value ?? nameDraft).trim();
+    const queryCode = (barcodeInputRef.current?.value ?? barcodeQuery).trim();
+    if (!queryName && !queryCode) {
+      showToast('err', 'กรุณากรอกชื่อสินค้าหรือบาร์โค้ดก่อนค้นรูป');
+      return;
+    }
+    setIsSearchingOnlineImages(true);
+    try {
+      const results = await searchProductImagesOnline(queryName, queryCode);
+      setOnlineImageCandidates(results);
+      if (results.length === 0) {
+        showToast(
+          'err',
+          'ไม่พบรูปในฐานข้อมูลฟรี — กด "เปิด Google หารูป" แล้วคัดลอกรูปมากด "วางรูป" ได้เลย'
+        );
+      }
+    } finally {
+      setIsSearchingOnlineImages(false);
+    }
+  };
+
+  const handleSelectOnlineImage = async (imgUrl: string) => {
+    setIsApplyingOnlineImage(true);
+    try {
+      const thumb = await compressImageUrlToThumbnail(imgUrl);
+      setImageDataUrl(thumb);
+      setOnlineImageCandidates([]);
+      showToast('ok', 'ใส่รูปสินค้าแล้ว (ย่อไฟล์เล็กให้เรียบร้อย)');
+    } catch {
+      showToast('err', 'โหลดรูปนี้ไม่สำเร็จ ลองเลือกรูปอื่นหรือถ่ายรูปเองครับ');
+    } finally {
+      setIsApplyingOnlineImage(false);
+    }
+  };
+
+  const handlePasteImageFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+        showToast('err', 'เบราว์เซอร์นี้ไม่รองรับปุ่มวางรูป — กด Ctrl+V หรือกด "เลือกรูป" แทนได้ครับ');
+        return;
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const file = new File([blob], 'pasted.jpg', { type: imgType });
+          const compressed = await compressProductThumbnail(file);
+          setImageDataUrl(compressed);
+          showToast('ok', 'วางรูปสินค้าเรียบร้อย (ย่อไฟล์เล็กให้อัตโนมัติ)');
+          return;
+        }
+      }
+      showToast('err', 'ยังไม่มีรูปภาพในคลิปบอร์ด — กดค้างที่รูปใน Google แล้วเลือก "คัดลอกรูปภาพ" ก่อน');
+    } catch {
+      showToast('err', 'อ่านรูปจากคลิปบอร์ดไม่สำเร็จ — ลองกด Ctrl+V หรือเซฟรูปแล้วกด "เลือกรูป" ครับ');
+    }
+  };
+
+  const handleFormPaste = async (e: React.ClipboardEvent<HTMLFormElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((item) => item.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    try {
+      const compressed = await compressProductThumbnail(file);
+      setImageDataUrl(compressed);
+      showToast('ok', 'วางรูปสินค้าเรียบร้อย (ย่อไฟล์เล็กให้อัตโนมัติ)');
+    } catch {
+      showToast('err', 'ไม่สามารถวางรูปนี้ได้');
+    }
+  };
+
   const openNewForm = (prefillBarcode = '') => {
     setEditingId(undefined);
     setFormDefaults({ barcode: prefillBarcode, name: '', price: '', minStock: '5' });
@@ -581,7 +845,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setPackBarcodeInput('');
     setPackSizeInput('');
     setPackPriceInput('');
+    setInlineStockInput('');
+    setInlineCostInput('');
+    setInlineFundingSource('unpaid_capital');
+    setInlineLenderName('');
     setImageDataUrl('');
+    setOnlineImageCandidates([]);
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(POS_CATEGORIES[0]);
@@ -607,7 +876,12 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     setPackBarcodeInput(product.packBarcode || '');
     setPackSizeInput(product.packSize ? String(product.packSize) : '');
     setPackPriceInput(product.packPrice ? String(product.packPrice) : '');
+    setInlineStockInput(String(product.stockQty ?? 0));
+    setInlineCostInput(product.costAvg > 0 ? String(product.costAvg) : '');
+    setInlineFundingSource('unpaid_capital');
+    setInlineLenderName('');
     setImageDataUrl(product.imageDataUrl || '');
+    setOnlineImageCandidates([]);
     setLookupNotFoundCode(null);
     setLookupSourceHint(null);
     setCategory(product.category || POS_CATEGORIES[0]);
@@ -738,7 +1012,8 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
     }
     setIsSavingProduct(true);
     try {
-      await savePosProduct({
+      const prevStock = editingProduct?.stockQty ?? 0;
+      const saved = await savePosProduct({
         existingId: editingId,
         barcode: rawBarcode || undefined,
         packBarcode: cleanPackBarcode,
@@ -752,8 +1027,19 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
         unit,
         isQuickItem,
       });
+      const stockSuffix = await applyInlineStockChange(
+        {
+          ...saved,
+          stockQty: prevStock,
+          costAvg: editingProduct?.costAvg ?? 0,
+        },
+        prevStock
+      );
       setIsFormOpen(false);
-      showToast('ok', editingId ? 'อัปเดตสินค้าเรียบร้อย' : 'เพิ่มสินค้าใหม่เรียบร้อย');
+      showToast(
+        'ok',
+        `${editingId ? 'อัปเดตสินค้าเรียบร้อย' : 'เพิ่มสินค้าใหม่เรียบร้อย'}${stockSuffix}`
+      );
     } catch (err) {
       console.error('[POS] save product error:', err);
       showToast('err', 'บันทึกสินค้าไม่สำเร็จ');
@@ -1196,6 +1482,32 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
             </div>
           )}
 
+          {/* One-Tap Duplicate Name Cleanup Banner */}
+          {duplicateProductsToRemove.length > 0 && (
+            <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <p className="text-xs text-[#991B1B] font-medium">
+                พบสินค้าชื่อซ้ำกันในร้าน{' '}
+                <strong className="font-bold">
+                  {duplicateProductsToRemove.length} ตัว
+                </strong>{' '}
+                (ระบบจะเก็บตัวที่มีบาร์โค้ด/สต็อก/ราคาไว้ให้ แล้วลบตัวซ้ำทิ้งทั้งหมด)
+              </p>
+              <button
+                type="button"
+                disabled={!isOnline || isCleaningDuplicates}
+                onClick={() => void handleCleanupDuplicateNames()}
+                className="h-8 px-3.5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {isCleaningDuplicates
+                    ? 'กำลังลบตัวซ้ำ...'
+                    : `ลบสินค้าชื่อซ้ำทั้งหมด (${duplicateProductsToRemove.length})`}
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Barcode & Category Filter Bar */}
           <div className="bg-white rounded-2xl border border-black/[0.04] p-3 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] space-y-2 tabular-nums">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -1243,6 +1555,26 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   }`}
                 >
                   ยังไม่ตั้งราคา ฿0 ({filterCounts.noPrice})
+                </button>
+              )}
+              {barcodedProductsWithoutPhoto.length > 0 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || isBulkFetchingPhotos}
+                  onClick={() => void handleBulkFetchOnlinePhotos()}
+                  className="h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#93C5FD] inline-flex items-center gap-1 disabled:opacity-45"
+                  title="ดึงรูปสินค้าขนาดเล็กอัตโนมัติจากอินเทอร์เน็ตให้ตัวที่มีบาร์โค้ดแล้ว"
+                >
+                  {isBulkFetchingPhotos ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isBulkFetchingPhotos
+                      ? `กำลังดึงรูป ${bulkPhotoProgress}...`
+                      : `ดึงรูปจากเน็ต (${barcodedProductsWithoutPhoto.length})`}
+                  </span>
                 </button>
               )}
             </div>
@@ -1318,7 +1650,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           {/* Add / Edit Product Popup Modal */}
           {isFormOpen && (
             <div
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+              className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
               onClick={() => {
                 if (!isSavingProduct) setIsFormOpen(false);
               }}
@@ -1326,8 +1658,9 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
               <form
                 key={formKey}
                 onSubmit={handleSaveProduct}
+                onPaste={(e) => void handleFormPaste(e)}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full sm:max-w-xl bg-[#fbfbfd] rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] p-5 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+                className="w-full sm:max-w-2xl bg-[#fbfbfd] rounded-t-[28px] sm:rounded-[28px] border border-black/[0.08] p-5 pb-7 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto"
               >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#1d1d1f]">
@@ -1579,51 +1912,127 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   />
                 </div>
 
-                {/* Product Photo Thumbnail Picker (compressed ~10KB JPEG, free on Spark plan & offline-safe) */}
-                <div className="sm:col-span-2 rounded-2xl bg-[#F8FAFC] border border-black/[0.07] p-3.5 flex flex-wrap items-center gap-3">
-                  <div className="w-16 h-16 rounded-2xl bg-white border border-black/[0.08] overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
-                    {imageDataUrl ? (
-                      <img
-                        src={imageDataUrl}
-                        alt="รูปสินค้า"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <ImagePlus className="w-6 h-6 text-[#94A3B8]" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-[180px] space-y-1.5">
-                    <p className="text-xs font-semibold text-[#1d1d1f]">
-                      รูปสินค้า (ช่วยให้มองเห็นของชัดตอนขาย ไม่หยิบผิดตัว)
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => thumbCameraInputRef.current?.click()}
-                        className="h-8 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>ถ่ายรูป</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => thumbGalleryInputRef.current?.click()}
-                        className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        <span>เลือกรูป</span>
-                      </button>
-                      {imageDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setImageDataUrl('')}
-                          className="h-8 px-3 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-semibold cursor-pointer"
-                        >
-                          ลบรูป
-                        </button>
+                {/* Product Photo Thumbnail Picker (compressed ~8KB JPEG, free on Spark plan & offline-safe) */}
+                <div className="sm:col-span-2 rounded-2xl bg-[#F8FAFC] border border-black/[0.07] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="w-16 h-16 rounded-2xl bg-white border border-black/[0.08] overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
+                      {imageDataUrl ? (
+                        <img
+                          src={imageDataUrl}
+                          alt="รูปสินค้า"
+                          className="w-full h-full object-contain bg-white"
+                        />
+                      ) : (
+                        <ImagePlus className="w-6 h-6 text-[#94A3B8]" />
                       )}
                     </div>
+                    <div className="flex-1 min-w-[200px] space-y-1.5">
+                      <p className="text-xs font-semibold text-[#1d1d1f]">
+                        รูปสินค้า (ย่อไฟล์เล็ก ~8KB อัตโนมัติ แค่พอเห็นชัดไม่หยิบผิดตัว)
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!isOnline || isSearchingOnlineImages}
+                          onClick={() => void handleSearchOnlineImages()}
+                          className="h-8 px-3 rounded-full bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                        >
+                          {isSearchingOnlineImages ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Globe className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {isSearchingOnlineImages ? 'กำลังหารูป...' : 'ค้นรูปจากเน็ต'}
+                          </span>
+                        </button>
+                        <a
+                          href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+                            (nameDraft || barcodeQuery || 'สินค้าไทย').trim()
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>เปิด Google หารูป</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handlePasteImageFromClipboard()}
+                          className="h-8 px-3 rounded-full bg-[#EEF5FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#93C5FD] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          title="คัดลอกรูปจาก Google แล้วกดปุ่มนี้วางได้เลย"
+                        >
+                          <ClipboardPaste className="w-3.5 h-3.5" />
+                          <span>วางรูป</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => thumbCameraInputRef.current?.click()}
+                          className="h-8 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>ถ่ายรูป</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => thumbGalleryInputRef.current?.click()}
+                          className="h-8 px-3 rounded-full bg-white hover:bg-[#F2F4F7] text-[#1d1d1f] border border-black/[0.1] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span>เลือกรูป</span>
+                        </button>
+                        {imageDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setImageDataUrl('')}
+                            className="h-8 px-3 rounded-full bg-[#fdeff0] hover:bg-[#fbdcdf] text-[#b4232c] text-xs font-semibold cursor-pointer"
+                          >
+                            ลบรูป
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
+
+                  {onlineImageCandidates.length > 0 && (
+                    <div className="pt-2 border-t border-black/[0.06] space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-[#475467]">
+                        <span className="font-semibold">
+                          แตะเลือกรูปที่ตรงกับสินค้า (ย่อไฟล์เล็กให้อัตโนมัติ):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setOnlineImageCandidates([])}
+                          className="text-[#667085] hover:text-[#1d1d1f] cursor-pointer"
+                        >
+                          ปิด
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                        {onlineImageCandidates.map((cand) => (
+                          <button
+                            key={cand.imageUrl}
+                            type="button"
+                            disabled={isApplyingOnlineImage}
+                            onClick={() => void handleSelectOnlineImage(cand.imageUrl)}
+                            className="group rounded-xl bg-white border border-black/[0.08] hover:border-[#0D9488] p-1.5 flex flex-col items-center gap-1 cursor-pointer transition-all disabled:opacity-50"
+                            title={cand.title}
+                          >
+                            <img
+                              src={cand.imageUrl}
+                              alt={cand.title}
+                              className="w-12 h-12 object-contain rounded-lg"
+                            />
+                            <span className="text-[10px] text-[#475467] line-clamp-1 w-full text-center">
+                              {cand.title}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <input
                     ref={thumbCameraInputRef}
                     type="file"
@@ -1639,6 +2048,114 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                     onChange={(e) => void handleProductThumbSelected(e)}
                     className="hidden"
                   />
+                </div>
+
+                {/* Inline Stock Count + Cost Right Here (Zero Screen Switching!) */}
+                <div className="sm:col-span-2 rounded-2xl bg-[#ECFDF3] border border-[#BBF7D0] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#166534]">
+                      จำนวนสต็อกในร้านตอนนี้ (ใส่ตรงนี้ได้เลย ไม่ต้องสลับหน้า)
+                    </p>
+                    {editingProduct && (
+                      <span className="text-[11px] font-semibold text-[#15803D] bg-white px-2.5 py-0.5 rounded-full border border-[#BBF7D0] tabular-nums">
+                        สต็อกเดิม: {editingProduct.stockQty} {editingProduct.unit}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#166534] mb-0.5">
+                        จำนวนที่มีจริง ({unit})
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        value={inlineStockInput}
+                        onChange={(e) => setInlineStockInput(e.target.value)}
+                        placeholder={editingProduct ? String(editingProduct.stockQty) : 'เช่น 12'}
+                        className="w-full h-10 px-3.5 rounded-full bg-white border border-[#86EFAC] focus:border-[#16A34A] text-sm font-bold text-[#1d1d1f] outline-none tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#166534] mb-0.5">
+                        ต้นทุนต่อชิ้น (บาท — ไม่รู้เว้นว่างได้)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        value={inlineCostInput}
+                        onChange={(e) => setInlineCostInput(e.target.value)}
+                        placeholder={
+                          editingProduct && editingProduct.costAvg > 0
+                            ? String(editingProduct.costAvg)
+                            : '0'
+                        }
+                        className="w-full h-10 px-3.5 rounded-full bg-white border border-[#86EFAC] focus:border-[#16A34A] text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  {inlineStockInput.trim() !== '' &&
+                    Number(inlineStockInput) > (editingProduct?.stockQty ?? 0) &&
+                    (Number(inlineCostInput) > 0 ||
+                      (inlineCostInput.trim() === '' &&
+                        (editingProduct?.costAvg ?? 0) > 0)) && (
+                      <div className="pt-2 border-t border-[#BBF7D0] space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-semibold text-[#166534]">แหล่งเงินที่ซื้อล็อตนี้:</span>
+                          {(
+                            [
+                              ['unpaid_capital', 'ยังไม่หักเงิน (ทุนลงเพิ่ม)'],
+                              ['cash', 'เงินสดในเก๊ะ'],
+                              ['transfer', 'บัญชีร้าน'],
+                            ] as const
+                          ).map(([val, lbl]) => (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => setInlineFundingSource(val)}
+                              className={`h-7 px-2.5 rounded-full font-semibold cursor-pointer ${
+                                inlineFundingSource === val
+                                  ? 'bg-[#166534] text-white'
+                                  : 'bg-white text-[#166534] border border-[#86EFAC]'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                        {inlineFundingSource === 'unpaid_capital' && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={inlineLenderName}
+                              onChange={(e) => setInlineLenderName(e.target.value)}
+                              placeholder={`ชื่อเจ้าหนี้ทุน (เว้นว่าง = "${
+                                loans[0]?.lenderName || 'ทุนร้านตั้งต้น'
+                              }")`}
+                              className="flex-1 min-w-[180px] h-8 px-3 rounded-full bg-white border border-[#86EFAC] text-xs text-[#1d1d1f] outline-none"
+                            />
+                            {loans.slice(0, 3).map((l) => (
+                              <button
+                                key={l.id}
+                                type="button"
+                                onClick={() => setInlineLenderName(l.lenderName)}
+                                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                                  inlineLenderName === l.lenderName
+                                    ? 'bg-[#166534] text-white'
+                                    : 'bg-white text-[#166534] border border-[#86EFAC]'
+                                }`}
+                              >
+                                {l.lenderName}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                 </div>
 
                 {/* Optional Pack / Case Barcode (cuts single-unit stock automatically when scanned) */}
@@ -2283,7 +2800,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
           (deleteTarget.stockQty || 0) !== 0 || Boolean(deleteTarget.hasSold);
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[70] bg-black/35 backdrop-blur-xs flex items-center justify-center p-4"
             onClick={() => {
               if (!isDeleting) setDeleteTarget(null);
             }}
@@ -2473,7 +2990,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {/* Bulk Delete Confirmation Modal */}
       {isBulkDeleteConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => {
             if (!isBulkDeleting) setIsBulkDeleteConfirmOpen(false);
           }}
@@ -2559,7 +3076,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
+          className={`fixed bottom-20 md:bottom-8 right-4 md:right-8 z-[90] px-5 py-3 rounded-full shadow-xl text-xs sm:text-sm font-medium flex items-center gap-2 ${
             toast.type === 'ok'
               ? 'bg-[#1d1d1f] text-[#fbfbfd]'
               : 'bg-[#b4232c] text-white'

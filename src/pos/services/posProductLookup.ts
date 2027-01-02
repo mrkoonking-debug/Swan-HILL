@@ -16,6 +16,13 @@ export interface BarcodeLookupResult {
   suggestedCategory?: string;
   suggestedUnit?: string;
   detectedBarcode?: string;
+  imageUrl?: string;
+}
+
+export interface OnlineProductImageCandidate {
+  title: string;
+  imageUrl: string;
+  barcode?: string;
 }
 
 interface OpenFactsProductPayload {
@@ -26,6 +33,9 @@ interface OpenFactsProductPayload {
     brands?: string;
     quantity?: string;
     categories_tags?: string[];
+    image_front_small_url?: string;
+    image_small_url?: string;
+    image_url?: string;
   };
 }
 
@@ -128,7 +138,7 @@ const fetchOpenFactsSingle = async (
     const res = await fetch(
       `${endpoint.baseUrl}/${encodeURIComponent(
         barcode
-      )}.json?fields=product_name,product_name_th,brands,quantity,categories_tags`,
+      )}.json?fields=product_name,product_name_th,brands,quantity,categories_tags,image_front_small_url,image_small_url,image_url`,
       { signal: controller.signal }
     );
     if (!res.ok) return null;
@@ -141,6 +151,12 @@ const fetchOpenFactsSingle = async (
     const rawName = thaiName || fallbackName;
     const brand = (p.brands || '').trim();
     const quantity = (p.quantity || '').trim();
+    const imageUrl = (
+      p.image_front_small_url ||
+      p.image_small_url ||
+      p.image_url ||
+      ''
+    ).trim();
     if (!rawName && !brand) return null;
 
     const baseName = rawName || brand;
@@ -166,6 +182,7 @@ const fetchOpenFactsSingle = async (
       source: endpoint.source,
       suggestedCategory,
       suggestedUnit,
+      imageUrl: imageUrl || undefined,
       hasThaiName: Boolean(thaiName),
       priority: endpoint.priority,
     };
@@ -203,6 +220,7 @@ export const lookupBarcodeMultiSource = async (
   });
 
   const best = candidates[0];
+  const fallbackImage = candidates.find((c) => c.imageUrl)?.imageUrl;
   return {
     name: best.name,
     brand: best.brand,
@@ -210,7 +228,164 @@ export const lookupBarcodeMultiSource = async (
     source: best.source,
     suggestedCategory: best.suggestedCategory,
     suggestedUnit: best.suggestedUnit,
+    imageUrl: best.imageUrl || fallbackImage,
   };
+};
+
+/**
+ * Download a CORS-enabled image URL and compress it to a tiny (~6-10KB) 160px JPEG thumbnail
+ * so it loads instantly, works 100% offline, and stays free on Firebase Spark plan.
+ */
+export const compressImageUrlToThumbnail = async (
+  imageUrl: string,
+  maxSize = 160,
+  quality = 0.72
+): Promise<string> => {
+  const cleanUrl = imageUrl.trim();
+  if (!cleanUrl) throw new Error('ไม่มีลิงก์รูปภาพ');
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(cleanUrl, {
+      mode: 'cors',
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('โหลดรูปไม่สำเร็จ');
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('เปิดไฟล์รูปไม่ได้'));
+        el.src = objectUrl;
+      });
+      const scale = Math.min(1, maxSize / Math.max(img.width, img.height, 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('สร้างภาพย่อไม่ได้');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', quality);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+interface SearchaliciousHit {
+  code?: string;
+  product_name?: string;
+  product_name_th?: string;
+  brands?: string | string[];
+  image_front_small_url?: string;
+  image_small_url?: string;
+  image_url?: string;
+}
+
+const querySearchalicious = async (
+  q: string,
+  pageSize = 6
+): Promise<OnlineProductImageCandidate[]> => {
+  const cleanQ = q.trim();
+  if (!cleanQ) return [];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(
+      `https://search.openfoodfacts.org/search?q=${encodeURIComponent(
+        cleanQ
+      )}&page_size=${pageSize}&fields=code,product_name,product_name_th,brands,image_front_small_url,image_small_url,image_url`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { hits?: SearchaliciousHit[] };
+    const hits = Array.isArray(data.hits) ? data.hits : [];
+    const out: OnlineProductImageCandidate[] = [];
+    hits.forEach((h) => {
+      const img = (
+        h.image_front_small_url ||
+        h.image_small_url ||
+        h.image_url ||
+        ''
+      ).trim();
+      if (!img) return;
+      const title =
+        (h.product_name_th || h.product_name || '').trim() ||
+        (Array.isArray(h.brands) ? h.brands.join(' ') : h.brands || '').trim() ||
+        h.code ||
+        'สินค้า';
+      out.push({ title, imageUrl: img, barcode: h.code });
+    });
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+/**
+ * Search free CORS-friendly product thumbnails online by exact barcode + Thai/English product name.
+ */
+export const searchProductImagesOnline = async (
+  productName: string,
+  barcode?: string
+): Promise<OnlineProductImageCandidate[]> => {
+  const seen = new Set<string>();
+  const results: OnlineProductImageCandidate[] = [];
+  const pushUnique = (item: OnlineProductImageCandidate) => {
+    if (!item.imageUrl || seen.has(item.imageUrl)) return;
+    seen.add(item.imageUrl);
+    results.push(item);
+  };
+
+  const tasks: Array<Promise<OnlineProductImageCandidate[]>> = [];
+
+  const cleanCode = (barcode || '').trim();
+  if (cleanCode.length >= 6) {
+    tasks.push(
+      lookupBarcodeMultiSource(cleanCode)
+        .then((res) =>
+          res?.imageUrl
+            ? [{ title: res.name, imageUrl: res.imageUrl, barcode: cleanCode }]
+            : []
+        )
+        .catch(() => [])
+    );
+  }
+
+  const rawName = productName.trim();
+  if (rawName) {
+    const engMatch = rawName.match(/\(([^)]+)\)/);
+    const engPart = engMatch ? engMatch[1].trim() : '';
+    const thaiPart = rawName
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\d+(?:\.\d+)?\s*(?:มล\.?|ml|ก\.?|g|ลิตร|l|ขวด|ซอง|ชิ้น|กระป๋อง)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (engPart.length >= 2) {
+      tasks.push(querySearchalicious(`countries:"en:thailand" ${engPart}`, 5));
+      tasks.push(querySearchalicious(engPart, 4));
+    }
+    if (thaiPart.length >= 2) {
+      tasks.push(querySearchalicious(`countries:"en:thailand" ${thaiPart}`, 5));
+      tasks.push(querySearchalicious(thaiPart, 4));
+    }
+  }
+
+  const settled = await Promise.all(tasks);
+  settled.forEach((list) => list.forEach(pushUnique));
+  return results.slice(0, 8);
 };
 
 // --- Shop-owned Gemini API Key (stored privately in Firestore pos_settings/ai_config) ---

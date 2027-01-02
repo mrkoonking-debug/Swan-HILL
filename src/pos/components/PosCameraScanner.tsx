@@ -576,7 +576,7 @@ const PosCameraScannerOverlay: React.FC<PosCameraScannerProps> = ({
   const totalAmount = cart.reduce((sum, e) => sum + e.product.price * e.qty, 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col font-['Prompt']">
+    <div className="fixed inset-0 z-[80] bg-black flex flex-col font-['Prompt']">
       {/* Top Overlay Header */}
       <div className="px-4 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 to-transparent z-10">
         <div className="text-white min-w-0 space-y-0.5">
