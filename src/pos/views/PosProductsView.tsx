@@ -81,17 +81,45 @@ const productKeepScore = (x: PosProduct): number =>
   (/\([A-Za-z]/.test(x.name) ? 1 : 0);
 
 const VARIANT_MARKERS: Array<[string, RegExp]> = [
+  // Sugar / formula / coffee / alcohol variants
   ['zero_sugar', /0%|ซีโร่|\bzero\b|ไม่มีน้ำตาล|ไม่เติมน้ำตาล|no\s*sugar|sugar\s*free/i],
   ['less_sugar', /น้ำตาลน้อย|หวานน้อย|less\s*sugar|low\s*sugar/i],
   ['max_light', /\bmax\b|แม็กซ์|\blight\b|ไลท์|\bdiet\b/i],
+  ['gold_extra', /\bgold\b|โกลด์|เอ็กซ์ตร้า|\bextra\b|พรีเมี่ยม|\bpremium\b|ดับเบิ้ล|\bdouble\b/i],
+  ['cool_menthol', /สูตรเย็น|คูล|\bcool\b|เมนทอล|\bmenthol\b|ไอซ์|\bice\b/i],
+  ['coffee_type', /เอสเปรสโซ่|espresso|ลาเต้|latte|คาปูชิโน่|cappuccino|อเมริกาโน่|americano|มอคค่า|mocha|แบล็ค|black|3\s*in\s*1|2\s*in\s*1/i],
+  // Broth / spice / texture
   ['creamy', /น้ำข้น|\bcreamy\b/i],
   ['clear_soup', /น้ำใส/i],
   ['dry_style', /แห้ง|\bdry\b/i],
   ['spicy', /เผ็ด|แซ่บ|หม่าล่า|\bspicy\b|\bhot\b|\bmala\b/i],
-  ['black_sesame', /งาดำ|ข้าวกล้อง|ชาเขียว|ช็อกโกแลต|สตรอว์?เบอร์รี่?|กาแฟ|ดับเบิ้ล|ทูโก/i],
   ['lays_rock', /แผ่นหยัก|ร็อค|\brock\b/i],
   ['lays_classic', /แผ่นเรียบ|คลาสสิค|\bclassic\b/i],
   ['lays_stax', /สแตคส์|\bstax\b/i],
+  // Flavors & colors (each distinct)
+  ['flv_orange', /ส้ม|\borange\b/i],
+  ['flv_lemon', /เลมอน|มะนาว|\blemon\b|\blime\b/i],
+  ['flv_pomegranate', /ทับทิม|\bpomegranate\b/i],
+  ['flv_grape', /องุ่น|\bgrape\b/i],
+  ['flv_strawberry', /สตรอว์?เบอร์รี่?|\bstrawberry\b/i],
+  ['flv_lychee', /ลิ้นจี่|\blychee\b/i],
+  ['flv_apple', /แอปเปิ้ล|\bapple\b/i],
+  ['flv_peach', /พีช|\bpeach\b/i],
+  ['flv_melon', /เมลอน|แตงโม|\bmelon\b/i],
+  ['flv_honey', /น้ำผึ้ง|\bhoney\b/i],
+  ['flv_greentea', /ชาเขียว|มัทฉะ|\bgreen\s*tea\b|\bmatcha\b/i],
+  ['flv_choco', /ช็อกโกแลต|โกโก้|\bchoco/i],
+  ['flv_sesame', /งาดำ|ข้าวกล้อง|ถั่วเหลือง|จืด|หวาน/i],
+  ['flv_noodle', /หมูสับ|ต้มยำ|ต้มโคล้ง|เป็ดพะโล้|เย็นตาโฟ|ผัดขี้เมา|แกงเขียวหวาน|คาโบนาร่า|เกาหลี|กิมจิ|ต้มแซ่บ/i],
+  ['flv_snack', /โนริ|สาหร่าย|บาร์บีคิว|bbq|ชีส|cheese|ซาวครีม|sour\s*cream|ปาปริก้า|paprika|ปลาหมึก|กุ้ง|ปู|ลาบ|พริกหยวก|เมี่ยงคำ|คาราเมล|เนย/i],
+  ['color_red', /สีแดง|แดง|\bred\b/i],
+  ['color_green', /สีเขียว|เขียว|\bgreen\b/i],
+  ['color_blue', /สีฟ้า|สีน้ำเงิน|ฟ้า|น้ำเงิน|\bblue\b/i],
+  ['color_pink', /สีชมพู|ชมพู|\bpink\b/i],
+  ['color_purple', /สีม่วง|ม่วง|\bpurple\b/i],
+  ['color_yellow', /สีเหลือง|เหลือง|\byellow\b/i],
+  ['color_white', /สีขาว|ขาว|\bwhite\b/i],
+  // Size / packaging
   ['size_mini', /ขวดเล็ก|ห่อเล็ก|ซองเล็ก|ถุงเล็ก|\bmini\b|จิ๋ว|มินิ/i],
   ['size_medium', /ขวดกลาง|ห่อกลาง|ซองกลาง|\bmedium\b/i],
   ['size_big', /ขวดใหญ่|ห่อใหญ่|ซองใหญ่|ถุงใหญ่|\bbig\b|\bjumbo\b|จัมโบ้|ยักษ์/i],
@@ -105,6 +133,9 @@ const VARIANT_MARKERS: Array<[string, RegExp]> = [
 const extractNameFeatures = (prod: PosProduct) => {
   const lower = prod.name.trim().toLowerCase();
   const barcode = (prod.barcode || '').trim();
+  const price = prod.price || 0;
+  const unit = (prod.unit || '').trim();
+  const category = (prod.category || '').trim();
   const sizeNums = new Set(
     (lower.match(/\d+(?:\.\d+)?/g) || []).filter((n) => n.length <= 4)
   );
@@ -149,7 +180,18 @@ const extractNameFeatures = (prod: PosProduct) => {
     )
   );
 
-  return { lower, barcode, sizeNums, variants, thaiCompact, engCompact, tokens };
+  return {
+    lower,
+    barcode,
+    price,
+    unit,
+    category,
+    sizeNums,
+    variants,
+    thaiCompact,
+    engCompact,
+    tokens,
+  };
 };
 
 const areProductsLikelyDuplicate = (
@@ -159,9 +201,14 @@ const areProductsLikelyDuplicate = (
   // 1. Different real barcodes are NEVER the same product
   if (a.barcode && b.barcode && a.barcode !== b.barcode) return false;
 
+  // 2. Different explicit selling prices (both > 0) or different units or different categories -> NEVER the same product
+  if (a.price > 0 && b.price > 0 && a.price !== b.price) return false;
+  if (a.unit && b.unit && a.unit !== b.unit) return false;
+  if (a.category && b.category && a.category !== b.category) return false;
+
   if (a.lower === b.lower) return true;
 
-  // 2. Any mismatch in variant/formula/size/packaging markers (e.g. 0% vs Original, น้ำข้น vs ปกติ, ขวดเล็ก vs ขวดกลาง vs ขวดใหญ่) -> NEVER duplicate
+  // 3. Any mismatch in variant/formula/flavor/color/size/packaging markers -> NEVER duplicate
   let variantMismatch = false;
   a.variants.forEach((v) => {
     if (!b.variants.has(v)) variantMismatch = true;
@@ -171,7 +218,7 @@ const areProductsLikelyDuplicate = (
   });
   if (variantMismatch) return false;
 
-  // 3. If BOTH explicitly mention sizes/prices (e.g. 325 vs 1250 or 20 vs 22 vs 32) and share none -> different sizes
+  // 4. If BOTH explicitly mention sizes/numbers and share none -> different sizes
   if (a.sizeNums.size > 0 && b.sizeNums.size > 0) {
     let sharedSize = false;
     a.sizeNums.forEach((n) => {
@@ -180,17 +227,17 @@ const areProductsLikelyDuplicate = (
     if (!sharedSize) return false;
   }
 
-  // 4. Exact Thai core match (catches "รสออริจินอล" vs "ออริจินอล", "รสซาวครีม" vs "ซาวครีม")
+  // 5. Exact Thai core match (catches "รสออริจินอล" vs "ออริจินอล", "รสซาวครีม" vs "ซาวครีม")
   if (a.thaiCompact.length >= 4 && b.thaiCompact.length >= 4) {
     if (a.thaiCompact === b.thaiCompact) return true;
   }
 
-  // 5. Exact English core match (only when both have non-trivial English names >= 6 chars)
+  // 6. Exact English core match (only when both have non-trivial English names >= 6 chars)
   if (a.engCompact.length >= 6 && b.engCompact.length >= 6) {
     if (a.engCompact === b.engCompact) return true;
   }
 
-  // 6. Very high token overlap (Jaccard >= 0.80 with at least 3 shared tokens)
+  // 7. Very high token overlap (Jaccard >= 0.85 with at least 3 shared tokens)
   if (a.tokens.length >= 3 && b.tokens.length >= 3) {
     const bSet = new Set(b.tokens);
     let overlap = 0;
@@ -198,7 +245,7 @@ const areProductsLikelyDuplicate = (
       if (bSet.has(t)) overlap += 1;
     });
     const union = a.tokens.length + b.tokens.length - overlap;
-    if (overlap >= 3 && union > 0 && overlap / union >= 0.8) {
+    if (overlap >= 3 && union > 0 && overlap / union >= 0.85) {
       return true;
     }
   }
@@ -597,10 +644,17 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
   }, [similarDuplicateGroups, aiDuplicateGroups, products]);
 
   const openSimilarDuplicateModal = () => {
+    // SAFETY: Never auto-tick fuzzy guesses for deletion — only auto-tick exact identical duplicates!
+    // For similar-but-not-identical names, leave unchecked ("เก็บไว้") so the owner chooses explicitly.
     const preselected = new Set<string>();
     mergedDuplicateGroups.forEach((group) => {
-      // Keep group[0] (highest score), pre-check duplicates group[1..]
-      group.slice(1).forEach((p) => preselected.add(p.id));
+      const keepName = group[0].name.trim().toLowerCase().replace(/\s+/g, ' ');
+      group.slice(1).forEach((p) => {
+        const candName = p.name.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (candName === keepName) {
+          preselected.add(p.id);
+        }
+      });
     });
     setSimilarRemoveIds(preselected);
     setIsSimilarDupModalOpen(true);
@@ -3570,7 +3624,7 @@ export const PosProductsView: React.FC<PosProductsViewProps> = ({
                   ตรวจรายการสินค้าชื่อคล้ายกัน ({mergedDuplicateGroups.length} กลุ่ม)
                 </h3>
                 <p className="text-xs text-[#667085] mt-0.5">
-                  ระบบติ๊กสีแดงให้เฉพาะตัวซ้ำที่ควรลบ (เก็บตัวที่มีบาร์โค้ด/สต็อก/ราคาไว้) — แตะสลับได้ทุกตัวครับ
+                  เพื่อความปลอดภัย ระบบจะติ๊กลบอัตโนมัติเฉพาะตัวที่ชื่อซ้ำเป๊ะเท่านั้น — ตัวที่ชื่อคล้ายกันจะตั้งไว้เป็น "เก็บไว้" ให้แตะเลือกเองครับ
                 </p>
               </div>
               <button
